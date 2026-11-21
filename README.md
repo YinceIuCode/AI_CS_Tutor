@@ -71,6 +71,7 @@ cp .env.example .env
 ```bash
 cd api
 python -m modules.api
+uvicorn modules.api.__main__:app --reload --port 8000
 ```
 
 ### Frontend
