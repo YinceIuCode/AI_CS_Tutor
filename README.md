@@ -64,6 +64,21 @@ npm install
 cp .env.example .env
 ```
 
+#### Docker Image Code Judge
+
+```bash
+cd api
+docker build -t judge sandbox 
+```
+
+#### Vercel Sanbox Code Judge
+
+```bash
+npm install -g vercel # -g mean to install it globally
+vercel link
+vercel env pull .env.local
+```
+
 ## Execution
 
 ### Backend
