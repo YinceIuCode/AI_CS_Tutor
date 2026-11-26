@@ -1,0 +1,162 @@
+import logging
+from collections.abc import Callable
+from functools import update_wrapper
+from typing import Any, cast
+
+logger = logging.getLogger(__name__)
+
+_UNSET = object()
+
+
+class DatabaseError(Exception):
+    """Base exception for all database layer errors."""
+
+
+class DatabaseUnavailableError(DatabaseError):
+    """Raised when the database client is not initialized or unreachable."""
+
+
+class DatabaseQueryError(DatabaseError):
+    """Raised when a database query fails due to SQL, Supabase, or transport errors."""
+
+
+class DuplicateRecordError(DatabaseQueryError):
+    """Raised when an insert or update violates a unique constraint."""
+
+
+def _is_duplicate_error(exc: Exception) -> bool:
+    """Return True if the exception represents a unique-constraint violation."""
+    code = getattr(exc, "code", None)
+    if code == "23505":
+        return True
+    message = str(exc).lower()
+    return "23505" in message or "duplicate key" in message or "unique constraint" in message
+
+
+class _ClassOrInstanceMethod:
+    """Descriptor allowing a method to be called on an instance (DI) or the class (lazy default)."""
+
+    def __init__(self, func: Callable[..., Any]) -> None:
+        self.func = func
+        update_wrapper(cast(Any, self), func)
+
+    def __get__(self, instance: Any | None, owner: type) -> Callable[..., Any]:
+        target = instance if instance is not None else owner._get_default_instance()
+        return self.func.__get__(target, owner)
+
+
+class _BaseDatabase:
+    """Shared Supabase query execution and CRUD helper primitives for domain."""
+
+    _client: Any
+
+    def _require_client(self) -> Any:
+        """Ensure a database client is available, otherwise raise DatabaseUnavailableError."""
+        if self._client is None:
+            logger.error("Database operation attempted without an initialized client.")
+            raise DatabaseUnavailableError("Database client is not initialized or unavailable.")
+        return self._client
+
+    def _execute_query(
+        self,
+        operation_name: str,
+        query_fn: Callable[[Any], Any],
+    ) -> list[dict[str, Any]]:
+        """Execute a Supabase query builder, log errors, and translate exceptions."""
+        client = self._require_client()
+        try:
+            res = query_fn(client).execute()
+            return cast(list[dict[str, Any]], res.data or [])
+        except DatabaseError:
+            raise
+        except Exception as exc:
+            logger.exception("Database error during %s", operation_name)
+            if _is_duplicate_error(exc):
+                raise DuplicateRecordError(f"Duplicate record in {operation_name}: {exc}") from exc
+            raise DatabaseQueryError(f"Database query failed in {operation_name}: {exc}") from exc
+
+    def _get_one(
+        self,
+        operation_name: str,
+        query_fn: Callable[[Any], Any],
+    ) -> dict[str, Any] | None:
+        """Fetch a single row or return None if no matching row exists."""
+        data = self._execute_query(operation_name, query_fn)
+        return data[0] if data else None
+
+    def _get_many(
+        self,
+        operation_name: str,
+        query_fn: Callable[[Any], Any],
+    ) -> list[dict[str, Any]]:
+        """Fetch a list of rows or return [] if no matching rows exist."""
+        return self._execute_query(operation_name, query_fn)
+
+    def _insert_one(
+        self,
+        operation_name: str,
+        table: str,
+        payload: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        """Insert a single record into `table` and return the created row."""
+        data = self._execute_query(
+            operation_name,
+            lambda client: client.table(table).insert(payload),
+        )
+        return data[0] if data else None
+
+    def _update_one(
+        self,
+        operation_name: str,
+        query_fn: Callable[[Any], Any],
+    ) -> bool:
+        """Execute an update query and return True if at least one row was updated."""
+        data = self._execute_query(operation_name, query_fn)
+        return len(data) > 0
+
+    def _update_and_return_one(
+        self,
+        operation_name: str,
+        query_fn: Callable[[Any], Any],
+    ) -> dict[str, Any] | None:
+        """Execute an update query and return the first updated row, or None."""
+        data = self._execute_query(operation_name, query_fn)
+        return data[0] if data else None
+
+    def _upsert_one(
+        self,
+        operation_name: str,
+        table: str,
+        payload: dict[str, Any],
+        on_conflict: str,
+    ) -> bool:
+        """Upsert a single record into `table` and return True if persisted."""
+        data = self._execute_query(
+            operation_name,
+            lambda client: client.table(table).upsert(payload, on_conflict=on_conflict),
+        )
+        return len(data) > 0
+
+    def _upsert_many(
+        self,
+        operation_name: str,
+        table: str,
+        payloads: list[dict[str, Any]],
+        on_conflict: str,
+    ) -> list[dict[str, Any]]:
+        """Bulk upsert records into `table` and return persisted rows."""
+        if not payloads:
+            return []
+        return self._execute_query(
+            operation_name,
+            lambda client: client.table(table).upsert(payloads, on_conflict=on_conflict),
+        )
+
+    def _delete_one(
+        self,
+        operation_name: str,
+        query_fn: Callable[[Any], Any],
+    ) -> bool:
+        """Execute a delete query and return True if at least one row was deleted."""
+        data = self._execute_query(operation_name, query_fn)
+        return len(data) > 0
