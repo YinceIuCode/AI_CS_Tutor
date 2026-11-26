@@ -1,34 +1,45 @@
+import logging
 import re
 import uuid
-from fastapi import APIRouter, Response, HTTPException, status
-from modules.common.request import SignupRequest
-from modules.common.response import success_response, error_response
+
+from fastapi import APIRouter, status
+
+from modules.authenticate.login import (
+    _build_user_payload,
+    _handle_database_error,
+    _set_auth_cookies,
+)
 from modules.authenticate.security import (
-    hash_password,
     create_access_token,
     create_refresh_token,
-    REFRESH_TOKEN_EXPIRE_SECONDS,
-    ACCESS_TOKEN_EXPIRE_SECONDS,
+    hash_password,
 )
-from services.database.client import DatabaseService
+from modules.common.request import SignupRequest
+from modules.common.response import error_response, success_response
+from services.database import (
+    DatabaseError,
+    DatabaseService,
+    DuplicateRecordError,
+)
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
-EMAIL_REGEX = re.compile(r"^[\w\.-]+@([\w\.-]+\.)+[\w-]{2,4}$")
+EMAIL_REGEX = re.compile(r"^[\w\.-]+@([\w\.-]+\.)+[\w-]{2,}$")
 
 
 @router.post("/register")
 @router.post("/signup")
-def signup(request: SignupRequest, response: Response):
+def signup(request: SignupRequest):
     """
     Xử lý đăng ký tài khoản người dùng mới:
     1. Validate dữ liệu đầu vào (fullName, email hợp lệ, độ dài mật khẩu >= 8, confirmPassword khớp).
     2. Kiểm tra email đã tồn tại hay chưa.
     3. Mã hóa mật khẩu bằng bcrypt.
-    4. Lưu bản ghi tài khoản vào Supabase (public.users).
-    5. Khởi tạo bản ghi tiến độ rỗng (public.user_progress).
-    6. Tạo cặp Token kép (Access Token 15 phút, Refresh Token 7 ngày) và set HttpOnly Cookie.
-    7. Trả về thông tin user và accessToken theo định dạng chuẩn của frontend.
+    4. Tạo đồng bộ bản ghi tài khoản (public.users) và tiến độ rỗng (public.user_progress).
+    5. Tạo cặp Token kép (Access Token 15 phút, Refresh Token 7 ngày) và set HttpOnly Cookie.
+    6. Trả về thông tin user và accessToken theo định dạng chuẩn của frontend.
     """
     # ---------------------------------------------------------
     # Bước 1: Validate dữ liệu đầu vào
@@ -64,7 +75,11 @@ def signup(request: SignupRequest, response: Response):
     # ---------------------------------------------------------
     # Bước 2: Kiểm tra email đã tồn tại chưa
     # ---------------------------------------------------------
-    existing_user = DatabaseService.get_user_by_email(email)
+    try:
+        existing_user = DatabaseService.get_user_by_email(email)
+    except DatabaseError as exc:
+        return _handle_database_error(exc, "signup.get_user_by_email")
+
     if existing_user:
         return error_response(
             message="Email này đã được sử dụng. Vui lòng chọn email khác hoặc đăng nhập.",
@@ -87,70 +102,49 @@ def signup(request: SignupRequest, response: Response):
     }
 
     # ---------------------------------------------------------
-    # Bước 4: Lưu user vào Supabase
+    # Bước 4: Lưu user và khởi tạo user_progress đồng bộ (kèm rollback bù trừ)
     # ---------------------------------------------------------
-    created_user = DatabaseService.create_user(new_user_data)
+    try:
+        created_user = DatabaseService.create_user_with_progress(new_user_data)
+    except DuplicateRecordError:
+        return error_response(
+            message="Email này đã được sử dụng. Vui lòng chọn email khác hoặc đăng nhập.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+    except DatabaseError as exc:
+        return _handle_database_error(exc, "signup.create_user_with_progress")
+
     if not created_user:
         return error_response(
             message="Không thể tạo tài khoản trên cơ sở dữ liệu. Vui lòng thử lại sau.",
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
 
-    # ---------------------------------------------------------
-    # Bước 5: Khởi tạo bảng tiến độ học tập (user_progress)
-    # ---------------------------------------------------------
-    initial_progress = {
-        "user_id": new_user_id,
-        "completed_tasks": {},
-        "quiz_answers": {},
-        "code_drafts": {},
-        "hints_remaining": 3,
-    }
-    DatabaseService.upsert_user_progress(initial_progress)
+    user_id = created_user.get("id") or new_user_id
 
     # ---------------------------------------------------------
-    # Bước 6: Cấp cặp JWT Tokens & Thiết lập HttpOnly Cookie
+    # Bước 5: Cấp cặp JWT Tokens & Thiết lập HttpOnly Cookie
     # ---------------------------------------------------------
     access_token = create_access_token(
-        user_id=new_user_id,
+        user_id=user_id,
         email=email,
         role="student",
         account_type="registered",
     )
-    refresh_token = create_refresh_token(user_id=new_user_id)
-
-    # Gắn Refresh Token vào HttpOnly cookie để chống XSS
-    response.set_cookie(
-        key="refreshToken",
-        value=refresh_token,
-        max_age=REFRESH_TOKEN_EXPIRE_SECONDS,
-        httponly=True,
-        samesite="lax",
-        secure=False,  # Đổi True nếu chạy trên production HTTPS
-    )
-
-    # Gắn Access Token vào Cookie (hỗ trợ trình duyệt tự gửi kèm)
-    response.set_cookie(
-        key="accessToken",
-        value=access_token,
-        max_age=ACCESS_TOKEN_EXPIRE_SECONDS,
-        httponly=True,
-        samesite="lax",
-        secure=False,
-    )
+    refresh_token = create_refresh_token(user_id=user_id)
 
     # ---------------------------------------------------------
-    # Bước 7: Trả về kết quả cho Frontend (HTTP 201 Created)
+    # Bước 6: Trả về kết quả cho Frontend (HTTP 201 Created)
     # ---------------------------------------------------------
-    user_payload = {
-        "id": new_user_id,
-        "email": email,
-        "fullName": full_name,
-        "role": "student",
-        "accountType": "registered",
-    }
+    user_payload = _build_user_payload(
+        user_id=user_id,
+        email=email,
+        full_name=full_name,
+        role="student",
+        account_type="registered",
+    )
 
-    return success_response(
+    json_response = success_response(
         data={
             "accessToken": access_token,
             "user": user_payload,
@@ -158,3 +152,5 @@ def signup(request: SignupRequest, response: Response):
         message="Đăng ký tài khoản thành công.",
         status_code=status.HTTP_201_CREATED,
     )
+    _set_auth_cookies(json_response, access_token=access_token, refresh_token=refresh_token)
+    return json_response
