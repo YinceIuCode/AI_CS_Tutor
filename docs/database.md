@@ -1,278 +1,217 @@
-# TÀI LIỆU BÀN GIAO KHUNG BACKEND (BACKEND SKELETON TEMPLATE)
+# TÀI LIỆU HỆ THỐNG CƠ SỞ DỮ LIỆU (`api/services/database/`)
 
-Dự án: **OffByOne - AI CS Tutor**  
-Phiên bản: 2.0.0  
-Môi trường Backend: Python 3.10+ / FastAPI / Supabase PostgreSQL / Gemini AI  
-
-Tài liệu này đóng vai trò hướng dẫn chi tiết cho đội ngũ kỹ sư Backend tiếp nhận và triển khai phần ruột logic (business logic) cho toàn bộ hệ thống API của dự án. Khung mã nguồn đã được chuẩn hóa 100% về mặt cấu trúc thư mục, chữ ký hàm, Pydantic Schemas, HTTP Status Codes và liên kết Router.
+**Hệ thống:** OffByOne - AI CS Tutor  
+**CSDL:** PostgreSQL (Supabase) — 6 bảng cốt lõi  
+**Lớp truy xuất (DAL):** `DatabaseService` theo mô hình **Facade + Domain Mixins**
 
 ---
 
-## 1. TỔNG QUAN KIẾN TRÚC THƯ MỤC `api/`
+## 1. Tổng quan Kiến trúc & Cách sử dụng
 
-Thư mục `api/` được tổ chức theo mô hình Modular Monolith tinh gọn, phân tách rõ ràng giữa tầng định tuyến (Routers), tầng xác thực & an ninh (Security), tầng định nghĩa schema (Common DTOs), và tầng dịch vụ nghiệp vụ (Services).
+Lớp Database (`api/services/database/`) đóng gói toàn bộ thao tác với Supabase PostgreSQL qua một điểm vào duy nhất là `DatabaseService`.
 
 ```text
-api/
-|-- main.py                             # Entrypoint khởi tạo FastAPI, cấu hình CORS, mount routers
-|-- requirements.txt                    # Danh sách thư viện phụ thuộc Python
-|-- .env.example                        # Mẫu cấu hình biến môi trường
-|-- modules/
-|   |-- common/
-|   |   |-- config.py                   # Đọc biến môi trường và thiết lập CORS origins
-|   |   |-- request.py                  # Toàn bộ Pydantic Request Models
-|   |   |-- response.py                 # Chuẩn hóa Response Envelope (success_response, error_response)
-|   |   `-- error.py                    # Định nghĩa mã lỗi và exception handlers
-|   |-- authenticate/
-|   |   |-- security.py                 # Mã hóa Bcrypt, ký JWT (Access/Refresh), Rate Limiting
-|   |   |-- dependencies.py             # FastAPI Dependencies: get_current_user, require_role
-|   |   |-- login.py                    # Endpoints: /login, /refresh, /me, /guest
-|   |   |-- signup.py                   # Endpoints: /register, /signup
-|   |   `-- logout.py                   # Endpoint: /logout
-|   |-- judge/
-|   |   `-- evaluate.py                 # Endpoints: /code/run, /code/submit & Docker Sandbox engine
-|   |-- lecture/
-|   |   |-- roadmap.py                  # Endpoints: /roadmap, /tasks/{id}, /quiz/evaluate, /progress/{id}
-|   |   `-- ocr.py                      # Endpoint: /documents/upload (PDF parsing & syllabus extraction)
-|   `-- tutor.py                        # Endpoints: /tutor/chat (Socratic AI) & /progress/draft
-|-- services/
-|   |-- database/
-|   |   `-- database.py                 # Wrapper thao tác với Supabase PostgreSQL qua supabase-py
-|   `-- ai/
-|       `-- ai.py                       # Tích hợp Google Gemini API cho Socratic Guidance
-`-- scripts/                            # Scripts shell hỗ trợ môi trường sandbox
+api/services/database/
+├── schema.sql       # DDL PostgreSQL: 6 bảng, ràng buộc, indexes và triggers
+├── __init__.py      # Re-export DatabaseService, 5 mixins và các Database exceptions
+├── base.py          # _BaseDatabase (CRUD primitives), exceptions, _ClassOrInstanceMethod
+├── client.py        # DatabaseService Facade hợp nhất 5 mixins + lazy singleton / DI
+├── users.py         # Mixin Users: tài khoản & tạo đồng bộ user + progress
+├── documents.py     # Mixin Documents: giáo trình / tài liệu OCR & RAG
+├── roadmap.py       # Mixin Roadmap: cây kỹ năng (nodes) & bài học (tasks)
+├── progress.py      # Mixin Progress: tiến độ, bài làm nháp & hạn mức gợi ý
+└── submissions.py   # Mixin Submissions: lịch sử chạy thử & nộp bài code
+```
+
+### Cơ chế hoạt động chính
+- **Gọi tĩnh hoặc Dependency Injection (DI):** Nhờ descriptor `_ClassOrInstanceMethod` và thread-safe lazy singleton (`_get_default_instance()`), mọi phương thức đều hỗ trợ 2 cách gọi:
+  - Gọi trực tiếp qua class: `DatabaseService.get_user_by_email(email)` (tự khởi tạo Supabase client từ `SUPABASE_URL` và `SUPABASE_KEY` trong `api/.env`).
+  - Truyền client giả lập khi test: `db = DatabaseService(client=fake_client)` rồi gọi `db.get_user_by_email(email)` (có `DatabaseService.reset_default_instance()` để reset singleton).
+- **Chuẩn hóa ngoại lệ (`base.py`):** Tầng DAL không nuốt lỗi thành `None` mà dịch lỗi Supabase/SQL sang cây exception thống nhất:
+  - `DatabaseError`: Lớp cơ sở cho mọi lỗi DB.
+  - `DatabaseUnavailableError`: Client chưa được khởi tạo hoặc thiếu cấu hình Supabase.
+  - `DatabaseQueryError`: Lỗi truy vấn SQL, Supabase hoặc kết nối.
+  - `DuplicateRecordError` *(kế thừa `DatabaseQueryError`)*: Vi phạm ràng buộc duy nhất (PostgreSQL code `23505` / duplicate key).
+- **Nguyên tắc bất biến đầu vào:** Các hàm tạo/ghi dữ liệu sao chép dict/list đầu vào trước khi chuẩn hóa hoặc bổ sung trường (như lowercase email, sinh UUID), không làm biến đổi tham số của caller.
+
+---
+
+## 2. Sơ đồ Quan hệ Dữ liệu (ER Overview)
+
+```mermaid
+erDiagram
+    knowledge_documents ||--o{ roadmap_nodes : "document_id (SET NULL)"
+    roadmap_nodes ||--o{ tasks : "node_id (CASCADE)"
+    users ||--|| user_progress : "user_id (CASCADE, 1-1)"
+    users ||--o{ code_submissions : "user_id (CASCADE)"
+    tasks ||--o{ code_submissions : "task_id (CASCADE)"
 ```
 
 ---
 
-## 2. HƯỚNG DẪN CÀI ĐẶT MÔI TRƯỜNG & KHỞI CHẠY
+## 3. Lược đồ Cơ sở dữ liệu ([schema.sql](file:///d:/HK4/Computational%20Thinking/Project/AI_CS_Tutor/api/services/database/schema.sql))
 
-### 2.1. Khởi tạo môi trường ảo Python
-Từ thư mục gốc dự án hoặc thư mục `api/`:
+### 3.1. `public.users` — Tài khoản người dùng
+Lưu thông tin định danh, xác thực và phân quyền.
 
-```bash
-# Di chuyển vào thư mục api
-cd api
+| Cột | Kiểu | Ràng buộc / Mặc định | Mô tả |
+| :--- | :--- | :--- | :--- |
+| `id` | `uuid` | `PK`, `NOT NULL`, `DEFAULT gen_random_uuid()` | Định danh duy nhất người dùng |
+| `email` | `varchar` | `NOT NULL`, `UNIQUE` | Email đăng nhập (unique theo `lower(email)`) |
+| `full_name` | `varchar` | `NOT NULL` | Họ tên hiển thị |
+| `password_hash` | `varchar` | Nullable | Mật khẩu băm Bcrypt (`NULL` nếu là guest) |
+| `role` | `varchar` | `NOT NULL`, `DEFAULT 'student'`, `CHECK` | `'student'`, `'tutor'`, `'admin'` |
+| `account_type` | `varchar` | `NOT NULL`, `DEFAULT 'registered'`, `CHECK` | `'registered'`, `'guest'` |
+| `created_at` | `timestamptz` | `NOT NULL`, `DEFAULT CURRENT_TIMESTAMP` | Thời điểm tạo tài khoản |
+| `updated_at` | `timestamptz` | `NOT NULL`, `DEFAULT CURRENT_TIMESTAMP` | Tự cập nhật khi `UPDATE` qua trigger |
 
-# Tạo virtual environment
-python -m venv .venv
+- **Index:** `users_email_lower_uq` (`UNIQUE` trên `lower(email)`).
 
-# Kích hoạt trên Windows PowerShell:
-.\.venv\Scripts\Activate.ps1
+### 3.2. `public.knowledge_documents` — Giáo trình & Tài liệu RAG
+Quản lý file giáo trình PDF được tải lên để bóc tách và xây dựng lộ trình.
 
-# Hoặc trên Linux / macOS:
-source .venv/bin/activate
-```
+| Cột | Kiểu | Ràng buộc / Mặc định | Mô tả |
+| :--- | :--- | :--- | :--- |
+| `id` | `uuid` | `PK`, `NOT NULL`, `DEFAULT gen_random_uuid()` | ID tài liệu |
+| `name` | `varchar` | `NOT NULL` | Tên file giáo trình |
+| `file_url` | `text` | Nullable | Đường dẫn lưu trữ file gốc |
+| `file_size` | `varchar` | Nullable | Dung lượng file hiển thị (VD: `'2.4 MB'`) |
+| `status` | `varchar` | `NOT NULL`, `DEFAULT 'indexed'`, `CHECK` | `'indexed'`, `'processing'`, `'error'` |
+| `chunks_count` | `integer` | `NOT NULL`, `DEFAULT 48` | Số đoạn chunk phục vụ RAG |
+| `indexed_at` | `timestamptz` | Nullable, `DEFAULT CURRENT_TIMESTAMP` | Thời điểm hoàn tất index |
+| `created_at` | `timestamptz` | `NOT NULL`, `DEFAULT CURRENT_TIMESTAMP` | Thời điểm tải lên |
 
-### 2.2. Cài đặt các thư viện phụ thuộc
-```bash
-pip install --upgrade pip
-pip install -r requirements.txt
-```
+### 3.3. `public.roadmap_nodes` — Nút kỹ năng trên lộ trình
+Các chủ đề kiến thức thuộc một giáo trình, sắp xếp theo trình tự và liên kết tiên quyết.
 
-Danh sách thư viện cốt lõi trong [requirements.txt](file:///d:/HCMUS_Subject/CT/AI_CS_Tutor/api/requirements.txt):
-- `fastapi` & `uvicorn[standard]`
-- `pydantic`
-- `supabase` (Supabase Python Client)
-- `python-jose[cryptography]` & `passlib[bcrypt]` (hoặc `bcrypt`)
-- `google-generativeai` (Gemini API)
-- `python-multipart`
+| Cột | Kiểu | Ràng buộc / Mặc định | Mô tả |
+| :--- | :--- | :--- | :--- |
+| `id` | `varchar` | `PK`, `NOT NULL` | Mã node (VD: `'08'`, `'oop-01'`) |
+| `short_code` | `varchar` | `NOT NULL` | Ký hiệu ngắn (VD: `'AVL'`) |
+| `label` | `varchar` | `NOT NULL` | Tên hiển thị của nút kỹ năng |
+| `description` | `text` | `NOT NULL` | Tóm tắt kiến thức của nút |
+| `target_complexity` | `varchar` | Nullable | Độ phức tạp mục tiêu (VD: `'O(log N)'`) |
+| `sequence_order` | `integer` | `NOT NULL`, `DEFAULT 1` | Thứ tự sắp xếp trên roadmap |
+| `prerequisites` | `jsonb` | `NOT NULL`, `DEFAULT '[]'::jsonb` | Mảng `id` các node tiên quyết |
+| `socratic_profile` | `jsonb` | `NOT NULL`, `DEFAULT '{}'::jsonb` | Hồ sơ định hướng cho AI Tutor |
+| `created_at` | `timestamptz` | `NOT NULL`, `DEFAULT CURRENT_TIMESTAMP` | Thời điểm tạo |
+| `document_id` | `uuid` | Nullable, `FK -> knowledge_documents(id)` (`ON DELETE SET NULL`) | Giáo trình chứa node này |
 
-### 2.3. Cấu hình biến môi trường `.env`
-Sao chép file mẫu và điền thông tin kết nối Supabase và Gemini:
+- **Index:** `roadmap_nodes_document_sequence_idx` trên `(document_id, sequence_order)`.
 
-```bash
-cp .env.example .env
-```
+### 3.4. `public.tasks` — Bài học trong từng Node
+Chi tiết các hoạt động học tập (`theory`, `quiz`, `coding`) thuộc một `roadmap_nodes`.
 
-Nội dung `.env`:
-```env
-SUPABASE_URL=https://<your-project-id>.supabase.co
-SUPABASE_ANON_KEY=<your-anon-key>
-SUPABASE_SERVICE_ROLE_KEY=<your-service-role-key>
+| Cột | Kiểu | Ràng buộc / Mặc định | Mô tả |
+| :--- | :--- | :--- | :--- |
+| `id` | `varchar` | `PK`, `NOT NULL` | Mã bài học (VD: `'08-theory'`, `'08-code'`) |
+| `node_id` | `varchar` | `NOT NULL`, `FK -> roadmap_nodes(id)` (`ON DELETE CASCADE`) | Node chứa bài học |
+| `task_type` | `varchar` | `NOT NULL`, `CHECK` | `'theory'`, `'quiz'`, `'coding'` |
+| `title` | `varchar` | `NOT NULL` | Tiêu đề bài học |
+| `description` | `text` | `NOT NULL` | Mô tả ngắn |
+| `sequence_order` | `integer` | `NOT NULL`, `DEFAULT 1` | Thứ tự hiển thị trong node |
+| `content` | `jsonb` | `NOT NULL`, `DEFAULT '{}'::jsonb` | Nội dung chi tiết (Markdown, câu hỏi, test cases) |
+| `created_at` | `timestamptz` | `NOT NULL`, `DEFAULT CURRENT_TIMESTAMP` | Thời điểm tạo |
 
-JWT_SECRET_KEY=offbyone-production-jwt-secret-key-32bytes-minimum
-JWT_ALGORITHM=HS256
+- **Index:** `tasks_node_sequence_idx` trên `(node_id, sequence_order)`.
 
-GEMINI_API_KEY=<your-gemini-api-key>
+### 3.5. `public.user_progress` — Tiến độ học tập (1-1 với `users`)
+Lưu trạng thái học tập, bài nháp và lượt gợi ý theo từng người dùng.
 
-CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
-```
+| Cột | Kiểu | Ràng buộc / Mặc định | Mô tả |
+| :--- | :--- | :--- | :--- |
+| `id` | `uuid` | `PK`, `NOT NULL`, `DEFAULT gen_random_uuid()` | ID bản ghi tiến độ |
+| `user_id` | `uuid` | `NOT NULL`, `UNIQUE`, `FK -> users(id)` (`ON DELETE CASCADE`) | Chủ sở hữu tiến độ |
+| `roadmap_flow_state` | `varchar` | `NOT NULL`, `DEFAULT 'ready'` | Trạng thái luồng hiển thị roadmap |
+| `completed_tasks` | `jsonb` | `NOT NULL`, `DEFAULT '{}'::jsonb` | Map hoàn thành: `{"<task_id>": true}` |
+| `quiz_answers` | `jsonb` | `NOT NULL`, `DEFAULT '{}'::jsonb` | Đáp án quiz đã chọn theo `task_id` |
+| `code_drafts` | `jsonb` | `NOT NULL`, `DEFAULT '{}'::jsonb` | Bản nháp code theo `task_id` |
+| `hints_remaining` | `jsonb` | `NOT NULL`, `DEFAULT '{"default": 3}'::jsonb` | Lượt gợi ý còn lại theo `node_id` |
+| `updated_at` | `timestamptz` | `NOT NULL`, `DEFAULT CURRENT_TIMESTAMP` | Tự cập nhật khi `UPDATE` qua trigger |
 
-### 2.4. Khởi chạy Server ở chế độ Development
-```bash
-# Chạy từ thư mục api:
-uvicorn main:app --reload --host 0.0.0.0 --port 8000
-```
-Server sẽ chạy tại `http://localhost:8000`.  
-Kiểm tra endpoint sức khỏe: `curl http://localhost:8000/health` -> `{"status": "healthy"}`.  
-Xem tài liệu trực quan: `http://localhost:8000/docs` hoặc `http://localhost:8000/redoc`.
+### 3.6. `public.code_submissions` — Lịch sử chạy & nộp code
+Lưu kết quả biên dịch và chấm test case cho mỗi lần `run` hoặc `submit`.
+
+| Cột | Kiểu | Ràng buộc / Mặc định | Mô tả |
+| :--- | :--- | :--- | :--- |
+| `id` | `uuid` | `PK`, `NOT NULL`, `DEFAULT gen_random_uuid()` | ID lần nộp bài |
+| `user_id` | `uuid` | `NOT NULL`, `FK -> users(id)` (`ON DELETE CASCADE`) | Người nộp bài |
+| `task_id` | `varchar` | `NOT NULL`, `FK -> tasks(id)` (`ON DELETE CASCADE`) | Bài tập coding được nộp |
+| `action_type` | `varchar` | `NOT NULL`, `DEFAULT 'submit'`, `CHECK` | `'run'`, `'submit'` |
+| `status` | `varchar` | `NOT NULL`, `CHECK` | `'success'`, `'failed'`, `'compilation_error'`, `'timeout'` |
+| `code` | `text` | `NOT NULL` | Mã nguồn đã nộp |
+| `language` | `varchar` | `NOT NULL`, `DEFAULT 'C++'` | Ngôn ngữ lập trình |
+| `passed_test_cases` | `integer` | `NOT NULL`, `DEFAULT 0` | Số test case đạt |
+| `total_test_cases` | `integer` | `NOT NULL`, `DEFAULT 0` | Tổng số test case |
+| `runtime_ms` | `integer` | `NOT NULL`, `DEFAULT 0` | Thời gian chạy (ms) |
+| `memory_mb` | `varchar` | Nullable | RAM tiêu thụ (VD: `'4.2 MB'`) |
+| `stdout` | `text` | Nullable | Đầu ra chuẩn |
+| `error_details` | `jsonb` | Nullable | Chi tiết lỗi biên dịch / runtime |
+| `test_case_results` | `jsonb` | Nullable, `DEFAULT '[]'::jsonb` | Kết quả từng test case |
+| `submitted_at` | `timestamptz` | `NOT NULL`, `DEFAULT CURRENT_TIMESTAMP` | Thời điểm nộp bài |
+
+- **Index:** `code_submissions_user_task_submitted_idx` trên `(user_id, task_id, submitted_at DESC)`.
+
+### 3.7. Triggers tự động
+- Hàm `public.set_updated_at()` gán `NEW.updated_at = CURRENT_TIMESTAMP` trước mỗi lệnh `UPDATE`.
+- Áp dụng trên `public.users` (`trg_users_set_updated_at`) và `public.user_progress` (`trg_user_progress_set_updated_at`).
 
 ---
 
-## 3. BẢNG ÁNH XẠ 6 BẢNG SUPABASE DATABASE THỰC TẾ
+## 4. Đặc tả Chức năng các Hàm (`DatabaseService`)
 
-Backend tương tác trực tiếp với cơ sở dữ liệu PostgreSQL trên Supabase. Dưới đây là lược đồ chi tiết của 6 bảng:
+### 4.1. Lớp nền & Quản lý kết nối ([base.py](file:///d:/HK4/Computational%20Thinking/Project/AI_CS_Tutor/api/services/database/base.py), [client.py](file:///d:/HK4/Computational%20Thinking/Project/AI_CS_Tutor/api/services/database/client.py))
+- `_BaseDatabase`: Cung cấp các primitive dùng chung cho toàn bộ mixins: `_require_client`, `_execute_query` (bắt & dịch ngoại lệ), `_get_one`, `_get_many`, `_insert_one`, `_update_one`, `_update_and_return_one`, `_upsert_one`, `_upsert_many` (trả `[]` ngay nếu danh sách rỗng), `_delete_one`.
+- `DatabaseService(client=...)`: Khởi tạo với client truyền vào hoặc mặc định tạo Supabase client lười qua `_create_supabase_client()`.
+- `DatabaseService.reset_default_instance()`: Xóa singleton mặc định đang cache (dùng trong test).
 
-### 3.1. Bảng `public.users`
-Lưu trữ thông tin tài khoản người dùng và thông tin xác thực.
+### 4.2. Users ([users.py](file:///d:/HK4/Computational%20Thinking/Project/AI_CS_Tutor/api/services/database/users.py))
 
-| Tên Cột | Kiểu Dữ Liệu | Khóa / Thuộc Tính | Mô Tả & Lưu Ý |
-| :--- | :--- | :--- | :--- |
-| `id` | `uuid` | Primary Key, DEFAULT gen_random_uuid() | Định danh duy nhất người dùng. |
-| `email` | `text` | Unique, NOT NULL | Email đăng nhập (luôn chuẩn hóa lowercase). |
-| `password_hash` | `text` | NOT NULL | Mật khẩu băm Bcrypt (`$2b$12$...`). |
-| `role` | `text` | NOT NULL, DEFAULT 'student' | Vai trò: `'student'`, `'tutor'`, `'admin'`. |
-| `account_type` | `text` | NOT NULL, DEFAULT 'registered' | Loại tài khoản: `'registered'`, `'guest'`. |
-| `full_name` | `text` | Nullable | Họ và tên hiển thị của người dùng. |
-| `avatar_url` | `text` | Nullable | Đường dẫn ảnh đại diện. |
-| `created_at` | `timestamptz` | DEFAULT now() | Thời gian tạo tài khoản. |
+| Phương thức | Tham số & Kiểu trả về | Chức năng & Hành vi |
+| :--- | :--- | :--- |
+| `get_user_by_email` | `(email: str) -> dict \| None` | Tìm 1 user theo email (chuẩn hóa `strip().lower()`). |
+| `get_user_by_id` | `(user_id: str) -> dict \| None` | Lấy 1 user theo khóa chính `id`. |
+| `create_user` | `(user_data: dict) -> dict \| None` | Tạo bản ghi mới trong `users`; tự lowercase `email` trên bản sao payload. |
+| `update_user_password` | `(user_id: str, new_password_hash: str) -> bool` | Cập nhật `password_hash` theo `id`; trả `True` nếu có dòng được cập nhật. |
+| `delete_user` | `(user_id: str) -> bool` | Xóa user theo `id` (dọn dẹp hoặc rollback). |
+| `create_user_with_progress` | `(user_data: dict, initial_progress: dict \| None = None) -> dict \| None` | Tạo `users` rồi khởi tạo `user_progress` mặc định (`hints_remaining={"default": 3}`). Nếu bước tạo progress lỗi hoặc thất bại, tự động chạy `_compensate_delete_user` để xóa user vừa tạo và tránh dữ liệu mồ côi. |
 
-### 3.2. Bảng `public.knowledge_documents`
-Lưu trữ giáo trình và tài liệu học tập được tải lên hệ thống.
+### 4.3. Knowledge Documents ([documents.py](file:///d:/HK4/Computational%20Thinking/Project/AI_CS_Tutor/api/services/database/documents.py))
 
-| Tên Cột | Kiểu Dữ Liệu | Khóa / Thuộc Tính | Mô Tả & Lưu Ý |
-| :--- | :--- | :--- | :--- |
-| `id` | `uuid` | Primary Key, DEFAULT gen_random_uuid() | ID tài liệu. |
-| `name` | `text` | NOT NULL | Tên file giáo trình (VD: `CS101_DSA_Syllabus_HCMUS.pdf`). |
-| `file_size` | `text` | NOT NULL | Dung lượng file (VD: `'2.4 MB'`). |
-| `status` | `text` | NOT NULL, DEFAULT 'indexed' | Trạng thái: `'indexed'`, `'processing'`, `'error'`. |
-| `chunk_count` | `integer` | DEFAULT 0 | Số đoạn text chunks được bóc tách phục vụ RAG. |
-| `created_at` | `timestamptz` | DEFAULT now() | Thời gian upload. |
+| Phương thức | Tham số & Kiểu trả về | Chức năng & Hành vi |
+| :--- | :--- | :--- |
+| `get_documents` | `() -> list[dict]` | Lấy toàn bộ tài liệu trong `knowledge_documents`, sắp xếp theo `created_at`. |
+| `get_document_by_id` | `(document_id: str) -> dict \| None` | Lấy chi tiết 1 tài liệu theo `id`. |
+| `create_document` | `(doc_data: dict) -> dict \| None` | Thêm bản ghi tài liệu mới. |
+| `update_document` | `(document_id: str, update_data: dict) -> dict \| None` | Cập nhật trường cho phép (tự loại bỏ khóa `id` khỏi payload); nếu payload sau lọc rỗng thì gọi `get_document_by_id` trả về bản ghi hiện tại. |
+| `delete_document` | `(document_id: str) -> bool` | Xóa tài liệu theo `id` (các `roadmap_nodes` liên quan sẽ có `document_id = NULL`). |
 
-### 3.3. Bảng `public.roadmap_nodes`
-Các nút kỹ năng trên cây lộ trình học tập thuộc về một giáo trình.
+### 4.4. Roadmap & Tasks ([roadmap.py](file:///d:/HK4/Computational%20Thinking/Project/AI_CS_Tutor/api/services/database/roadmap.py))
 
-| Tên Cột | Kiểu Dữ Liệu | Khóa / Thuộc Tính | Mô Tả & Lưu Ý |
-| :--- | :--- | :--- | :--- |
-| `id` | `text` | Primary Key | Mã định danh node (VD: `'08'`, `'oop-01'`). |
-| `document_id` | `uuid` | Foreign Key -> `knowledge_documents.id` | Nút thuộc giáo trình nào. |
-| `label` | `text` | NOT NULL | Tên nút hiển thị (VD: `'AVL Tree'`). |
-| `short_code` | `text` | Nullable | Ký hiệu viết tắt (VD: `'AVL'`). |
-| `description` | `text` | Nullable | Tóm tắt kiến thức của nút. |
-| `target_complexity` | `text` | Nullable | Độ phức tạp mục tiêu (VD: `'O(log N)'`). Không dùng tên cột `complexity`. |
-| `prerequisites` | `jsonb` / `text[]` | DEFAULT '[]' | Mảng chứa danh sách `id` các node tiên quyết (VD: `["05", "07"]`). |
-| `socratic_profile` | `jsonb` | DEFAULT '{}' | Dữ liệu định hướng Socratic (common_pitfalls, guiding_questions). |
-| `created_at` | `timestamptz` | DEFAULT now() | Thời gian tạo. |
+| Phương thức | Tham số & Kiểu trả về | Chức năng & Hành vi |
+| :--- | :--- | :--- |
+| `get_roadmap_nodes` | `(document_id: str \| None = None) -> list[dict]` | Lấy danh sách `roadmap_nodes` theo `sequence_order`; lọc theo `document_id` nếu có. |
+| `get_roadmap_node_by_id` | `(node_id: str) -> dict \| None` | Lấy chi tiết 1 node (gồm `socratic_profile`, `prerequisites`). |
+| `create_roadmap_nodes` | `(nodes_data: list[dict]) -> list[dict]` | Bulk upsert vào `roadmap_nodes` (`on_conflict="id"`); trả `[]` nếu đầu vào rỗng. |
+| `get_tasks_by_node_ids` | `(node_ids: list[str], include_content: bool = False) -> list[dict]` | Loại trùng `node_ids` và lấy tasks sắp xếp theo `sequence_order`. Mặc định chỉ chọn cột tóm tắt (`id, node_id, task_type, title, description, sequence_order`); truyền `include_content=True` để lấy cả `content`. |
+| `get_tasks_for_roadmap` | `(document_id: str \| None = None) -> list[dict]` | Lấy danh sách tóm tắt tasks phục vụ dựng cây roadmap; nếu có `document_id` thì lọc theo các node thuộc giáo trình đó. |
+| `get_task_by_id` | `(task_id: str) -> dict \| None` | Lấy đầy đủ thông tin (kèm `content` JSONB) của 1 task. |
+| `create_tasks` | `(tasks_data: list[dict]) -> list[dict]` | Bulk upsert vào `tasks` (`on_conflict="id"`); trả `[]` nếu đầu vào rỗng. |
 
-### 3.4. Bảng `public.tasks`
-Các bài học cụ thể nằm bên trong từng nút kỹ năng (mỗi Node thường có 3 tasks: Theory, Quiz, Coding).
+### 4.5. User Progress ([progress.py](file:///d:/HK4/Computational%20Thinking/Project/AI_CS_Tutor/api/services/database/progress.py))
 
-| Tên Cột | Kiểu Dữ Liệu | Khóa / Thuộc Tính | Mô Tả & Lưu Ý |
-| :--- | :--- | :--- | :--- |
-| `id` | `text` | Primary Key | ID bài học (VD: `'08-theory'`, `'08-quiz'`, `'08-code'`). |
-| `node_id` | `text` | Foreign Key -> `roadmap_nodes.id` | Thuộc node kỹ năng nào. |
-| `title` | `text` | NOT NULL | Tiêu đề bài học. |
-| `description` | `text` | Nullable | Mô tả ngắn bài học. |
-| `task_type` | `text` | NOT NULL | Loại bài: `'theory'`, `'quiz'`, `'coding'`. Không có cột `document_id`. |
-| `order_index` | `integer` | DEFAULT 1 | Thứ tự hiển thị trong node. |
-| `content` | `jsonb` | NOT NULL, DEFAULT '{}' | Chứa toàn bộ nội dung chi tiết bài học (Markdown lý thuyết, câu hỏi options quiz, test cases coding...). |
-| `created_at` | `timestamptz` | DEFAULT now() | Thời gian tạo. |
+| Phương thức | Tham số & Kiểu trả về | Chức năng & Hành vi |
+| :--- | :--- | :--- |
+| `get_user_progress` | `(user_id: str) -> dict \| None` | Lấy bản ghi tiến độ duy nhất của `user_id` trong `user_progress`. |
+| `upsert_user_progress` | `(progress_data: dict) -> bool` | Chèn hoặc cập nhật `user_progress` (`on_conflict="user_id"`). Tự chuẩn hóa `hints_remaining` từ `int` sang `{"default": n}` để tương thích ngược. |
+| `update_code_draft` | `(user_id: str, task_id: str, draft_data: dict) -> bool` | Cập nhật riêng khóa `code_drafts[task_id]` mà không ghi đè `completed_tasks` hay `quiz_answers`. Tự tạo row `user_progress` mặc định nếu user chưa có. |
+| `mark_task_completed` | `(user_id: str, task_id: str, completed: bool = True) -> bool` | Cập nhật riêng khóa `completed_tasks[task_id]` thành `bool(completed)` (cũng tự bootstrap row nếu chưa tồn tại). |
+| `decrement_hint` | `(user_id: str, node_id: str) -> dict` | Giảm 1 lượt gợi ý cho `node_id` trong `hints_remaining` (từ giá trị hiện tại hoặc `default=3`, chặn dưới tại `0`, kiểm tra `node_id` không rỗng). Tự khởi tạo row nếu chưa có và trả về `{node_id, previous, remaining, decremented, hints_remaining}`. |
 
-### 3.5. Bảng `public.user_progress`
-Tiến độ học tập của người dùng theo thời gian thực.
+### 4.6. Code Submissions ([submissions.py](file:///d:/HK4/Computational%20Thinking/Project/AI_CS_Tutor/api/services/database/submissions.py))
 
-| Tên Cột | Kiểu Dữ Liệu | Khóa / Thuộc Tính | Mô Tả & Lưu Ý |
-| :--- | :--- | :--- | :--- |
-| `user_id` | `uuid` | Primary Key, Foreign Key -> `users.id` | Tiến độ của người dùng nào. |
-| `completed_tasks` | `jsonb` | DEFAULT '{}' | Danh sách bài học đã hoàn thành: `{"08-theory": true, "08-quiz": true}`. |
-| `quiz_answers` | `jsonb` | DEFAULT '{}' | Câu trả lời quiz đã chọn: `{"08-quiz": "opt-b"}`. |
-| `code_drafts` | `jsonb` | DEFAULT '{}' | Bản nháp code: `{"08-code": "class AVLTree { ... }"}`. |
-| `hints_remaining` | `jsonb` / `int` | DEFAULT 3 | Số lượt gợi ý AI còn lại hoặc object hạn mức. |
-| `roadmap_flow_state` | `jsonb` | Nullable | Vị trí pan/zoom hoặc trạng thái view của roadmap. |
-| `updated_at` | `timestamptz` | DEFAULT now() | Cập nhật tự động mỗi khi có thay đổi tiến độ. |
-
-### 3.6. Bảng `public.submissions`
-Lịch sử các lần nộp bài tập code C++ của học viên.
-
-| Tên Cột | Kiểu Dữ Liệu | Khóa / Thuộc Tính | Mô Tả & Lưu Ý |
-| :--- | :--- | :--- | :--- |
-| `id` | `uuid` | Primary Key, DEFAULT gen_random_uuid() | ID lần nộp. |
-| `user_id` | `uuid` | Foreign Key -> `users.id` | Học viên nộp bài. |
-| `task_id` | `text` | Foreign Key -> `tasks.id` | Bài tập coding được nộp. |
-| `code` | `text` | NOT NULL | Toàn bộ mã nguồn C++ được nộp. |
-| `language` | `text` | DEFAULT 'cpp' | Ngôn ngữ lập trình. |
-| `status` | `text` | NOT NULL | Kết quả: `'success'`, `'failed'`, `'compilation_error'`, `'timeout'`. |
-| `passed_count` | `integer` | DEFAULT 0 | Số lượng test cases vượt qua. |
-| `total_count` | `integer` | DEFAULT 0 | Tổng số lượng test cases. |
-| `execution_metrics` | `jsonb` | DEFAULT '{}' | Chỉ số chạy: `{"runtimeMs": 14, "memoryMb": "4.2 MB"}`. |
-| `test_results` | `jsonb` | DEFAULT '[]' | Kết quả chi tiết từng test case. |
-| `created_at` | `timestamptz` | DEFAULT now() | Thời gian nộp bài. |
-
----
-
-## 4. BẢNG CHECKLIST CÁC HÀM CẦN TRIỂN KHAI
-
-Tất cả các hàm dưới đây đã được dựng sẵn chữ ký, kiểu dữ liệu trả về và khối hướng dẫn 4 phần `TODO`. Đội ngũ Backend triển khai theo checklist sau:
-
-### 4.1. Tầng Cơ Sở Dữ Liệu (`services/database/database.py`)
-- [ ] `DatabaseService.get_user_by_email(email: str)`: Truy vấn người dùng theo email.
-- [ ] `DatabaseService.get_user_by_id(user_id: str)`: Truy vấn người dùng theo ID.
-- [ ] `DatabaseService.create_user(user_data: dict)`: Tạo mới tài khoản trong `public.users`.
-- [ ] `DatabaseService.update_user_password(user_id: str, new_hash: str)`: Cập nhật mật khẩu băm.
-- [ ] `DatabaseService.get_documents()`: Lấy danh sách tài liệu từ `public.knowledge_documents`.
-- [ ] `DatabaseService.create_document(doc_data: dict)`: Thêm tài liệu mới.
-- [ ] `DatabaseService.get_roadmap_nodes(document_id: Optional[str])`: Lấy danh sách nodes theo document.
-- [ ] `DatabaseService.get_tasks_for_roadmap()`: Lấy toàn bộ bài học thuộc roadmap.
-- [ ] `DatabaseService.get_task_by_id(task_id: str)`: Lấy chi tiết nội dung 1 task.
-- [ ] `DatabaseService.get_user_progress(user_id: str)`: Lấy bản ghi tiến độ từ `public.user_progress`.
-- [ ] `DatabaseService.upsert_user_progress(progress_data: dict)`: Cập nhật hoặc chèn tiến độ.
-- [ ] `DatabaseService.record_submission(submission_data: dict)`: Ghi nhận kết quả nộp bài vào `public.submissions`.
-
-### 4.2. Tầng Bảo Mật & Xác Thực (`modules/authenticate/`)
-- [ ] `security.py: hash_password(password: str) -> str`: Băm mật khẩu bằng Bcrypt.
-- [ ] `security.py: verify_password(plain_password: str, hashed_password: str) -> bool`: Kiểm tra mật khẩu.
-- [ ] `security.py: verify_password_with_timing_mitigation(...) -> bool`: Kiểm tra mật khẩu chống timing attack.
-- [ ] `security.py: create_access_token(user_id, email, role, account_type) -> str`: Tạo JWT Access Token (15 phút).
-- [ ] `security.py: create_refresh_token(user_id) -> str`: Tạo JWT Refresh Token (7 ngày).
-- [ ] `security.py: decode_token(token: str) -> dict`: Giải mã và thẩm định JWT.
-- [ ] `dependencies.py: get_current_user(...) -> dict`: FastAPI Dependency trích xuất user từ Cookie/Bearer token.
-- [ ] `dependencies.py: require_role(allowed_roles: list)`: Middleware kiểm tra quyền truy cập (Admin, Tutor, Student).
-- [ ] `login.py: /api/auth/login`: Xác thực đăng nhập, kiểm tra rate limit, cấp cặp token.
-- [ ] `login.py: /api/auth/refresh`: Cấp mới Access Token từ Refresh Token hợp lệ.
-- [ ] `login.py: /api/auth/me`: Trả về thông tin phiên người dùng hiện tại.
-- [ ] `login.py: /api/auth/guest`: Tạo tài khoản khách vãng lai dùng thử nhanh.
-- [ ] `signup.py: /api/auth/register & /api/auth/signup`: Đăng ký tài khoản mới, khởi tạo tiến độ.
-- [ ] `logout.py: /api/auth/logout`: Xóa HttpOnly Cookies, kết thúc phiên làm việc.
-
-### 4.3. Tầng Đánh Giá & Chấm Điểm Mã Nguồn (`modules/judge/evaluate.py`)
-- [ ] `evaluate_cpp_code(code: str, test_cases: list) -> dict`: Môi trường biên dịch `g++` an toàn (Sandbox/Docker), đo thời gian/RAM, so khớp stdout với expectedOutput.
-- [ ] `/api/code/run`: Chạy thử mã nguồn với Public Test Cases.
-- [ ] `/api/code/submit`: Chấm điểm chính thức toàn bộ Test Cases, ghi nhận vào `submissions` và cập nhật `user_progress`.
-
-### 4.4. Tầng Lộ Trình & Bài Học (`modules/lecture/`)
-- [ ] `roadmap.py: /api/roadmap`: Trả về toàn bộ cây kỹ năng kèm tasks theo `document_id`.
-- [ ] `roadmap.py: /api/tasks/{task_id}`: Trả về chi tiết bài học (ĐẶC BIỆT: loại bỏ `isCorrect` của Quiz và ẩn Private Test Cases của Coding).
-- [ ] `roadmap.py: /api/quiz/evaluate`: Chấm điểm câu hỏi trắc nghiệm ở phía Server.
-- [ ] `roadmap.py: GET /api/progress/{user_id}`: Lấy tiến độ học tập của học viên.
-- [ ] `roadmap.py: PUT /api/progress/{user_id}`: Lưu tiến độ học tập.
-- [ ] `ocr.py: /api/documents/upload`: Nhận file PDF, bóc tách cấu trúc kiến thức và tạo cây lộ trình.
-
-### 4.5. Tầng Trợ Giảng Socratic & Lưu Nháp (`modules/tutor.py` & `services/ai/ai.py`)
-- [ ] `ai.py: generate_socratic_guidance(...)`: Tạo lời thoại hướng dẫn Socratic qua Gemini Flash API.
-- [ ] `tutor.py: /api/tutor/chat`: Endpoint hội thoại với Trợ giảng AI.
-- [ ] `tutor.py: /api/progress/draft`: Lưu tự động bản nháp code C++ vào database.
-
----
-
-## 5. HƯỚNG DẪN KIỂM THỬ NHANH API
-
-### 5.1. Kiểm tra trạng thái Server
-```bash
-curl http://localhost:8000/health
-# Kết quả mong đợi: {"status": "healthy"}
-```
-
-### 5.2. Kiểm tra Swagger Documentation
-Mở trình duyệt truy cập: `http://localhost:8000/docs`  
-Giao diện Swagger UI hiển thị đầy đủ 19 endpoints với mô tả request body, response schema và các nút "Try it out".
-
-### 5.3. Kiểm tra mã phản hồi Skeleton
-Do toàn bộ ruột logic đã được thay bằng `raise HTTPException(status_code=501)` hoặc `raise NotImplementedError`, khi gọi thử bất kỳ endpoint nghiệp vụ nào (ví dụ `/api/roadmap` hoặc `/api/auth/login`):
-```bash
-curl -X GET http://localhost:8000/api/roadmap
-# Kết quả mong đợi:
-# HTTP/1.1 501 Not Implemented
-# {"detail": "TODO: Implement /api/roadmap"}
-```
-Khi bạn hoàn thành việc viết ruột cho hàm nào, mã phản hồi 501 sẽ được thay bằng dữ liệu thực tế kèm HTTP 200/201.
+| Phương thức | Tham số & Kiểu trả về | Chức năng & Hành vi |
+| :--- | :--- | :--- |
+| `record_submission` | `(submission_data: dict) -> dict \| None` | Lưu 1 lượt chạy/nộp bài vào `code_submissions`; tự sinh UUID (`uuid4()`) nếu payload chưa có `id`. |
+| `get_submissions_by_user` | `(user_id: str, task_id: str \| None = None, limit: int = 20) -> list[dict]` | Lấy lịch sử nộp bài của user theo thứ tự `submitted_at DESC`; hỗ trợ lọc theo `task_id` và kẹp `limit` trong khoảng `1..100`. |
+| `get_submission_by_id` | `(submission_id: str) -> dict \| None` | Lấy chi tiết 1 lần nộp bài theo `id`. |
