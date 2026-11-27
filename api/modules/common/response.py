@@ -1,10 +1,10 @@
+from enum import Enum
 from typing import Any, Dict, List, Optional
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
 
 class PublicUserDTO(BaseModel):
-    """Strict public user DTO (excludes password_hash and internal tokens)."""
     model_config = ConfigDict(extra="ignore")
 
     id: str
@@ -15,7 +15,6 @@ class PublicUserDTO(BaseModel):
 
 
 class UserProgressDTO(BaseModel):
-    """Strict user progress DTO matching Supabase jsonb schema."""
     model_config = ConfigDict(extra="ignore")
 
     userId: str
@@ -28,7 +27,6 @@ class UserProgressDTO(BaseModel):
 
 
 class TaskDetailDTO(BaseModel):
-    """Strict task detail DTO preventing raw JSONB over-exposure."""
     model_config = ConfigDict(extra="ignore")
 
     id: str
@@ -53,10 +51,7 @@ class TaskDetailDTO(BaseModel):
 
 
 def success_response(data: Any = None, message: str = "Success", status_code: int = 200) -> JSONResponse:
-    content = {
-        "success": True,
-        "message": message,
-    }
+    content = {"success": True, "message": message}
     if data is not None:
         if isinstance(data, BaseModel):
             content.update(data.model_dump(exclude_none=True))
@@ -67,11 +62,25 @@ def success_response(data: Any = None, message: str = "Success", status_code: in
     return JSONResponse(status_code=status_code, content=content)
 
 
-def error_response(message: str = "Error occurred", status_code: int = 400, details: Optional[Any] = None) -> JSONResponse:
-    content = {
-        "success": False,
-        "message": message,
-    }
+def error_response(
+    message: str = "Error occurred",
+    status_code: int = 400,
+    details: Optional[Any] = None,
+) -> JSONResponse:
+    content = {"success": False, "message": message}
     if details:
         content["details"] = details
     return JSONResponse(status_code=status_code, content=content)
+
+
+class Verdict(str, Enum):
+    AC = "AC"
+    WA = "WA"
+    TLE = "TLE"
+    CE = "CE"
+    RE = "RE"
+
+
+class CodeJudgeResponse(BaseModel):
+    verdict: Verdict
+    message: str = ""

@@ -9,7 +9,7 @@ from modules.lecture.roadmap_generator import (
     generate_module_tasks,
     generate_roadmap_skeleton,
 )
-from services.database.database import DatabaseService
+from services.database import DatabaseService
 
 router = APIRouter(prefix="/api", tags=["Roadmap & Lectures"])
 

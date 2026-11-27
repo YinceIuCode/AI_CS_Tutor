@@ -3,7 +3,7 @@ from fastapi import APIRouter, Body
 from modules.common.request import TutorChatRequest, SaveDraftRequest
 from modules.common.response import success_response, error_response
 from services.ai.ai import AIService
-from services.database.database import DatabaseService
+from services.database import DatabaseService
 
 router = APIRouter(prefix="/api", tags=["Socratic AI Tutor & Progress"])
 

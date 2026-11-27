@@ -1,102 +1,156 @@
+import logging
+import re
 import uuid
-from fastapi import APIRouter, Response, status
-from modules.common.request import SignupRequest
-from modules.common.response import PublicUserDTO, success_response, error_response
+
+from fastapi import APIRouter, status
+
+from modules.authenticate.login import (
+    _build_user_payload,
+    _handle_database_error,
+    _set_auth_cookies,
+)
 from modules.authenticate.security import (
-    hash_password,
     create_access_token,
     create_refresh_token,
-    REFRESH_TOKEN_EXPIRE_SECONDS,
-    ACCESS_TOKEN_EXPIRE_SECONDS,
+    hash_password,
 )
-from services.database.database import DatabaseService
+from modules.common.request import SignupRequest
+from modules.common.response import error_response, success_response
+from services.database import (
+    DatabaseError,
+    DatabaseService,
+    DuplicateRecordError,
+)
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
+EMAIL_REGEX = re.compile(r"^[\w\.-]+@([\w\.-]+\.)+[\w-]{2,}$")
+
+
 @router.post("/register")
 @router.post("/signup")
-def signup(request: SignupRequest, response: Response):
-    # 1. Validation
-    if not request.fullName or not request.fullName.strip():
-        return error_response("Please enter your full name.", status_code=status.HTTP_400_BAD_REQUEST)
+def signup(request: SignupRequest):
+    """
+    Xử lý đăng ký tài khoản người dùng mới:
+    1. Validate dữ liệu đầu vào (fullName, email hợp lệ, độ dài mật khẩu >= 8, confirmPassword khớp).
+    2. Kiểm tra email đã tồn tại hay chưa.
+    3. Mã hóa mật khẩu bằng bcrypt.
+    4. Tạo đồng bộ bản ghi tài khoản (public.users) và tiến độ rỗng (public.user_progress).
+    5. Tạo cặp Token kép (Access Token 15 phút, Refresh Token 7 ngày) và set HttpOnly Cookie.
+    6. Trả về thông tin user và accessToken theo định dạng chuẩn của frontend.
+    """
+    # ---------------------------------------------------------
+    # Bước 1: Validate dữ liệu đầu vào
+    # ---------------------------------------------------------
+    full_name = request.fullName.strip()
+    if not full_name:
+        return error_response(
+            message="Họ và tên không được để trống.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
 
-    norm_email = request.email.strip().lower()
-    if not norm_email or "@" not in norm_email:
-        return error_response("Please enter a valid email address.", status_code=status.HTTP_400_BAD_REQUEST)
+    email = request.email.strip().lower()
+    if not email or not EMAIL_REGEX.match(email):
+        return error_response(
+            message="Địa chỉ email không hợp lệ.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
 
-    if len(request.password) < 8:
-        return error_response("Password must contain at least 8 characters.", status_code=status.HTTP_400_BAD_REQUEST)
+    password = request.password
+    if len(password) < 8:
+        return error_response(
+            message="Mật khẩu phải có tối thiểu 8 ký tự.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
 
-    if request.confirmPassword and request.password != request.confirmPassword:
-        return error_response("Password confirmation does not match.", status_code=status.HTTP_400_BAD_REQUEST)
+    # Nếu người dùng có gửi confirmPassword thì bắt buộc phải trùng khớp
+    if request.confirmPassword is not None and request.confirmPassword != password:
+        return error_response(
+            message="Mật khẩu xác nhận không trùng khớp.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
 
-    # 2. Check if email already exists
-    existing = DatabaseService.get_user_by_email(norm_email)
-    if existing:
-        return error_response("An account with this email already exists.", status_code=status.HTTP_400_BAD_REQUEST)
+    # ---------------------------------------------------------
+    # Bước 2: Kiểm tra email đã tồn tại chưa
+    # ---------------------------------------------------------
+    try:
+        existing_user = DatabaseService.get_user_by_email(email)
+    except DatabaseError as exc:
+        return _handle_database_error(exc, "signup.get_user_by_email")
 
-    # 3. Create user in Supabase with Bcrypt Hash
+    if existing_user:
+        return error_response(
+            message="Email này đã được sử dụng. Vui lòng chọn email khác hoặc đăng nhập.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+
+    # ---------------------------------------------------------
+    # Bước 3: Mã hóa mật khẩu & chuẩn bị dữ liệu
+    # ---------------------------------------------------------
     new_user_id = str(uuid.uuid4())
-    password_hash = hash_password(request.password)
+    pw_hash = hash_password(password)
 
-    new_user = {
+    new_user_data = {
         "id": new_user_id,
-        "email": norm_email,
-        "full_name": request.fullName.strip(),
-        "password_hash": password_hash,
+        "email": email,
+        "full_name": full_name,
+        "password_hash": pw_hash,
         "role": "student",
-        "account_type": "registered"
+        "account_type": "registered",
     }
 
-    created = DatabaseService.create_user(new_user)
-    if not created:
-        return error_response("Could not create user account on database.", status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    # ---------------------------------------------------------
+    # Bước 4: Lưu user và khởi tạo user_progress đồng bộ (kèm rollback bù trừ)
+    # ---------------------------------------------------------
+    try:
+        created_user = DatabaseService.create_user_with_progress(new_user_data)
+    except DuplicateRecordError:
+        return error_response(
+            message="Email này đã được sử dụng. Vui lòng chọn email khác hoặc đăng nhập.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+    except DatabaseError as exc:
+        return _handle_database_error(exc, "signup.create_user_with_progress")
 
-    # 4. Initialize empty user_progress (hints_remaining uses jsonb dict schema)
-    DatabaseService.upsert_user_progress({
-        "user_id": new_user_id,
-        "completed_tasks": {},
-        "quiz_answers": {},
-        "code_drafts": {},
-        "hints_remaining": {"default": 3}
-    })
+    if not created_user:
+        return error_response(
+            message="Không thể tạo tài khoản trên cơ sở dữ liệu. Vui lòng thử lại sau.",
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        )
 
-    # 5. Dual Token Generation (Access 15m, Refresh 7d)
-    access_token = create_access_token(new_user_id, norm_email, "student", "registered")
-    refresh_token = create_refresh_token(new_user_id)
+    user_id = created_user.get("id") or new_user_id
 
-    response.set_cookie(
-        key="refresh_token",
-        value=refresh_token,
-        httponly=True,
-        max_age=REFRESH_TOKEN_EXPIRE_SECONDS,
-        samesite="lax",
-        secure=False,
-        path="/"
-    )
-    response.set_cookie(
-        key="access_token",
-        value=access_token,
-        httponly=True,
-        max_age=ACCESS_TOKEN_EXPIRE_SECONDS,
-        samesite="lax",
-        secure=False,
-        path="/"
-    )
-
-    public_user = PublicUserDTO(
-        id=new_user_id,
-        email=norm_email,
-        fullName=request.fullName.strip(),
+    # ---------------------------------------------------------
+    # Bước 5: Cấp cặp JWT Tokens & Thiết lập HttpOnly Cookie
+    # ---------------------------------------------------------
+    access_token = create_access_token(
+        user_id=user_id,
+        email=email,
         role="student",
-        accountType="registered",
-    ).model_dump()
-
-    return success_response(
-        {
-            "user": public_user,
-            "accessToken": access_token
-        },
-        message="Account created successfully!",
-        status_code=status.HTTP_201_CREATED
+        account_type="registered",
     )
+    refresh_token = create_refresh_token(user_id=user_id)
+
+    # ---------------------------------------------------------
+    # Bước 6: Trả về kết quả cho Frontend (HTTP 201 Created)
+    # ---------------------------------------------------------
+    user_payload = _build_user_payload(
+        user_id=user_id,
+        email=email,
+        full_name=full_name,
+        role="student",
+        account_type="registered",
+    )
+
+    json_response = success_response(
+        data={
+            "accessToken": access_token,
+            "user": user_payload,
+        },
+        message="Đăng ký tài khoản thành công.",
+        status_code=status.HTTP_201_CREATED,
+    )
+    _set_auth_cookies(json_response, access_token=access_token, refresh_token=refresh_token)
+    return json_response

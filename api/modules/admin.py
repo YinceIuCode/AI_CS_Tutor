@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, status
 from modules.authenticate.dependencies import require_role
 from modules.common.config import SUPABASE_URL
 from modules.common.response import error_response, success_response
-from services.database.database import (
+from services.database import (
     ADMIN_TABLE_COLUMNS,
     DatabaseError,
     DatabaseService,

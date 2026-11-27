@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, status
 from modules.authenticate.dependencies import get_optional_current_user
 from modules.common.request import CodeRunRequest, CodeSubmitRequest
 from modules.common.response import success_response, error_response
-from services.database.database import DatabaseService, is_valid_uuid
+from services.database import DatabaseService, is_valid_uuid
 
 router = APIRouter(prefix="/api", tags=["Judge & Evaluation"])
 

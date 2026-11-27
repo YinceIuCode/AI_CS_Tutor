@@ -1,14 +1,19 @@
-## 🎯 PR Objective
-[Describe the main purpose of this Pull Request]
+## What
+<one or two sentences>
 
-## 🛠 Key Changes
-- [Change 1]
-- [Change 2]
+## Why
+Closes #<issue>. <use case / acceptance criteria>
 
-## 🧪 Testing Instructions (For Reviewers)
-1. 
-2. 
+## How tested
+- [ ] `pytest -q` passes
+- [ ] manual check: <steps>
 
-## ✅ Checklist
-- [ ] Code runs smoothly locally without errors.
-- [ ] No junk/hidden files (`.git`, `venv`) are pushed to the remote repository.
+## AI use
+<tool, what it produced, what you changed, how you verified — or "None">
+
+## Definition of Done
+- [ ] acceptance criteria met
+- [ ] tests added or updated
+- [ ] no secrets or personal data
+- [ ] README / docs updated if behaviour changed
+- [ ] reviewed and approved by the assigned reviewer

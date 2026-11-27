@@ -1,38 +1,74 @@
 import os
 from pathlib import Path
+from pydantic import BaseModel
 
-# Load .env file manually if python-dotenv is not installed
-env_path = Path(__file__).resolve().parent.parent.parent / ".env"
-if env_path.exists():
-    with open(env_path, "r", encoding="utf-8") as f:
+API_DIR = Path(__file__).resolve().parent.parent.parent
+ENV_PATH = API_DIR / ".env"
+
+if ENV_PATH.exists():
+    with open(ENV_PATH, "r", encoding="utf-8") as f:
         for line in f:
             line = line.strip()
-            if not line or line.startswith("#"):
+            if not line or line.startswith("#") or "=" not in line:
                 continue
-            if "=" in line:
-                key, val = line.split("=", 1)
-                os.environ.setdefault(key.strip(), val.strip().strip("'\""))
+            key, val = line.split("=", 1)
+            os.environ.setdefault(key.strip(), val.strip().strip("'\""))
 
-# Configuration Constants (no hardcoded credentials in source code)
-SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
-SUPABASE_KEY = os.getenv("SUPABASE_KEY", "").strip()
-SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
 
-# Prefer service_role key for server-side database operations
-# (required once password_hash SELECT is revoked from anon/authenticated)
-SUPABASE_BACKEND_KEY = SUPABASE_SERVICE_ROLE_KEY or SUPABASE_KEY
+class Settings(BaseModel):
+    supabase_url: str = os.getenv("SUPABASE_URL", "").strip()
+    supabase_key: str = os.getenv("SUPABASE_KEY", "").strip()
+    supabase_service_role_key: str = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    api_jwt_key: str = os.getenv("API_JWT_KEY", "").strip()
+    jwt_secret_key: str = os.getenv("JWT_SECRET_KEY", "").strip()
+    api_jwt_algorithm: str = os.getenv("API_JWT_ALGORITHM", "HS256").strip()
+    jwt_algorithm: str = os.getenv("JWT_ALGORITHM", "").strip()
+    api_jwt_key_lifetime: str = os.getenv("API_JWT_KEY_LIFETIME", "900").strip()
+    access_token_expire_minutes: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "10080"))
+    gemini_key: str = os.getenv("GEMINI_KEY", "").strip()
+    gemini_api_key: str = os.getenv("GEMINI_API_KEY", "").strip()
 
-JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "offbyone_dev_jwt_secret_change_in_production")
-JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
-ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "10080"))
+    llm_base_url: str = os.getenv("LLM_BASE_URL", "http://localhost:11434/v1").strip()
+    llm_api_key: str = os.getenv("LLM_API_KEY", "ollama").strip()
+    llm_model: str = os.getenv("LLM_MODEL", "qwen2.5-coder:7b").strip()
+    embedding_model: str = os.getenv("EMBEDDING_MODEL", "bge-m3").strip()
+    allowed_origins: str = os.getenv(
+        "ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"
+    )
 
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-LLM_BASE_URL = os.getenv("LLM_BASE_URL", "http://localhost:11434/v1").strip()
-LLM_API_KEY = os.getenv("LLM_API_KEY", "ollama").strip()
-LLM_MODEL = os.getenv("LLM_MODEL", "qwen2.5-coder:7b").strip()
-EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "bge-m3").strip()
+    api_judge_image: str = os.getenv("API_JUDGE_IMAGE", "judge")
+    api_judge_time_limit: float = float(os.getenv("API_JUDGE_TIME_LIMIT", "2.0"))
+    api_judge_compile_time_limit: float = float(os.getenv("API_JUDGE_COMPILE_TIME_LIMIT", "10.0"))
+    api_judge_memory: int = int(os.getenv("API_JUDGE_MEMORY", "256"))
+    api_judge_cpus: float = float(os.getenv("API_JUDGE_CPUS", "1.0"))
+    api_judge_pids: int = int(os.getenv("API_JUDGE_PIDS", "64"))
+    api_judge_max_output: int = int(os.getenv("API_JUDGE_MAX_OUTPUT", "1024"))
+    api_judge_workers: int = int(os.getenv("API_JUDGE_WORKERS", "4"))
+
+
+settings: Settings = Settings()
+
+SUPABASE_URL = settings.supabase_url
+SUPABASE_SERVICE_ROLE_KEY = settings.supabase_service_role_key
+SUPABASE_BACKEND_KEY = SUPABASE_SERVICE_ROLE_KEY or settings.supabase_key
+SUPABASE_KEY = SUPABASE_BACKEND_KEY
+
+JWT_SECRET_KEY = (
+    settings.api_jwt_key
+    or settings.jwt_secret_key
+    or "offbyone_dev_jwt_secret_change_in_production"
+)
+JWT_ALGORITHM = settings.api_jwt_algorithm or settings.jwt_algorithm or "HS256"
+ACCESS_TOKEN_EXPIRE_MINUTES = settings.access_token_expire_minutes
+
+GEMINI_API_KEY = settings.gemini_api_key or settings.gemini_key
+LLM_BASE_URL = settings.llm_base_url
+LLM_API_KEY = settings.llm_api_key
+LLM_MODEL = settings.llm_model
+EMBEDDING_MODEL = settings.embedding_model
+
 ALLOWED_ORIGINS = [
     origin.strip()
-    for origin in os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",")
+    for origin in settings.allowed_origins.split(",")
     if origin.strip()
-]
+] or ["http://localhost:3000", "http://127.0.0.1:3000"]
