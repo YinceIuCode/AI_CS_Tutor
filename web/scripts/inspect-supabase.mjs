@@ -44,16 +44,18 @@ function loadEnv() {
 }
 
 const env = loadEnv()
-const SUPABASE_URL =
-  env.NEXT_PUBLIC_SUPABASE_URL ||
-  env.SUPABASE_URL ||
-  "https://kcpgwxsibuqgkudgbjgd.supabase.co"
+const SUPABASE_URL = env.NEXT_PUBLIC_SUPABASE_URL || env.SUPABASE_URL || ""
 const SUPABASE_KEY =
   env.SUPABASE_SERVICE_ROLE_KEY ||
   env.NEXT_PUBLIC_SUPABASE_KEY ||
   env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
   env.SUPABASE_KEY ||
-  "sb_publishable_DCMS9ckBfOOVZSMzwIpO1g_FrSOLZP1"
+  ""
+
+if (!SUPABASE_URL || !SUPABASE_KEY) {
+  console.error("Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY/SUPABASE_KEY in .env files.")
+  process.exit(1)
+}
 
 const TABLES = [
   "users",
@@ -120,15 +122,22 @@ async function main() {
   let hasError = false
   const counts = {}
 
-  // 1. Fetch all 6 tables directly
+  // 1. Fetch all 6 tables directly (strictly redact password_hash on users)
   for (const table of TABLES) {
     process.stdout.write(`Fetching [${table}]... `)
     try {
       const rows = await fetchTable(table)
-      snapshot.tables[table] = rows
-      counts[table] = rows.length
-      snapshot.metadata.counts[table] = rows.length
-      console.log(`${COLORS.green}OK (${rows.length} rows)${COLORS.reset}`)
+      const sanitizedRows =
+        table === "users"
+          ? rows.map(({ password_hash, ...safeUser }) => ({
+              ...safeUser,
+              password_hash: password_hash ? "[REDACTED]" : null,
+            }))
+          : rows
+      snapshot.tables[table] = sanitizedRows
+      counts[table] = sanitizedRows.length
+      snapshot.metadata.counts[table] = sanitizedRows.length
+      console.log(`${COLORS.green}OK (${sanitizedRows.length} rows)${COLORS.reset}`)
     } catch (err) {
       hasError = true
       snapshot.tables[table] = []

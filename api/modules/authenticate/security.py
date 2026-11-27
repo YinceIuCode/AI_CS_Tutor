@@ -3,6 +3,7 @@ import json
 import base64
 import hmac
 import hashlib
+import secrets
 from typing import Optional, Dict, Any, Tuple
 from fastapi import Request
 from modules.common.config import JWT_SECRET_KEY, JWT_ALGORITHM
@@ -26,20 +27,33 @@ except ImportError:
 # Pre-computed valid bcrypt cost 12 dummy hash for timing attack mitigation
 DUMMY_BCRYPT_HASH = "$2b$12$8Y.4e1Qy2fE07KzHj0nNweq70jL5o8mBvV2N0D1E3F4G5H6I7J8K9"
 
+# OWASP 2023+ recommended minimum iterations for PBKDF2-HMAC-SHA256
+PBKDF2_ITERATIONS = 600_000
+PBKDF2_MIN_ACCEPTED_ITERATIONS = 100_000
+PBKDF2_SALT_BYTES = 16
+DUMMY_PBKDF2_SALT = b"offbyone_dummy16"
+
 # ====================================================================
-# 1. BCRYPT PASSWORD HASHING & UPGRADE LOGIC
+# 1. PASSWORD HASHING (BCRYPT PRIMARY + PBKDF2-HMAC-SHA256 FALLBACK)
 # ====================================================================
 
 def hash_password(plain_password: str) -> str:
-    """Hash password using Bcrypt (cost factor = 12) with SHA-256 fallback."""
+    """
+    Hash password using Bcrypt (cost factor = 12) when available,
+    or PBKDF2-HMAC-SHA256 (600,000 iterations + 128-bit CSPRNG salt).
+    """
     if HAS_BCRYPT and bcrypt:
         salt = bcrypt.gensalt(rounds=12)
         return bcrypt.hashpw(plain_password.encode("utf-8"), salt).decode("utf-8")
-    
-    # Pure Python SHA-256 + Salt fallback
-    salt_hex = hashlib.sha256(f"offbyone_salt_{time.time()}".encode()).hexdigest()[:16]
-    hashed = hashlib.sha256(f"{salt_hex}{plain_password}".encode()).hexdigest()
-    return f"pbkdf2_sha256$12000${salt_hex}${hashed}"
+
+    salt_bytes = secrets.token_bytes(PBKDF2_SALT_BYTES)
+    derived = hashlib.pbkdf2_hmac(
+        "sha256",
+        plain_password.encode("utf-8"),
+        salt_bytes,
+        PBKDF2_ITERATIONS,
+    )
+    return f"pbkdf2_sha256${PBKDF2_ITERATIONS}${salt_bytes.hex()}${derived.hex()}"
 
 def is_bcrypt_hash(hash_str: str) -> bool:
     """Check if string matches standard bcrypt signature ($2a$, $2b$, or $2y$)."""
@@ -47,12 +61,48 @@ def is_bcrypt_hash(hash_str: str) -> bool:
         return False
     return hash_str.startswith("$2a$") or hash_str.startswith("$2b$") or hash_str.startswith("$2y$")
 
+def is_pbkdf2_hash(hash_str: str) -> bool:
+    """Check if string matches PBKDF2-HMAC-SHA256 signature (pbkdf2_sha256$iter$salt$hash)."""
+    if not hash_str:
+        return False
+    return hash_str.startswith("pbkdf2_sha256$")
+
+def _verify_pbkdf2_hash(plain_password: str, stored_hash: str) -> Tuple[bool, bool]:
+    """
+    Verify PBKDF2-HMAC-SHA256 hash using constant-time hmac.compare_digest.
+    Rejects hashes with weak iteration counts (< PBKDF2_MIN_ACCEPTED_ITERATIONS).
+    """
+    parts = stored_hash.split("$")
+    if len(parts) != 4 or parts[0] != "pbkdf2_sha256":
+        return False, False
+
+    try:
+        iterations = int(parts[1])
+        if iterations < PBKDF2_MIN_ACCEPTED_ITERATIONS:
+            return False, False
+        salt_bytes = bytes.fromhex(parts[2])
+        expected_hex = parts[3]
+    except (ValueError, TypeError):
+        return False, False
+
+    derived_hex = hashlib.pbkdf2_hmac(
+        "sha256",
+        plain_password.encode("utf-8"),
+        salt_bytes,
+        iterations,
+    ).hex()
+
+    is_valid = hmac.compare_digest(derived_hex, expected_hex)
+    needs_upgrade = is_valid and (HAS_BCRYPT or iterations < PBKDF2_ITERATIONS)
+    return is_valid, needs_upgrade
+
 def verify_password_internal(plain_password: str, stored_hash: str) -> Tuple[bool, bool]:
     """
-    Verifies password and checks if the hash needs upgrading to Bcrypt.
+    Verifies password against strong salted hashes only (Bcrypt or PBKDF2-HMAC-SHA256).
+    Legacy plaintext formats are strictly rejected.
     Returns: (is_valid, needs_upgrade)
     """
-    if not stored_hash:
+    if not stored_hash or not plain_password:
         return False, False
 
     # 1. Standard Bcrypt format
@@ -65,30 +115,17 @@ def verify_password_internal(plain_password: str, stored_hash: str) -> Tuple[boo
                 return False, False
         return False, False
 
-    # 2. Legacy seed data format: 'offbyone_demo_hash::<email>::<pass>' or 'offbyone_demo_hash::<pass>'
-    if stored_hash.startswith("offbyone_demo_hash::"):
-        parts = stored_hash.split("::")
-        plain_in_db = parts[-1]
-        if plain_in_db == plain_password:
-            return True, True  # Match found, mark for automatic upgrade to Bcrypt!
-        return False, False
-
-    # 3. Old sha256 development salt format
-    old_computed = "h_" + hashlib.sha256(f"algopath_salt_{plain_password}".encode("utf-8")).hexdigest()[:8]
-    if stored_hash == old_computed:
-        return True, True
-
-    # 4. Fallback direct plain-text match (dev seeds)
-    if stored_hash == plain_password:
-        return True, True
+    # 2. Standard PBKDF2-HMAC-SHA256 format
+    if is_pbkdf2_hash(stored_hash):
+        return _verify_pbkdf2_hash(plain_password, stored_hash)
 
     return False, False
 
 def verify_password_with_timing_mitigation(plain_password: str, stored_hash: Optional[str]) -> Tuple[bool, bool]:
     """
-    Executes password verification.
-    If stored_hash is None (user does not exist), executes verification against
-    DUMMY_BCRYPT_HASH to prevent timing attacks.
+    Executes password verification with timing attack mitigation.
+    If stored_hash is None (user does not exist), executes a dummy hash check
+    to equalize response latency.
     """
     if stored_hash is None:
         if HAS_BCRYPT and bcrypt:
@@ -97,10 +134,20 @@ def verify_password_with_timing_mitigation(plain_password: str, stored_hash: Opt
             except Exception:
                 pass
         else:
-            hashlib.sha256(f"dummy_salt_{plain_password}".encode()).hexdigest()
+            hashlib.pbkdf2_hmac(
+                "sha256",
+                plain_password.encode("utf-8"),
+                DUMMY_PBKDF2_SALT,
+                PBKDF2_ITERATIONS,
+            )
         return False, False
 
     return verify_password_internal(plain_password, stored_hash)
+
+def verify_password(plain_password: str, stored_hash: Optional[str]) -> bool:
+    """Boolean helper for verifying a plaintext password against a stored hash."""
+    is_valid, _ = verify_password_with_timing_mitigation(plain_password, stored_hash)
+    return is_valid
 
 # ====================================================================
 # 2. DUAL TOKEN CREATION & VERIFICATION (ACCESS + REFRESH)

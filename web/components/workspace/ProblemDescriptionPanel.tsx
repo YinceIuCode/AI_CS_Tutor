@@ -154,17 +154,17 @@ export function ProblemDescriptionPanel({
     <aside
       aria-label="Problem Description"
       className={cn(
-        "flex h-full flex-col overflow-hidden bg-surface-secondary select-text transition-colors duration-150 ease-out",
+        "flex h-full flex-col overflow-hidden bg-[#FFFFFF] dark:bg-surface-secondary text-[#111827] dark:text-text-primary select-text transition-colors duration-150 ease-out",
         className
       )}
     >
       {/* 1. Header Bar */}
-      <div className="flex shrink-0 items-center justify-between border-b border-border-subtle bg-surface px-4 py-2.5">
+      <div className="flex shrink-0 items-center justify-between border-b border-[#D1D8E3] dark:border-border-subtle bg-[#F8FAFC] dark:bg-surface px-4 py-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="flex size-6 shrink-0 items-center justify-center rounded-md bg-[#7aa2f7]/15 text-[#7aa2f7]">
+          <div className="flex size-6 shrink-0 items-center justify-center rounded-md bg-[#EEF2FF] text-[#4F46E5] dark:bg-[#7aa2f7]/15 dark:text-[#7aa2f7]">
             <BookOpen className="size-3.5" />
           </div>
-          <span className="text-xs font-bold text-text-primary uppercase tracking-wider truncate">
+          <span className="text-xs font-bold text-[#111827] dark:text-text-primary uppercase tracking-wider truncate">
             Problem Description
           </span>
           <span
@@ -184,7 +184,7 @@ export function ProblemDescriptionPanel({
             onClick={onToggleCollapse}
             title="Collapse Problem Description"
             aria-label="Collapse Problem Description"
-            className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md border border-border-subtle bg-surface-secondary text-text-muted transition-colors hover:border-[#7aa2f7]/50 hover:text-[#7aa2f7]"
+            className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md border border-[#D1D8E3] dark:border-border-subtle bg-[#FFFFFF] dark:bg-surface-secondary text-[#4B5563] dark:text-text-muted transition-colors hover:border-[#4F46E5] hover:text-[#4F46E5]"
           >
             <PanelLeftClose className="size-3.5" />
           </button>
@@ -192,10 +192,10 @@ export function ProblemDescriptionPanel({
       </div>
 
       {/* 2. Scrollable Content Area */}
-      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5 text-text-secondary text-xs sm:text-[13px] leading-relaxed custom-description-scrollbar">
+      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5 text-[#4B5563] dark:text-text-secondary text-xs sm:text-[13px] leading-relaxed custom-description-scrollbar">
         {/* Title */}
         <div>
-          <h2 className="text-sm sm:text-base font-extrabold text-text-primary tracking-tight">
+          <h2 className="text-sm sm:text-base font-extrabold text-[#111827] dark:text-text-primary tracking-tight">
             {problem.title || taskTitle || "Problem Specification"}
           </h2>
         </div>
@@ -219,7 +219,7 @@ export function ProblemDescriptionPanel({
           )
             .split("\n\n")
             .map((para: string, i: number) => (
-              <p key={i} className="text-text-secondary leading-relaxed">
+              <p key={i} className="text-[#4B5563] dark:text-text-secondary leading-relaxed">
                 {renderFormattedInlineText(para)}
               </p>
             ))}
@@ -227,23 +227,23 @@ export function ProblemDescriptionPanel({
 
         {/* Input & Output Format */}
         {(problem.inputFormat || problem.outputFormat) && (
-          <div className="space-y-2.5 rounded-xl border border-border-subtle bg-surface/60 p-3.5">
+          <div className="space-y-2.5 rounded-xl border border-[#D1D8E3] dark:border-border-subtle bg-[#F1F5F9] dark:bg-surface/60 p-3.5">
             {problem.inputFormat && (
               <div>
-                <span className="font-semibold text-text-primary text-[11px] uppercase tracking-wider block mb-1">
+                <span className="font-semibold text-[#111827] dark:text-text-primary text-[11px] uppercase tracking-wider block mb-1">
                   Input Format
                 </span>
-                <div className="text-text-secondary leading-relaxed text-[12px]">
+                <div className="text-[#4B5563] dark:text-text-secondary leading-relaxed text-[12px]">
                   {renderFormattedInlineText(problem.inputFormat)}
                 </div>
               </div>
             )}
             {problem.outputFormat && (
-              <div className={cn(problem.inputFormat && "border-t border-border-subtle/70 pt-2.5")}>
-                <span className="font-semibold text-text-primary text-[11px] uppercase tracking-wider block mb-1">
+              <div className={cn(problem.inputFormat && "border-t border-[#D1D8E3] dark:border-border-subtle/70 pt-2.5")}>
+                <span className="font-semibold text-[#111827] dark:text-text-primary text-[11px] uppercase tracking-wider block mb-1">
                   Output Format
                 </span>
-                <div className="text-text-secondary leading-relaxed text-[12px]">
+                <div className="text-[#4B5563] dark:text-text-secondary leading-relaxed text-[12px]">
                   {renderFormattedInlineText(problem.outputFormat)}
                 </div>
               </div>
@@ -254,8 +254,8 @@ export function ProblemDescriptionPanel({
         {/* Examples Section */}
         {problem.examples && problem.examples.length > 0 && (
           <div className="space-y-3.5">
-            <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-text-primary">
-              <Terminal className="size-3.5 text-cyan" />
+            <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#111827] dark:text-text-primary">
+              <Terminal className="size-3.5 text-[#0284C7] dark:text-cyan" />
               <span>Examples</span>
             </div>
 
@@ -263,21 +263,21 @@ export function ProblemDescriptionPanel({
               {problem.examples.map((example, idx) => (
                 <div
                   key={idx}
-                  className="rounded-xl border border-border-subtle bg-surface/70 overflow-hidden"
+                  className="rounded-xl border border-[#D1D8E3] dark:border-border-subtle bg-[#F1F5F9] dark:bg-surface/70 overflow-hidden"
                 >
                   {/* Example Header */}
-                  <div className="flex items-center justify-between border-b border-border-subtle/80 bg-surface px-3 py-1.5 text-[11px] font-semibold text-text-muted">
+                  <div className="flex items-center justify-between border-b border-[#D1D8E3] dark:border-border-subtle/80 bg-[#F8FAFC] dark:bg-surface px-3 py-1.5 text-[11px] font-semibold text-[#6B7280] dark:text-text-muted">
                     <span>Example {idx + 1}</span>
                     <button
                       type="button"
                       onClick={() => handleCopy(example.input, idx)}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-text-muted hover:text-cyan transition-colors"
+                      className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-[#6B7280] hover:text-[#4F46E5] dark:text-text-muted dark:hover:text-cyan transition-colors"
                       title="Copy example input"
                     >
                       {copiedExampleIndex === idx ? (
                         <>
-                          <Check className="size-2.5 text-success" />
-                          <span className="text-success font-semibold">Copied</span>
+                          <Check className="size-2.5 text-[#059669] dark:text-success" />
+                          <span className="text-[#059669] dark:text-success font-semibold">Copied</span>
                         </>
                       ) : (
                         <>
@@ -291,26 +291,26 @@ export function ProblemDescriptionPanel({
                   {/* Example Body */}
                   <div className="p-3 space-y-2 font-mono text-[11px]">
                     <div>
-                      <span className="text-text-muted block text-[10px] font-sans font-medium uppercase tracking-wider mb-1">
+                      <span className="text-[#6B7280] dark:text-text-muted block text-[10px] font-sans font-medium uppercase tracking-wider mb-1">
                         Input
                       </span>
-                      <pre className="rounded-lg border border-border-subtle bg-background p-2 text-text-primary overflow-x-auto whitespace-pre-wrap leading-snug">
+                      <pre className="rounded-lg border border-[#D1D8E3] dark:border-border-subtle bg-[#FFFFFF] dark:bg-background p-2 text-[#111827] dark:text-text-primary overflow-x-auto whitespace-pre-wrap leading-snug">
                         {example.input}
                       </pre>
                     </div>
 
                     <div>
-                      <span className="text-text-muted block text-[10px] font-sans font-medium uppercase tracking-wider mb-1">
+                      <span className="text-[#6B7280] dark:text-text-muted block text-[10px] font-sans font-medium uppercase tracking-wider mb-1">
                         Output
                       </span>
-                      <pre className="rounded-lg border border-border-subtle bg-background p-2 text-cyan overflow-x-auto whitespace-pre-wrap leading-snug font-bold">
+                      <pre className="rounded-lg border border-[#D1D8E3] dark:border-border-subtle bg-[#FFFFFF] dark:bg-background p-2 text-[#0284C7] dark:text-cyan overflow-x-auto whitespace-pre-wrap leading-snug font-bold">
                         {example.output}
                       </pre>
                     </div>
 
                     {example.explanation && (
-                      <div className="pt-1 text-[11px] font-sans font-normal text-text-muted leading-relaxed">
-                        <span className="font-semibold text-text-primary">
+                      <div className="pt-1 text-[11px] font-sans font-normal text-[#6B7280] dark:text-text-muted leading-relaxed">
+                        <span className="font-semibold text-[#111827] dark:text-text-primary">
                           Explanation:{" "}
                         </span>
                         {renderFormattedInlineText(example.explanation)}
@@ -326,10 +326,10 @@ export function ProblemDescriptionPanel({
         {/* Constraints Section */}
         {problem.constraints && problem.constraints.length > 0 && (
           <div className="space-y-2">
-            <span className="font-bold text-text-primary text-xs uppercase tracking-wider block">
+            <span className="font-bold text-[#111827] dark:text-text-primary text-xs uppercase tracking-wider block">
               Constraints:
             </span>
-            <ul className="space-y-1 rounded-xl border border-border-subtle bg-surface/50 p-3 pl-6 list-disc font-mono text-[11px] text-text-secondary marker:text-cyan">
+            <ul className="space-y-1 rounded-xl border border-[#D1D8E3] dark:border-border-subtle bg-[#F1F5F9] dark:bg-surface/50 p-3 pl-6 list-disc font-mono text-[11px] text-[#4B5563] dark:text-text-secondary marker:text-[#0284C7] dark:marker:text-cyan">
               {problem.constraints.map((constraint, idx) => (
                 <li key={idx} className="leading-snug">
                   {renderFormattedInlineText(constraint)}
@@ -355,3 +355,6 @@ export function ProblemDescriptionPanel({
     </aside>
   )
 }
+
+export default ProblemDescriptionPanel
+

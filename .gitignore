@@ -70,6 +70,12 @@ web_modules/
 .env.*
 !.env.example
 
+# Supabase raw inspection snapshots (may contain sensitive DB exports)
+web/supabase_snapshot.json
+
+# Manual local AI test outputs
+api/tests/manual/.outputs/
+
 # parcel-bundler cache (https://parceljs.org/)
 .cache
 .parcel-cache

@@ -13,7 +13,7 @@ import {
 import "@xyflow/react/dist/style.css"
 import { Maximize2, Minus, Move, Plus } from "lucide-react"
 import CustomRoadmapNode from "@/components/roadmap/CustomRoadmapNode"
-import { buildLayoutedRoadmapGraph } from "@/utils/graphLayout"
+import { buildLayoutedRoadmapGraph } from "@/lib/graphLayout"
 
 const nodeTypes = {
   roadmapNode: CustomRoadmapNode,
@@ -123,8 +123,8 @@ function RoadmapFlowInner({
         <Background
           variant={BackgroundVariant.Dots}
           gap={22}
-          size={1.4}
-          color="var(--dot-grid-color, var(--color-border-subtle, #292E42))"
+          size={1.25}
+          color="var(--dot-grid-color, #B4C0D0)"
         />
       </ReactFlow>
 
@@ -177,10 +177,12 @@ function RoadmapFlowInner({
   )
 }
 
-export default function RoadmapCanvas(props) {
+export function RoadmapCanvas(props) {
   return (
     <ReactFlowProvider>
       <RoadmapFlowInner {...props} />
     </ReactFlowProvider>
   )
 }
+
+export default RoadmapCanvas

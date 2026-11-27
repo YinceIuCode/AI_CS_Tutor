@@ -2,15 +2,8 @@
 
 import * as React from "react"
 import { Handle, Position } from "@xyflow/react"
-import { Check, Lock, Sparkles } from "lucide-react"
+import { Check, FileText, Lock, RefreshCw, Sparkles } from "lucide-react"
 
-/**
- * Custom React Flow Node — Tokyo Night "Skill Orb / Medallion" Design with 450ms Delayed Hover Preview:
- * - Preserves the true Skill Tree / Constellation feel (circular multi-ring orb).
- * - Hovering for 450ms reveals a compact side preview card showing ONLY:
- *   Topic Name, Status Badge, Progress %, and Task Count (no Enter Workspace button).
- * - Clicking the node opens the full Detail Pop-up Modal.
- */
 function CustomRoadmapNode({ data }) {
   const status = data?.status || "locked"
   const isSelected = Boolean(data?.isSelected)
@@ -19,7 +12,11 @@ function CustomRoadmapNode({ data }) {
   const progress =
     data?.progress ??
     (totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0)
-  const tasks = Array.isArray(data?.tasks) ? data.tasks : []
+  const groundingStatus = data?.groundingStatus || "grounded"
+  const matchedGroupCount = data?.matchedGroupCount ?? 0
+  const matchedFileCount = data?.matchedFileCount ?? 0
+  const hasUpdateAvailable = groundingStatus === "update_available"
+  const isUngrounded = groundingStatus === "ungrounded"
 
   // Delayed Hover Preview state (450ms delay)
   const [showHoverPreview, setShowHoverPreview] = React.useState(false)
@@ -76,24 +73,24 @@ function CustomRoadmapNode({ data }) {
 
   const coreStyle =
     status === "completed"
-      ? "border-[2.5px] border-[#10b981] bg-[#0d2822] shadow-[0_0_12px_rgba(16,185,129,0.25)]"
+      ? "border-[2.5px] border-[#059669] bg-[#E6F4EE] text-[#059669] dark:border-[#10b981] dark:bg-[#0d2822] dark:text-[#34d399] shadow-[0_0_12px_rgba(5,150,105,0.2)] dark:shadow-[0_0_12px_rgba(16,185,129,0.25)]"
       : status === "current"
-        ? "border-[3px] border-[#60a5fa] bg-[#172544] shadow-[0_0_14px_rgba(59,130,246,0.3)]"
-        : "border-2 border-dashed border-[#414868] bg-[#1a1b26]"
+        ? "border-[3px] border-[#4F46E5] bg-[#E0E7FF] text-[#3730A3] dark:border-[#60a5fa] dark:bg-[#172544] dark:text-[#60a5fa] shadow-[0_0_14px_rgba(79,70,229,0.25)] dark:shadow-[0_0_14px_rgba(59,130,246,0.3)]"
+        : "border-2 border-dashed border-[#D1D8E3] bg-[#FFFFFF] text-[#6B7280] dark:border-[#414868] dark:bg-[#1a1b26] dark:text-[#787c99]"
 
   const portColor =
     status === "completed"
-      ? "!border-[#10b981] !bg-[#0d2822]"
+      ? "!border-[#059669] !bg-[#E6F4EE] dark:!border-[#10b981] dark:!bg-[#0d2822]"
       : status === "current"
-        ? "!border-[#60a5fa] !bg-[#172544]"
-        : "!border-[#414868] !bg-[#1a1b26]"
+        ? "!border-[#4F46E5] !bg-[#E0E7FF] dark:!border-[#60a5fa] dark:!bg-[#172544]"
+        : "!border-[#D1D8E3] !bg-[#FFFFFF] dark:!border-[#414868] dark:!bg-[#1a1b26]"
 
   const complexityColor =
     status === "completed"
-      ? "text-[#34d399] font-mono font-medium text-[11px]"
+      ? "text-[#059669] dark:text-[#34d399] font-mono font-bold text-[11px]"
       : status === "current"
-        ? "text-[#60a5fa] font-mono font-medium text-[11px]"
-        : "text-[#787c99] font-mono text-[11px]"
+        ? "text-[#4F46E5] dark:text-[#60a5fa] font-mono font-bold text-[11px]"
+        : "text-[#6B7280] dark:text-[#787c99] font-mono text-[11px]"
 
   const statusLabel =
     status === "completed"
@@ -104,10 +101,10 @@ function CustomRoadmapNode({ data }) {
 
   const statusBadgeClass =
     status === "completed"
-      ? "border-[#10b981]/40 bg-[#10b981]/15 text-[#34d399]"
+      ? "border-[#A7F3D0] bg-[#E6F4EE] text-[#059669] dark:border-[#10b981]/40 dark:bg-[#10b981]/15 dark:text-[#34d399]"
       : status === "current"
-        ? "border-[#60a5fa]/40 bg-[#60a5fa]/15 text-[#60a5fa]"
-        : "border-[#414868] bg-[#24283b] text-[#787c99]"
+        ? "border-[#C7D2FE] bg-[#E0E7FF] text-[#3730A3] dark:border-[#60a5fa]/40 dark:bg-[#60a5fa]/15 dark:text-[#60a5fa]"
+        : "border-[#D1D8E3] bg-[#F8FAFC] text-[#6B7280] dark:border-[#414868] dark:bg-[#24283b] dark:text-[#787c99]"
 
   return (
     <div
@@ -237,7 +234,6 @@ function CustomRoadmapNode({ data }) {
           )}
         </svg>
 
-        {/* Inner Core Medallion (56x56px) */}
         <div
           className={`relative z-10 flex size-[56px] items-center justify-center rounded-full transition-transform duration-200 group-hover:scale-105 ${coreStyle}`}
         >
@@ -255,23 +251,64 @@ function CustomRoadmapNode({ data }) {
         </div>
       </div>
 
-      {/* ==================== 2. FLOATING NAMEPLATE PILL ==================== */}
-      <div className="relative z-10 mt-2 flex flex-col items-center rounded-lg border border-slate-300 dark:border-[#3b4261] bg-white dark:bg-[#1f2335] px-3 py-2 text-center shadow-md dark:shadow-lg transition-colors max-w-[185px]">
-        <span className="line-clamp-2 text-[12px] font-bold tracking-tight leading-snug text-slate-900 dark:text-[#ffffff]">
+      <div className="relative z-10 mt-2 flex flex-col items-center rounded-lg border border-[#D1D8E3] dark:border-[#3b4261] bg-white dark:bg-[#1f2335] px-3 py-2 text-center shadow-sm dark:shadow-lg transition-colors w-[184px]">
+        {hasUpdateAvailable && (
+          <span
+            title="New document available"
+            className="absolute -top-1 -right-1 z-20 size-2.5 rounded-full bg-[#bb9af7] ring-2 ring-[#1f2335]"
+          />
+        )}
+
+        <span className="line-clamp-2 text-[12px] font-bold tracking-tight leading-snug text-[#111827] dark:text-[#ffffff]">
           {data?.label}
         </span>
-        <div className="mt-1 flex items-center gap-1.5 font-mono text-[11px] tabular-nums">
-          <span className={complexityColor}>
+
+        <div className="mt-1 flex w-full items-center justify-center gap-1.5 whitespace-nowrap font-mono text-[10.5px] tabular-nums">
+          <span
+            className={`truncate max-w-[116px] ${complexityColor}`}
+            title={data?.target_complexity || data?.complexity || "O(N)"}
+          >
             {data?.target_complexity || data?.complexity || "O(N)"}
           </span>
-          <span className="text-text-muted opacity-50">•</span>
-          <span className="rounded bg-slate-100 dark:bg-[#292e42] px-1.5 py-0.5 text-[10px] font-mono font-semibold text-slate-700 dark:text-[#c0caf5]">
+          <span className="shrink-0 text-text-muted opacity-50">•</span>
+          <span className="shrink-0 rounded bg-[#E4E9F2] dark:bg-[#292e42] px-1.5 py-0.5 text-[10px] font-mono font-semibold text-[#4F46E5] dark:text-[#c0caf5]">
             {completedTasks}/{totalTasks}
           </span>
         </div>
+
+        {groundingStatus === "grounded" && matchedFileCount > 0 && (
+          <div className="mt-1.5 inline-flex items-center gap-1 rounded border border-[#7aa2f7]/30 bg-[#7aa2f7]/10 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-[#1d4ed8] dark:text-[#7aa2f7]">
+            <FileText className="size-2.5" />
+            <span>
+              {matchedFileCount} {matchedFileCount === 1 ? "doc" : "docs"}
+            </span>
+          </div>
+        )}
+
+        {isUngrounded && (
+          <span className="mt-1.5 rounded bg-[#292e42]/45 px-1.5 py-0.5 font-mono text-[9.5px] text-[#94A3B8] dark:text-amber-200/55">
+            No slide
+          </span>
+        )}
+
+        {hasUpdateAvailable && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              data?.onRefreshNode?.(data.id)
+            }}
+            className="mt-1.5 inline-flex cursor-pointer items-center gap-1 rounded border border-[#bb9af7]/45 bg-[#bb9af7]/10 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-[#7c3aed] dark:text-[#bb9af7] hover:bg-[#bb9af7]/20 transition-colors"
+          >
+            <RefreshCw className="size-2.5" />
+            <span>Refresh with new doc</span>
+          </button>
+        )}
       </div>
     </div>
   )
 }
 
-export default React.memo(CustomRoadmapNode)
+const MemoizedCustomRoadmapNode = React.memo(CustomRoadmapNode)
+export { MemoizedCustomRoadmapNode as CustomRoadmapNode }
+export default MemoizedCustomRoadmapNode

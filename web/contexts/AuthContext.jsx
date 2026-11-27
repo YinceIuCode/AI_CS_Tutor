@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import * as authService from "@/services/authService"
+import { authService } from "@/services"
 
 /**
  * @typedef {Object} AuthUser
@@ -26,6 +26,8 @@ import * as authService from "@/services/authService"
  * @property {boolean} isAuthenticated
  * @property {boolean} isInitializing
  * @property {boolean} isLoading
+ * @property {boolean} isSwitchingRole
+ * @property {React.Dispatch<React.SetStateAction<boolean>>} setIsSwitchingRole
  * @property {(email: string, password: string) => Promise<AuthUser>} login
  * @property {(userData: RegisterPayload) => Promise<AuthUser>} register
  * @property {() => Promise<AuthUser>} loginAsGuest
@@ -40,6 +42,7 @@ export function AuthProvider({ children }) {
   const [currentUser, setCurrentUser] = React.useState(null)
   const [isInitializing, setIsInitializing] = React.useState(true)
   const [isLoading, setIsLoading] = React.useState(false)
+  const [isSwitchingRole, setIsSwitchingRole] = React.useState(false)
 
   // Restore active session from sessionStorage on initial mount
   React.useEffect(() => {
@@ -92,6 +95,8 @@ export function AuthProvider({ children }) {
       isAuthenticated: Boolean(currentUser),
       isInitializing,
       isLoading,
+      isSwitchingRole,
+      setIsSwitchingRole,
       login,
       register,
       loginAsGuest,
@@ -101,6 +106,8 @@ export function AuthProvider({ children }) {
       currentUser,
       isInitializing,
       isLoading,
+      isSwitchingRole,
+      setIsSwitchingRole,
       login,
       register,
       loginAsGuest,

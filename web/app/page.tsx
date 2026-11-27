@@ -19,11 +19,12 @@ import {
   Sparkles,
 } from "lucide-react"
 import { UserProfileMenu } from "@/components/user-profile-menu"
-import { useAuth } from "@/hooks/useAuth"
+import { useAuth } from "@/hooks"
 import { BRAND } from "@/config/brand"
 import { BrandLogo } from "@/components/brand-logo"
 import { PwaInstallButton } from "@/components/pwa-install-button"
 import { ThemeToggleButton } from "@/components/theme-toggle-button"
+import { AuthModal } from "@/components/auth-modal"
 
 /**
  * Navigation links configuration across the Landing Page.
@@ -32,8 +33,8 @@ export const LANDING_LINKS = {
   brand: "/",
   features: "#features",
   howItWorks: "#how-it-works",
-  login: "/auth",
-  getStarted: "/auth?tab=signup",
+  login: "/?auth=login",
+  getStarted: "/?auth=signup",
   exploreSkillTree: "/roadmap",
   workspace: "/workspace",
 } as const
@@ -285,12 +286,14 @@ export default function LandingPage() {
               <>
                 <Link
                   href={LANDING_LINKS.login}
+                  scroll={false}
                   className="inline-flex h-9 items-center justify-center rounded-md border border-border bg-surface px-4 text-xs font-semibold text-text-primary transition-colors hover:border-primary hover:bg-surface-elevated"
                 >
                   Log In
                 </Link>
                 <Link
                   href={LANDING_LINKS.getStarted}
+                  scroll={false}
                   className="inline-flex h-9 items-center justify-center rounded-md bg-primary px-4 text-xs font-semibold text-white dark:text-[#15161E] shadow-sm transition-colors hover:bg-primary-hover"
                 >
                   Get Started
@@ -991,6 +994,7 @@ export default function LandingPage() {
             <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
               <Link
                 href={LANDING_LINKS.getStarted}
+                scroll={false}
                 className="inline-flex h-11 items-center justify-center gap-2 rounded-md bg-primary px-6 text-sm font-semibold text-white dark:text-[#15161E] shadow-sm transition-colors hover:bg-primary-hover"
               >
                 <span>Get Started</span>
@@ -1045,12 +1049,14 @@ export default function LandingPage() {
               </Link>
               <Link
                 href={LANDING_LINKS.login}
+                scroll={false}
                 className="transition-colors hover:text-text-primary"
               >
                 Log In
               </Link>
               <Link
                 href={LANDING_LINKS.getStarted}
+                scroll={false}
                 className="font-semibold text-primary transition-colors hover:text-primary-hover"
               >
                 Get Started
@@ -1074,6 +1080,11 @@ export default function LandingPage() {
           </div>
         </div>
       </footer>
+
+      {/* Auth Pop-up Modal (URL-driven via ?auth=login or ?auth=signup) */}
+      <React.Suspense fallback={null}>
+        <AuthModal />
+      </React.Suspense>
     </div>
   )
 }

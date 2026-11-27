@@ -1,14 +1,14 @@
 {
   "metadata": {
-    "exported_at": "2026-11-19T08:08:26.374Z",
+    "exported_at": "2026-11-24T18:39:18.320Z",
     "supabase_url": "https://kcpgwxsibuqgkudgbjgd.supabase.co",
     "version": "1.0.0",
     "counts": {
-      "users": 3,
+      "users": 5,
       "knowledge_documents": 2,
       "roadmap_nodes": 15,
       "tasks": 45,
-      "user_progress": 3,
+      "user_progress": 5,
       "code_submissions": 1
     }
   },
@@ -25,16 +25,6 @@
         "updated_at": "2026-11-18T08:29:40.584566+00:00"
       },
       {
-        "id": "00000001-0000-4000-8000-000000000003",
-        "email": "admin@offbyone.demo",
-        "full_name": "System Admin",
-        "password_hash": "offbyone_demo_hash::Admin1234",
-        "role": "admin",
-        "account_type": "registered",
-        "created_at": "2026-11-16T03:05:34.333982+00:00",
-        "updated_at": "2026-11-16T03:05:34.333982+00:00"
-      },
-      {
         "id": "00000001-0000-4000-8000-000000000001",
         "email": "student@offbyone.demo",
         "full_name": "Demo Student",
@@ -43,6 +33,36 @@
         "account_type": "registered",
         "created_at": "2026-11-16T03:05:34.333982+00:00",
         "updated_at": "2026-11-16T03:05:34.333982+00:00"
+      },
+      {
+        "id": "00000001-0000-4000-8000-000000000003",
+        "email": "admin@offbyone.demo",
+        "full_name": "System Admin",
+        "password_hash": "pbkdf2_sha256$12000$97060ed8d0a0668f$204ff9b28d40e8032061d2f1f7acedd4e0b381cdf8a86f266f844228f6125860",
+        "role": "admin",
+        "account_type": "registered",
+        "created_at": "2026-11-16T03:05:34.333982+00:00",
+        "updated_at": "2026-11-16T03:05:34.333982+00:00"
+      },
+      {
+        "id": "b310425a-8d7b-4edb-842b-b7a27178081a",
+        "email": "tnnghia3636@gmail.com",
+        "full_name": "GayNigah",
+        "password_hash": "$2b$12$xS.w9YnOaYk8ZbHsY527wOg5ZRnOewau9vrLui5rxz8OZeb58K.We",
+        "role": "student",
+        "account_type": "registered",
+        "created_at": "2026-11-21T10:10:18.889205+00:00",
+        "updated_at": "2026-11-21T10:10:18.889205+00:00"
+      },
+      {
+        "id": "f5d35261-0cde-4ae7-b76c-cb82ccd6488a",
+        "email": "gaynigah3636@gmail.com",
+        "full_name": "GayNigah2",
+        "password_hash": "$2b$12$uTxGZieDIN2W2NuRwLDqSuudS2KzLsRfL4fvWIqB.HncZ8k/guMP2",
+        "role": "student",
+        "account_type": "registered",
+        "created_at": "2026-11-21T10:20:38.228378+00:00",
+        "updated_at": "2026-11-21T10:20:38.228378+00:00"
       }
     ],
     "knowledge_documents": [
@@ -3024,6 +3044,26 @@
           "default": 3
         },
         "updated_at": "2026-11-18T08:29:40.584566+00:00"
+      },
+      {
+        "id": "d2b905af-c6d8-4776-8af7-28ecd933c4ad",
+        "user_id": "b310425a-8d7b-4edb-842b-b7a27178081a",
+        "roadmap_flow_state": "ready",
+        "completed_tasks": {},
+        "quiz_answers": {},
+        "code_drafts": {},
+        "hints_remaining": 3,
+        "updated_at": "2026-11-21T10:10:19.105912+00:00"
+      },
+      {
+        "id": "b27c5032-6821-4316-8c7a-c3f62ad235b9",
+        "user_id": "f5d35261-0cde-4ae7-b76c-cb82ccd6488a",
+        "roadmap_flow_state": "ready",
+        "completed_tasks": {},
+        "quiz_answers": {},
+        "code_drafts": {},
+        "hints_remaining": 3,
+        "updated_at": "2026-11-21T10:20:38.371319+00:00"
       }
     ],
     "code_submissions": [

@@ -3,8 +3,8 @@
 import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { ChevronDown, LogOut, Shield, ShieldCheck, User } from "lucide-react"
-import { useAuth } from "@/hooks/useAuth"
+import { ChevronDown, LogOut, Terminal, Cpu, User } from "lucide-react"
+import { useAuth } from "@/hooks"
 
 /**
  * Compute avatar initial(s) from the user's full name.
@@ -27,7 +27,7 @@ function getAvatarInitial(fullName?: string, accountType?: string, role?: string
   return cleaned.substring(0, 2).toUpperCase()
 }
 
-export function UserProfileMenu() {
+export function UserProfileMenu({ compact = false }: { compact?: boolean } = {}) {
   const router = useRouter()
   const { currentUser, logout } = useAuth()
   const [open, setOpen] = React.useState(false)
@@ -103,11 +103,17 @@ export function UserProfileMenu() {
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
-        className="flex cursor-pointer items-center gap-2.5 rounded-full py-1 pr-2.5 pl-1 transition-colors hover:bg-surface/40"
+        title={`${displayName} (${statusBadge})`}
+        aria-label={`Account menu for ${displayName}`}
+        className={
+          compact
+            ? "flex cursor-pointer items-center justify-center rounded-full p-0.5 transition-all hover:ring-2 hover:ring-[#7aa2f7]/60"
+            : "flex cursor-pointer items-center gap-2.5 rounded-full py-1 pr-2.5 pl-1 transition-colors hover:bg-surface/40"
+        }
       >
         {isAdmin ? (
           <div className="relative flex size-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-tr from-[#6366f1] via-[#8b5cf6] to-[#d946ef] text-white shadow-[0_0_12px_rgba(168,85,247,0.45)] ring-2 ring-purple-400/50">
-            <ShieldCheck className="size-4.5 text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.6)]" />
+            <Terminal className="size-4.5 text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.6)]" />
             <span className="absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full bg-emerald-400 ring-2 ring-[#16161e]" />
           </div>
         ) : (
@@ -117,21 +123,25 @@ export function UserProfileMenu() {
             {avatarInitial}
           </span>
         )}
-        <div className="hidden text-left sm:block min-w-0">
-          <div className="text-xs leading-tight font-semibold text-text-primary truncate max-w-[120px]">
-            {displayName}
-          </div>
-          <div
-            className={`text-[10px] leading-tight font-medium ${statusTextColorClass}`}
-          >
-            {statusBadge}
-          </div>
-        </div>
-        <ChevronDown
-          className={`size-3.5 text-text-secondary transition-transform duration-150 ${
-            open ? "rotate-180" : ""
-          }`}
-        />
+        {!compact && (
+          <>
+            <div className="hidden text-left sm:block min-w-0">
+              <div className="text-xs leading-tight font-semibold text-text-primary truncate max-w-[120px]">
+                {displayName}
+              </div>
+              <div
+                className={`text-[10px] leading-tight font-medium ${statusTextColorClass}`}
+              >
+                {statusBadge}
+              </div>
+            </div>
+            <ChevronDown
+              className={`size-3.5 text-text-secondary transition-transform duration-150 ${
+                open ? "rotate-180" : ""
+              }`}
+            />
+          </>
+        )}
       </button>
 
       {open && (
@@ -140,7 +150,7 @@ export function UserProfileMenu() {
             <div className="flex items-center gap-2.5">
               {isAdmin ? (
                 <div className="relative flex size-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-tr from-[#6366f1] via-[#8b5cf6] to-[#d946ef] text-white shadow-[0_0_14px_rgba(168,85,247,0.5)] ring-2 ring-purple-400/60">
-                  <ShieldCheck className="size-5 text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.6)]" />
+                  <Terminal className="size-5 text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.6)]" />
                   <span className="absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full bg-emerald-400 ring-2 ring-surface" />
                 </div>
               ) : (
@@ -165,7 +175,7 @@ export function UserProfileMenu() {
                     {isGuest ? (
                       <User className="size-2.5" />
                     ) : (
-                      <ShieldCheck className="size-2.5" />
+                      <Cpu className="size-2.5" />
                     )}
                     {statusBadge}
                   </span>
@@ -186,7 +196,7 @@ export function UserProfileMenu() {
                 onClick={() => setOpen(false)}
                 className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-semibold text-[#bb9af7] transition-colors hover:bg-[#bb9af7]/15"
               >
-                <Shield className="size-3.5 text-[#bb9af7]" />
+                <Terminal className="size-3.5 text-[#bb9af7]" />
                 <span>Admin Console</span>
               </Link>
             )}

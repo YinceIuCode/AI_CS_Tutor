@@ -36,6 +36,17 @@ def get_current_user(request: Request) -> Dict[str, Any]:
         "accountType": payload.get("accountType", "registered")
     }
 
+
+def get_optional_current_user(request: Request) -> Optional[Dict[str, Any]]:
+    """
+    Non-raising variant of get_current_user for endpoints that support both
+    authenticated users and guest/demo sessions.
+    """
+    try:
+        return get_current_user(request)
+    except HTTPException:
+        return None
+
 def require_role(*allowed_roles: str) -> Callable:
     """
     RBAC dependency factory that validates the user's role.

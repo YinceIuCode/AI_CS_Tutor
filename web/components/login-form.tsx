@@ -4,27 +4,24 @@ import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import {
-  AlertCircle,
+  AlertTriangle,
   ArrowLeft,
-  Brain,
-  Code2,
+  ArrowRight,
+  Compass,
   Eye,
   EyeOff,
-  GitFork,
-  Home,
   Info,
   Loader2,
   Lock,
-  Mail,
-  User,
+  Terminal,
 } from "lucide-react"
-import { useAuth } from "@/hooks/useAuth"
+import { useAuth } from "@/hooks"
 import { cn } from "@/lib/utils"
-import { BRAND } from "@/config/brand"
 import { BrandLogo } from "@/components/brand-logo"
+import { ThemeToggleButton } from "@/components/theme-toggle-button"
 
 /**
- * Cấu hình đường dẫn điều hướng cho trang Đăng nhập / Đăng ký (Auth).
+ * Navigation routes for Login / Signup flow.
  */
 export const AUTH_LINKS = {
   backToHome: "/",
@@ -71,6 +68,9 @@ export function LoginForm({
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null)
   const [infoMessage, setInfoMessage] = React.useState<string | null>(null)
 
+  // Demo role selection tracker
+  const [selectedDemoRole, setSelectedDemoRole] = React.useState<string | null>(null)
+
   // Countdown timer for 429 Rate Limiting
   React.useEffect(() => {
     if (lockCountdown <= 0) return
@@ -86,7 +86,7 @@ export function LoginForm({
     return () => clearInterval(interval)
   }, [lockCountdown])
 
-  // Nếu người dùng đã có phiên đăng nhập và truy cập /auth thì phân quyền chuyển trang
+  // Redirect if already authenticated
   React.useEffect(() => {
     if (!isInitializing && isAuthenticated) {
       if (currentUser?.role === "admin") {
@@ -103,8 +103,9 @@ export function LoginForm({
     setInfoMessage(null)
   }
 
-  const handleQuickFill = (demoEmail: string, demoPass: string) => {
+  const handleQuickFill = (roleKey: string, demoEmail: string, demoPass: string) => {
     setActiveTab("login")
+    setSelectedDemoRole(roleKey)
     setEmail(demoEmail)
     setPassword(demoPass)
     setErrorMessage(null)
@@ -161,16 +162,14 @@ export function LoginForm({
       router.push(AUTH_LINKS.continueAsGuest)
     } catch (err) {
       setErrorMessage(
-        err instanceof Error
-          ? err.message
-          : "Could not start Guest session."
+        err instanceof Error ? err.message : "Could not start Guest session."
       )
     }
   }
 
-  const handleGoogleSignInClick = () => {
+  const handleSocialClick = (provider: string) => {
     setErrorMessage(null)
-    setInfoMessage("Google Sign-In is not configured yet.")
+    setInfoMessage(`${provider} authentication is coming soon. Please use Demo accounts or Continue as Guest.`)
   }
 
   const handleForgotPasswordClick = () => {
@@ -183,707 +182,537 @@ export function LoginForm({
   return (
     <div
       className={cn(
-        "relative flex min-h-svh w-full items-center justify-center overflow-x-hidden bg-surface-secondary px-4 py-4 font-sans text-text-secondary selection:bg-primary/30 selection:text-text-primary sm:px-6 lg:h-svh lg:overflow-hidden lg:py-6",
+        "h-screen w-screen flex flex-col overflow-hidden font-mono select-none",
+        "bg-[#EEF1F6] dark:bg-[#0B0D14] text-[#0F172A] dark:text-[#F8FAFC]",
         className
       )}
       {...props}
     >
-      {/* Hiệu ứng quầng sáng nền Tokyo Night */}
-      {/* ==================== KHUNG THẺ CHÍNH 2 CỘT CĂN GIỮA MÀN HÌNH ==================== */}
-      <main className="relative z-10 mx-auto flex w-full max-w-[1100px] items-center justify-center">
-        <div className="grid w-full grid-cols-1 overflow-hidden rounded-xl border border-border-subtle bg-surface shadow-2xl lg:grid-cols-12">
-          {/* -------------------- CỘT TRÁI: THƯƠNG HIỆU, THÔNG ĐIỆP & CÂY NHỊ PHÂN -------------------- */}
-          <div className="flex flex-col justify-between border-b border-border-subtle bg-surface-secondary/45 p-6 sm:p-8 lg:col-span-6 lg:border-r lg:border-b-0 lg:px-10 lg:py-8">
+      {/* ==================================================================== */}
+      {/* 1. THANH TRẠNG THÁI TRÊN CÙNG (TOP ARCHITECTURAL BAR)               */}
+      {/* ==================================================================== */}
+      <header className="h-12 border-b-2 border-[#CBD5E1] dark:border-[#1E293B] bg-white dark:bg-[#0E111A] px-4 sm:px-6 flex items-center justify-between shrink-0 z-20">
+        <div className="flex items-center gap-3">
+          <Link
+            href={AUTH_LINKS.backToHome}
+            className="inline-flex items-center transition-opacity hover:opacity-80"
+            title="Return to Home"
+          >
+            <BrandLogo size="md" priority />
+          </Link>
+          <div className="hidden sm:block h-4 w-[2px] bg-[#CBD5E1] dark:bg-[#1E293B]" />
+          <span className="hidden sm:inline font-mono text-[11px] font-bold text-[#475569] dark:text-[#94A3B8] tracking-wider">
+            // CS101-CS102 • C++17 SANDBOX
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Link
+            href={AUTH_LINKS.backToHome}
+            className="inline-flex h-8 items-center gap-1.5 border-2 border-[#0F172A] dark:border-[#334155] bg-white dark:bg-[#111420] px-2.5 font-mono text-xs font-bold text-[#0F172A] dark:text-[#F8FAFC] shadow-[2px_2px_0px_#0F172A] dark:shadow-[2px_2px_0px_#334155] hover:translate-x-[1px] hover:translate-y-[1px] hover:shadow-none transition-all"
+          >
+            <ArrowLeft className="size-3.5" />
+            <span>HOME</span>
+          </Link>
+
+          <ThemeToggleButton className="size-8 rounded-none border-2 border-[#0F172A] dark:border-[#334155] bg-white dark:bg-[#111420] text-[#0F172A] dark:text-[#F8FAFC] shadow-[2px_2px_0px_#0F172A] dark:shadow-[2px_2px_0px_#334155] hover:translate-x-[1px] hover:translate-y-[1px] hover:shadow-none transition-all" />
+        </div>
+      </header>
+
+      {/* ==================================================================== */}
+      {/* 2. VÙNG THÂN CHÍNH (ARCHITECTURAL GRID SHELL)                        */}
+      {/* ==================================================================== */}
+      <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0 overflow-hidden">
+        {/* ================================================================== */}
+        {/* CỘT TRÁI (58% / 7 cols): MEMORY BUFFER & OFF-BY-ONE VISUALIZER       */}
+        {/* ================================================================== */}
+        <div className="hidden lg:flex lg:col-span-7 flex-col justify-between p-8 xl:p-10 border-r-2 border-[#CBD5E1] dark:border-[#1E293B] overflow-hidden bg-[#EEF1F6] dark:bg-[#0B0D14]">
+          {/* Header & Editorial Typography */}
+          <div className="space-y-3 shrink-0">
             <div>
-              <div className="mb-5 flex items-center justify-between">
-                <Link
-                  href={AUTH_LINKS.backToHome}
-                  className="group inline-flex items-center transition-opacity hover:opacity-95"
-                >
-                  <BrandLogo size="md" priority />
-                </Link>
+              <span className="inline-block bg-[#4F46E5] text-white px-2 py-0.5 font-mono text-[11px] font-bold tracking-widest uppercase">
+                [ INDEX_OUT_OF_BOUNDS ]
+              </span>
+            </div>
+            <h1 className="text-3xl xl:text-4xl font-extrabold tracking-tight font-sans text-[#0F172A] dark:text-[#F8FAFC] leading-tight">
+              Almost right.{" "}
+              <span className="text-[#4F46E5] dark:text-[#6366F1]">Think again.</span>
+            </h1>
+            <p className="text-xs xl:text-sm font-sans text-[#475569] dark:text-[#94A3B8] max-w-lg leading-relaxed">
+              Debug real off-by-one errors across memory buffers and algorithm bounds with Socratic AI companion Zero.
+            </p>
+          </div>
 
-                <span className="rounded-full border border-border-subtle bg-surface px-3 py-1 font-mono text-[10px] text-primary">
-                  AI-Powered Learning Platform
-                </span>
+          {/* Central Visualizer: 6 Memory Blocks [0..4] + [5 SEGFAULT] */}
+          <div className="my-auto py-4 space-y-4 max-w-[580px]">
+            {/* Visualizer Header Bar */}
+            <div className="flex items-center justify-between border-2 border-[#0F172A] dark:border-[#334155] bg-white dark:bg-[#111420] px-3 py-1.5 text-xs font-bold font-mono">
+              <span className="text-[#0F172A] dark:text-[#F8FAFC]">
+                std::vector&lt;int&gt; arr = &#123; 12, 24, 37, 48, 64 &#125;; // size = 5
+              </span>
+              <span className="text-[#4F46E5] dark:text-[#6366F1]">C++17 MEMORY MAP</span>
+            </div>
+
+            {/* 6 Memory Blocks Grid */}
+            <div className="grid grid-cols-6 gap-2">
+              {/* Valid Block 0 */}
+              <div className="flex flex-col items-center">
+                <div className="w-full h-16 border-2 border-[#0F172A] dark:border-[#334155] bg-white dark:bg-[#111420] flex items-center justify-center font-mono font-bold text-base text-[#0F172A] dark:text-[#F8FAFC] shadow-[2px_2px_0px_#0F172A] dark:shadow-[2px_2px_0px_#334155]">
+                  12
+                </div>
+                <div className="mt-1.5 text-center font-mono">
+                  <div className="text-[11px] font-bold text-[#0F172A] dark:text-[#F8FAFC]">
+                    [0]
+                  </div>
+                  <div className="text-[9px] text-[#64748B] dark:text-slate-500">
+                    0x00
+                  </div>
+                </div>
               </div>
 
-              <h1 className="text-2xl leading-[1.2] font-extrabold tracking-tight sm:text-3xl lg:text-[36px]">
-                <span className="block text-text-primary">
-                  Learn by <span className="text-cyan">thinking,</span>
-                </span>
-                <span className="mt-1 block text-primary">not copying.</span>
-              </h1>
-              <p className="mt-3 max-w-[390px] text-xs leading-relaxed text-text-secondary sm:text-sm">
-                Build deeper understanding with guided practice and Socratic
-                AI hints.
+              {/* Valid Block 1 */}
+              <div className="flex flex-col items-center">
+                <div className="w-full h-16 border-2 border-[#0F172A] dark:border-[#334155] bg-white dark:bg-[#111420] flex items-center justify-center font-mono font-bold text-base text-[#0F172A] dark:text-[#F8FAFC] shadow-[2px_2px_0px_#0F172A] dark:shadow-[2px_2px_0px_#334155]">
+                  24
+                </div>
+                <div className="mt-1.5 text-center font-mono">
+                  <div className="text-[11px] font-bold text-[#0F172A] dark:text-[#F8FAFC]">
+                    [1]
+                  </div>
+                  <div className="text-[9px] text-[#64748B] dark:text-slate-500">
+                    0x04
+                  </div>
+                </div>
+              </div>
+
+              {/* Valid Block 2 */}
+              <div className="flex flex-col items-center">
+                <div className="w-full h-16 border-2 border-[#0F172A] dark:border-[#334155] bg-white dark:bg-[#111420] flex items-center justify-center font-mono font-bold text-base text-[#0F172A] dark:text-[#F8FAFC] shadow-[2px_2px_0px_#0F172A] dark:shadow-[2px_2px_0px_#334155]">
+                  37
+                </div>
+                <div className="mt-1.5 text-center font-mono">
+                  <div className="text-[11px] font-bold text-[#0F172A] dark:text-[#F8FAFC]">
+                    [2]
+                  </div>
+                  <div className="text-[9px] text-[#64748B] dark:text-slate-500">
+                    0x08
+                  </div>
+                </div>
+              </div>
+
+              {/* Valid Block 3 */}
+              <div className="flex flex-col items-center">
+                <div className="w-full h-16 border-2 border-[#0F172A] dark:border-[#334155] bg-white dark:bg-[#111420] flex items-center justify-center font-mono font-bold text-base text-[#0F172A] dark:text-[#F8FAFC] shadow-[2px_2px_0px_#0F172A] dark:shadow-[2px_2px_0px_#334155]">
+                  48
+                </div>
+                <div className="mt-1.5 text-center font-mono">
+                  <div className="text-[11px] font-bold text-[#0F172A] dark:text-[#F8FAFC]">
+                    [3]
+                  </div>
+                  <div className="text-[9px] text-[#64748B] dark:text-slate-500">
+                    0x0C
+                  </div>
+                </div>
+              </div>
+
+              {/* Valid Block 4 (Boundary) */}
+              <div className="flex flex-col items-center">
+                <div className="w-full h-16 border-2 border-[#0F172A] dark:border-[#334155] bg-white dark:bg-[#111420] flex items-center justify-center font-mono font-bold text-base text-[#0F172A] dark:text-[#F8FAFC] shadow-[2px_2px_0px_#0F172A] dark:shadow-[2px_2px_0px_#334155]">
+                  64
+                </div>
+                <div className="mt-1.5 text-center font-mono">
+                  <div className="text-[11px] font-bold text-[#059669] dark:text-emerald-400">
+                    [4] LAST
+                  </div>
+                  <div className="text-[9px] text-[#64748B] dark:text-slate-500">
+                    0x10
+                  </div>
+                </div>
+              </div>
+
+              {/* Invalid Block 5 (Off-by-One Leak) */}
+              <div className="flex flex-col items-center relative">
+                <div className="w-full h-16 border-2 border-dashed border-[#EF4444] bg-red-500/15 flex items-center justify-center font-mono font-extrabold text-base text-[#EF4444] shadow-[2px_2px_0px_#EF4444]">
+                  ???
+                </div>
+                <div className="mt-1.5 text-center font-mono">
+                  <div className="text-[11px] font-extrabold text-[#EF4444]">
+                    [5] LEAK
+                  </div>
+                  <div className="text-[9px] text-[#EF4444] font-semibold">
+                    0x14
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Error Marker Callout */}
+            <div className="flex items-center gap-2 border-2 border-[#EF4444] bg-red-50 dark:bg-red-950/40 p-2 text-xs font-mono text-[#EF4444]">
+              <AlertTriangle className="size-4 shrink-0" />
+              <span className="font-bold">
+                SEGFAULT: Loop condition &apos;i &lt;= arr.size()&apos; executes when i == 5
+              </span>
+            </div>
+
+            {/* Zero Socratic Neo-Brutalist Note */}
+            <div className="border-2 border-[#0F172A] dark:border-[#334155] bg-white dark:bg-[#111420] p-3 shadow-[4px_4px_0px_#4F46E5] text-xs font-mono space-y-1">
+              <div className="flex items-center gap-2 font-bold text-[#4F46E5] dark:text-[#6366F1]">
+                <Terminal className="size-3.5" />
+                <span>ZERO &gt; Socratic Check</span>
+              </div>
+              <p className="text-[#334155] dark:text-[#CBD5E1] font-sans">
+                Valid indices end strictly at <span className="font-mono font-bold text-[#0F172A] dark:text-white">n - 1</span>. Accessing <code className="font-mono text-[#EF4444] bg-red-100 dark:bg-red-950/60 px-1 py-0.5">arr[5]</code> reads unallocated memory outside the buffer boundary.
               </p>
-            </div>
-
-            {/* Sơ đồ Cây Nhị Phân (8 -> 4, 12 -> 2, 6, 10, 14) nối tâm vuông góc tiếp tuyến */}
-            <div className="my-4 flex items-center justify-center select-none">
-              <svg
-                viewBox="0 0 380 220"
-                className="h-[185px] w-full max-w-[360px] overflow-visible sm:h-[200px]"
-                aria-label="Binary Search Tree Illustration"
-              >
-                <defs>
-                  <filter
-                    id="auth-node-glow"
-                    x="-35%"
-                    y="-35%"
-                    width="170%"
-                    height="170%"
-                  >
-                    <feGaussianBlur stdDeviation="5" result="blur" />
-                    <feComposite
-                      in="SourceGraphic"
-                      in2="blur"
-                      operator="over"
-                    />
-                  </filter>
-                </defs>
-
-                <circle
-                  cx="95"
-                  cy="45"
-                  r="1.5"
-                  fill="var(--color-cyan)"
-                  fillOpacity="0.45"
-                />
-                <circle
-                  cx="285"
-                  cy="42"
-                  r="1.5"
-                  fill="var(--color-primary)"
-                  fillOpacity="0.5"
-                />
-                <rect
-                  x="262"
-                  y="52"
-                  width="4"
-                  height="4"
-                  rx="0.5"
-                  stroke="var(--color-cyan)"
-                  strokeOpacity="0.5"
-                  fill="none"
-                />
-                <circle
-                  cx="62"
-                  cy="125"
-                  r="1.5"
-                  fill="var(--color-cyan)"
-                  fillOpacity="0.35"
-                />
-                <circle
-                  cx="320"
-                  cy="120"
-                  r="1.5"
-                  fill="var(--color-purple)"
-                  fillOpacity="0.4"
-                />
-                <circle
-                  cx="190"
-                  cy="195"
-                  r="1.5"
-                  fill="var(--color-primary)"
-                  fillOpacity="0.4"
-                />
-
-                <g strokeWidth="1.8" strokeLinecap="round">
-                  {[
-                    {
-                      x1: 190,
-                      y1: 42,
-                      r1: 22,
-                      x2: 122,
-                      y2: 108,
-                      r2: 21,
-                      color: "var(--color-cyan)",
-                    },
-                    {
-                      x1: 190,
-                      y1: 42,
-                      r1: 22,
-                      x2: 258,
-                      y2: 108,
-                      r2: 21,
-                      color: "var(--color-primary)",
-                    },
-                    {
-                      x1: 122,
-                      y1: 108,
-                      r1: 21,
-                      x2: 78,
-                      y2: 174,
-                      r2: 19,
-                      color: "var(--color-cyan)",
-                    },
-                    {
-                      x1: 122,
-                      y1: 108,
-                      r1: 21,
-                      x2: 162,
-                      y2: 174,
-                      r2: 19,
-                      color: "var(--color-cyan)",
-                    },
-                    {
-                      x1: 258,
-                      y1: 108,
-                      r1: 21,
-                      x2: 218,
-                      y2: 174,
-                      r2: 19,
-                      color: "var(--color-primary)",
-                    },
-                    {
-                      x1: 258,
-                      y1: 108,
-                      r1: 21,
-                      x2: 302,
-                      y2: 174,
-                      r2: 19,
-                      color: "var(--color-primary)",
-                    },
-                  ].map((edge, idx) => {
-                    const dx = edge.x2 - edge.x1
-                    const dy = edge.y2 - edge.y1
-                    const dist = Math.hypot(dx, dy)
-                    const ux = dx / dist
-                    const uy = dy / dist
-                    return (
-                      <line
-                        key={idx}
-                        x1={edge.x1 + ux * edge.r1}
-                        y1={edge.y1 + uy * edge.r1}
-                        x2={edge.x2 - ux * edge.r2}
-                        y2={edge.y2 - uy * edge.r2}
-                        stroke={edge.color}
-                      />
-                    )
-                  })}
-                </g>
-
-                {[
-                  {
-                    val: "8",
-                    x: 190,
-                    y: 42,
-                    r: 21,
-                    stroke: "var(--color-cyan)",
-                    glow: "var(--color-cyan)",
-                  },
-                  {
-                    val: "4",
-                    x: 122,
-                    y: 108,
-                    r: 20,
-                    stroke: "var(--color-cyan)",
-                    glow: "var(--color-cyan)",
-                  },
-                  {
-                    val: "12",
-                    x: 258,
-                    y: 108,
-                    r: 20,
-                    stroke: "#7AA2F7",
-                    glow: "var(--color-primary)",
-                  },
-                  {
-                    val: "2",
-                    x: 78,
-                    y: 174,
-                    r: 18,
-                    stroke: "var(--color-cyan)",
-                    glow: "var(--color-cyan)",
-                  },
-                  {
-                    val: "6",
-                    x: 162,
-                    y: 174,
-                    r: 18,
-                    stroke: "var(--color-cyan)",
-                    glow: "var(--color-cyan)",
-                  },
-                  {
-                    val: "10",
-                    x: 218,
-                    y: 174,
-                    r: 18,
-                    stroke: "var(--color-cyan)",
-                    glow: "var(--color-cyan)",
-                  },
-                  {
-                    val: "14",
-                    x: 302,
-                    y: 174,
-                    r: 18,
-                    stroke: "var(--color-purple)",
-                    glow: "var(--color-primary)",
-                  },
-                ].map((node) => (
-                  <g
-                    key={node.val}
-                    transform={`translate(${node.x}, ${node.y})`}
-                  >
-                    <circle
-                      r={node.r + 2}
-                      fill="none"
-                      stroke={node.glow}
-                      strokeOpacity="0.45"
-                      strokeWidth="1.5"
-                      filter="url(#auth-node-glow)"
-                    />
-                    <circle
-                      r={node.r}
-                      fill="var(--color-surface)"
-                      stroke={node.stroke}
-                      strokeWidth="2"
-                    />
-                    <text
-                      y="5"
-                      textAnchor="middle"
-                      fill="var(--color-text-primary)"
-                      fontSize="13.5"
-                      fontWeight="700"
-                    >
-                      {node.val}
-                    </text>
-                  </g>
-                ))}
-              </svg>
-            </div>
-
-            {/* Dòng 3 điểm nổi bật dưới cùng của cột trái */}
-            <div className="flex flex-wrap items-center justify-center gap-3 text-xs text-text-secondary sm:justify-start sm:gap-4">
-              <div className="inline-flex items-center gap-2">
-                <Brain className="size-4 text-cyan" />
-                <span>Socratic AI</span>
-              </div>
-              <span className="text-border">•</span>
-              <div className="inline-flex items-center gap-2">
-                <GitFork className="size-4 text-primary" />
-                <span>Skill Tree</span>
-              </div>
-              <span className="text-border">•</span>
-              <div className="inline-flex items-center gap-2">
-                <Code2 className="size-4 text-primary" />
-                <span>Code Sandbox</span>
-              </div>
             </div>
           </div>
 
-          {/* -------------------- CỘT PHẢI: BIỂU MẪU LOG IN / SIGN UP -------------------- */}
-          <div className="flex flex-col justify-center p-6 sm:p-8 lg:col-span-6 lg:px-10 lg:py-7">
-            <div className="mx-auto w-full max-w-[410px]">
-              {/* Nút quay về trang chủ tích hợp trực tiếp trong khung đăng nhập / đăng ký */}
-              <div className="mb-3 flex items-center justify-between">
-                <Link
-                  href={AUTH_LINKS.backToHome}
-                  className="group inline-flex items-center gap-2 rounded-lg border border-border-subtle bg-surface-secondary/80 px-3 py-1.5 text-xs font-medium text-text-secondary transition-all hover:border-primary/60 hover:bg-primary/20 hover:text-text-primary"
-                >
-                  <ArrowLeft className="size-3.5 text-primary transition-transform group-hover:-translate-x-0.5" />
-                  <Home className="size-3.5 text-primary" />
-                  <span>Back to Home</span>
-                </Link>
+          {/* Footer Stats: 3 Badges */}
+          <div className="grid grid-cols-3 border-2 border-[#0F172A] dark:border-[#334155] bg-white dark:bg-[#111420] text-center font-mono text-xs font-bold divide-x-2 divide-[#0F172A] dark:divide-[#334155] shadow-[2px_2px_0px_#0F172A] dark:shadow-[2px_2px_0px_#334155] shrink-0">
+            <div className="py-2 text-[#0F172A] dark:text-[#F8FAFC]">10 MODULES</div>
+            <div className="py-2 text-[#0F172A] dark:text-[#F8FAFC]">30 TASKS</div>
+            <div className="py-2 text-[#4F46E5] dark:text-[#6366F1]">ZERO-SPOILER AI</div>
+          </div>
+        </div>
 
-                {activeTab === "login" && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEmail(BRAND.demoEmail)
-                      setPassword("Demo1234")
-                      setErrorMessage(null)
-                      setInfoMessage(null)
-                    }}
-                    className="cursor-pointer rounded-md border border-border-subtle bg-surface-secondary/80 px-2.5 py-1 font-mono text-[10px] text-cyan transition-colors hover:border-primary/60"
-                  >
-                    Fill Demo Account
-                  </button>
-                )}
-              </div>
-
-              {/* Tiêu đề chào mừng */}
-              <h2 className="text-2xl font-bold tracking-tight text-text-primary">
-                Welcome to <span className="text-text-primary">OffBy</span><span className="bg-gradient-to-r from-[#7DCFFF] via-[#7AA2F7] to-[#BB9AF7] bg-clip-text text-transparent">One</span>
+        {/* ================================================================== */}
+        {/* CỘT PHẢI (42% / 5 cols): NEO-BRUTALIST AUTH CARD                     */}
+        {/* ================================================================== */}
+        <div className="lg:col-span-5 flex flex-col justify-center items-center p-4 sm:p-6 xl:p-8 overflow-y-auto lg:overflow-hidden bg-[#EEF1F6] dark:bg-[#0B0D14]">
+          <div className="w-full max-w-[400px] border-2 border-[#0F172A] dark:border-[#334155] bg-white dark:bg-[#111420] p-5 sm:p-6 shadow-[6px_6px_0px_#0F172A] dark:shadow-[6px_6px_0px_#4F46E5] space-y-4">
+            {/* Header Form */}
+            <div className="space-y-1">
+              <h2 className="text-xl sm:text-2xl font-black font-sans tracking-tight text-[#0F172A] dark:text-[#F8FAFC]">
+                {activeTab === "login" ? "AUTHENTICATE" : "REGISTER ACCOUNT"}
               </h2>
-              <p className="mt-1 text-xs text-text-secondary">
+              <p className="text-xs font-sans text-[#475569] dark:text-[#94A3B8]">
                 {activeTab === "login"
-                  ? BRAND.slogan
-                  : "Create an account to build your personalized learning roadmap."}
+                  ? "Enter your credentials to access the C++ sandbox."
+                  : "Create an account to start your structured roadmap."}
               </p>
+            </div>
 
-              {/* Thanh chuyển đổi chế độ: Log In | Sign Up */}
-              <div
-                role="tablist"
-                aria-label="Authentication mode"
-                className="mt-3.5 grid grid-cols-2 rounded-full border border-border-subtle bg-surface-secondary p-1"
+            {/* Segmented Neo-Brutalist Toggle */}
+            <div className="grid grid-cols-2 border-2 border-[#0F172A] dark:border-[#334155] font-mono text-xs font-bold divide-x-2 divide-[#0F172A] dark:divide-[#334155]">
+              <button
+                type="button"
+                onClick={() => handleTabSwitch("login")}
+                className={cn(
+                  "py-2 cursor-pointer transition-colors text-center uppercase tracking-wider",
+                  activeTab === "login"
+                    ? "bg-[#4F46E5] text-white"
+                    : "bg-white dark:bg-[#111420] text-[#0F172A] dark:text-[#94A3B8] hover:bg-slate-100 dark:hover:bg-slate-800"
+                )}
               >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === "login"}
-                  onClick={() => handleTabSwitch("login")}
-                  className={cn(
-                    "cursor-pointer rounded-md py-1.5 text-xs font-semibold transition-colors",
-                    activeTab === "login"
-                      ? "bg-primary font-bold text-surface-secondary shadow-sm"
-                      : "text-text-secondary hover:text-text-primary"
-                  )}
+                LOG IN
+              </button>
+              <button
+                type="button"
+                onClick={() => handleTabSwitch("signup")}
+                className={cn(
+                  "py-2 cursor-pointer transition-colors text-center uppercase tracking-wider",
+                  activeTab === "signup"
+                    ? "bg-[#4F46E5] text-white"
+                    : "bg-white dark:bg-[#111420] text-[#0F172A] dark:text-[#94A3B8] hover:bg-slate-100 dark:hover:bg-slate-800"
+                )}
+              >
+                SIGN UP
+              </button>
+            </div>
+
+            {/* Feedback Alerts */}
+            {errorMessage && (
+              <div className="border-2 border-red-500 bg-red-50 dark:bg-red-950/40 p-2.5 text-xs font-mono text-red-600 dark:text-red-300 flex items-start gap-2">
+                <AlertTriangle className="size-4 shrink-0 mt-0.5" />
+                <span className="flex-1 leading-snug">{errorMessage}</span>
+              </div>
+            )}
+
+            {infoMessage && (
+              <div className="border-2 border-sky-500 bg-sky-50 dark:bg-sky-950/40 p-2.5 text-xs font-mono text-sky-600 dark:text-sky-300 flex items-start gap-2">
+                <Info className="size-4 shrink-0 mt-0.5" />
+                <span className="flex-1 leading-snug">{infoMessage}</span>
+              </div>
+            )}
+
+            {/* Form Fields */}
+            <form onSubmit={handleSubmit} className="space-y-3 font-mono">
+              {/* Full Name (Sign Up only) */}
+              {activeTab === "signup" && (
+                <div className="space-y-1">
+                  <label
+                    htmlFor="neo-fullname"
+                    className="block text-[11px] font-bold tracking-wider text-[#0F172A] dark:text-[#CBD5E1] uppercase"
+                  >
+                    FULL NAME
+                  </label>
+                  <input
+                    id="neo-fullname"
+                    type="text"
+                    required
+                    disabled={isLoading}
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="Alex Rivers"
+                    className="h-9 sm:h-10 w-full border-2 border-[#0F172A] dark:border-[#334155] bg-[#F8FAFC] dark:bg-[#0B0D14] px-3 font-sans text-xs sm:text-sm text-[#0F172A] dark:text-[#F8FAFC] placeholder:text-slate-400 focus:outline-none focus:border-[#4F46E5] dark:focus:border-[#6366F1]"
+                  />
+                </div>
+              )}
+
+              {/* Email */}
+              <div className="space-y-1">
+                <label
+                  htmlFor="neo-email"
+                  className="block text-[11px] font-bold tracking-wider text-[#0F172A] dark:text-[#CBD5E1] uppercase"
                 >
-                  Log In
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === "signup"}
-                  onClick={() => handleTabSwitch("signup")}
-                  className={cn(
-                    "cursor-pointer rounded-md py-1.5 text-xs font-semibold transition-colors",
-                    activeTab === "signup"
-                      ? "bg-primary font-bold text-surface-secondary shadow-sm"
-                      : "text-text-secondary hover:text-text-primary"
-                  )}
-                >
-                  Sign Up
-                </button>
+                  EMAIL ADDRESS
+                </label>
+                <input
+                  id="neo-email"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  disabled={isLoading}
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="name@domain.com"
+                  className="h-9 sm:h-10 w-full border-2 border-[#0F172A] dark:border-[#334155] bg-[#F8FAFC] dark:bg-[#0B0D14] px-3 font-sans text-xs sm:text-sm text-[#0F172A] dark:text-[#F8FAFC] placeholder:text-slate-400 focus:outline-none focus:border-[#4F46E5] dark:focus:border-[#6366F1]"
+                />
               </div>
 
-              {/* Thông báo Lỗi hoặc Thông tin (Google Sign-In / Forgot Password) */}
-              {errorMessage && (
-                <div
-                  role="alert"
-                  className="mt-3 flex items-start gap-2.5 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-[11px] leading-snug text-red-200 backdrop-blur-sm"
-                >
-                  <AlertCircle className="mt-0.5 size-3.5 shrink-0 text-red-400" />
-                  <span className="grow font-medium">{errorMessage}</span>
-                </div>
-              )}
-
-              {infoMessage && (
-                <div
-                  role="status"
-                  className="mt-3 flex items-start gap-2 rounded-xl border border-primary/50 bg-primary/12 px-3 py-2 text-[11px] leading-snug text-text-primary"
-                >
-                  <Info className="mt-0.5 size-3.5 shrink-0 text-cyan" />
-                  <span>{infoMessage}</span>
-                </div>
-              )}
-
-              {/* Form nhập thông tin */}
-              <form
-                className="mt-3.5 space-y-2.5"
-                onSubmit={handleSubmit}
-                noValidate
-              >
-                {/* Trường Họ tên (Chỉ hiển thị khi chọn tab Sign Up) */}
-                {activeTab === "signup" && (
-                  <div>
+              {/* Passwords */}
+              {activeTab === "login" ? (
+                /* Login: Single Password row with Forgot? */
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
                     <label
-                      htmlFor="auth-name"
-                      className="block text-xs font-semibold text-text-primary"
+                      htmlFor="neo-password"
+                      className="block text-[11px] font-bold tracking-wider text-[#0F172A] dark:text-[#CBD5E1] uppercase"
                     >
-                      Full Name
+                      PASSWORD
                     </label>
-                    <div className="mt-1 flex h-9.5 items-center gap-3 rounded-xl border border-border-subtle bg-surface-secondary/80 px-3.5 transition-colors focus-within:border-primary">
-                      <User className="size-4 shrink-0 text-text-muted" />
-                      <input
-                        id="auth-name"
-                        type="text"
-                        value={fullName}
-                        onChange={(e) => setFullName(e.target.value)}
-                        placeholder="Your full name"
-                        required
-                        className="w-full bg-transparent text-xs text-text-primary placeholder:text-text-muted focus:outline-none"
-                      />
-                    </div>
+                    <button
+                      type="button"
+                      onClick={handleForgotPasswordClick}
+                      className="text-[11px] font-bold text-[#4F46E5] dark:text-[#6366F1] hover:underline cursor-pointer"
+                    >
+                      FORGOT?
+                    </button>
                   </div>
-                )}
-
-                {/* Trường Email */}
-                <div>
-                  <label
-                    htmlFor="auth-email"
-                    className="block text-xs font-semibold text-text-primary"
-                  >
-                    Email
-                  </label>
-                  <div className="mt-1 flex h-9.5 items-center gap-3 rounded-xl border border-border-subtle bg-surface-secondary/80 px-3.5 transition-colors focus-within:border-primary">
-                    <Mail className="size-4 shrink-0 text-text-muted" />
+                  <div className="relative">
                     <input
-                      id="auth-email"
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder={BRAND.demoEmail}
+                      id="neo-password"
+                      type={showPassword ? "text" : "password"}
                       required
-                      className="w-full bg-transparent text-xs text-text-primary placeholder:text-text-muted focus:outline-none"
+                      autoComplete="current-password"
+                      disabled={isLoading}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="h-9 sm:h-10 w-full border-2 border-[#0F172A] dark:border-[#334155] bg-[#F8FAFC] dark:bg-[#0B0D14] px-3 pr-9 font-sans text-xs sm:text-sm text-[#0F172A] dark:text-[#F8FAFC] placeholder:text-slate-400 focus:outline-none focus:border-[#4F46E5] dark:focus:border-[#6366F1]"
                     />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      tabIndex={-1}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                    >
+                      {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                    </button>
                   </div>
                 </div>
-
-                {/* Trường Password & Confirm Password */}
-                {activeTab === "login" ? (
-                  <div>
-                    <div className="flex items-center justify-between">
-                      <label
-                        htmlFor="auth-password"
-                        className="block text-xs font-semibold text-text-primary"
-                      >
-                        Password
-                      </label>
-                      <button
-                        type="button"
-                        onClick={handleForgotPasswordClick}
-                        className="cursor-pointer text-[11px] font-medium text-primary transition-colors hover:text-primary-hover"
-                      >
-                        Forgot password?
-                      </button>
-                    </div>
-                    <div className="mt-1 flex h-9.5 items-center gap-3 rounded-xl border border-border-subtle bg-surface-secondary/80 px-3.5 transition-colors focus-within:border-primary">
-                      <Lock className="size-4 shrink-0 text-text-muted" />
+              ) : (
+                /* Sign Up: Password & Confirm Password in 2 Columns */
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="neo-password"
+                      className="block text-[11px] font-bold tracking-wider text-[#0F172A] dark:text-[#CBD5E1] uppercase"
+                    >
+                      PASSWORD
+                    </label>
+                    <div className="relative">
                       <input
-                        id="auth-password"
+                        id="neo-password"
                         type={showPassword ? "text" : "password"}
+                        required
+                        autoComplete="new-password"
+                        disabled={isLoading}
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        placeholder="Enter your password"
-                        required
-                        className="w-full bg-transparent text-xs text-text-primary placeholder:text-text-muted focus:outline-none"
+                        placeholder="••••••••"
+                        className="h-9 sm:h-10 w-full border-2 border-[#0F172A] dark:border-[#334155] bg-[#F8FAFC] dark:bg-[#0B0D14] px-2.5 pr-8 font-sans text-xs sm:text-sm text-[#0F172A] dark:text-[#F8FAFC] placeholder:text-slate-400 focus:outline-none focus:border-[#4F46E5] dark:focus:border-[#6366F1]"
                       />
                       <button
                         type="button"
-                        onClick={() => setShowPassword((prev) => !prev)}
-                        aria-label={
-                          showPassword ? "Hide password" : "Show password"
-                        }
-                        className="cursor-pointer text-text-muted transition-colors hover:text-text-secondary"
+                        onClick={() => setShowPassword(!showPassword)}
+                        tabIndex={-1}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                        aria-label={showPassword ? "Hide password" : "Show password"}
                       >
-                        {showPassword ? (
-                          <EyeOff className="size-4" />
-                        ) : (
-                          <Eye className="size-4" />
-                        )}
-                      </button>
-                    </div>
-
-                    {/* Quick Demo Fill Pills */}
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                      <span className="text-[10px] text-text-muted">Quick fill:</span>
-                      <button
-                        type="button"
-                        onClick={() => handleQuickFill("student@offbyone.demo", "Demo1234")}
-                        className="cursor-pointer rounded-full border border-border-subtle bg-surface-secondary/70 px-2 py-0.5 text-[10px] font-mono text-cyan transition-colors hover:border-cyan/50 hover:bg-cyan/10"
-                      >
-                        Student Demo
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleQuickFill("tutor@offbyone.demo", "Tutor1234")}
-                        className="cursor-pointer rounded-full border border-border-subtle bg-surface-secondary/70 px-2 py-0.5 text-[10px] font-mono text-primary transition-colors hover:border-primary/50 hover:bg-primary/10"
-                      >
-                        Tutor Demo
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleQuickFill("admin@offbyone.demo", "Admin1234")}
-                        className="cursor-pointer rounded-full border border-border-subtle bg-surface-secondary/70 px-2 py-0.5 text-[10px] font-mono text-[#bb9af7] transition-colors hover:border-[#bb9af7]/50 hover:bg-[#bb9af7]/10"
-                      >
-                        Admin Demo
+                        {showPassword ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
                       </button>
                     </div>
                   </div>
-                ) : (
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    <div>
-                      <label
-                        htmlFor="auth-password"
-                        className="block text-xs font-semibold text-text-primary"
-                      >
-                        Password
-                      </label>
-                      <div className="mt-1 flex h-9.5 items-center gap-2 rounded-xl border border-border-subtle bg-surface-secondary/80 px-3 transition-colors focus-within:border-primary">
-                        <Lock className="size-3.5 shrink-0 text-text-muted" />
-                        <input
-                          id="auth-password"
-                          type={showPassword ? "text" : "password"}
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          placeholder="Min. 8 chars"
-                          required
-                          className="w-full bg-transparent text-xs text-text-primary placeholder:text-text-muted focus:outline-none"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword((prev) => !prev)}
-                          aria-label={
-                            showPassword ? "Hide password" : "Show password"
-                          }
-                          className="cursor-pointer text-text-muted transition-colors hover:text-text-secondary"
-                        >
-                          {showPassword ? (
-                            <EyeOff className="size-3.5" />
-                          ) : (
-                            <Eye className="size-3.5" />
-                          )}
-                        </button>
-                      </div>
-                    </div>
 
-                    <div>
-                      <label
-                        htmlFor="auth-confirm-password"
-                        className="block text-xs font-semibold text-text-primary"
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="neo-confirm-password"
+                      className="block text-[11px] font-bold tracking-wider text-[#0F172A] dark:text-[#CBD5E1] uppercase"
+                    >
+                      CONFIRM
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="neo-confirm-password"
+                        type={showConfirmPassword ? "text" : "password"}
+                        required
+                        autoComplete="new-password"
+                        disabled={isLoading}
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        placeholder="••••••••"
+                        className="h-9 sm:h-10 w-full border-2 border-[#0F172A] dark:border-[#334155] bg-[#F8FAFC] dark:bg-[#0B0D14] px-2.5 pr-8 font-sans text-xs sm:text-sm text-[#0F172A] dark:text-[#F8FAFC] placeholder:text-slate-400 focus:outline-none focus:border-[#4F46E5] dark:focus:border-[#6366F1]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                        tabIndex={-1}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                        aria-label={showConfirmPassword ? "Hide password" : "Show password"}
                       >
-                        Confirm Password
-                      </label>
-                      <div className="mt-1 flex h-9.5 items-center gap-2 rounded-xl border border-border-subtle bg-surface-secondary/80 px-3 transition-colors focus-within:border-primary">
-                        <Lock className="size-3.5 shrink-0 text-text-muted" />
-                        <input
-                          id="auth-confirm-password"
-                          type={showConfirmPassword ? "text" : "password"}
-                          value={confirmPassword}
-                          onChange={(e) => setConfirmPassword(e.target.value)}
-                          placeholder="Repeat password"
-                          required
-                          className="w-full bg-transparent text-xs text-text-primary placeholder:text-text-muted focus:outline-none"
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setShowConfirmPassword((prev) => !prev)
-                          }
-                          aria-label={
-                            showConfirmPassword
-                              ? "Hide confirm password"
-                              : "Show confirm password"
-                          }
-                          className="cursor-pointer text-text-muted transition-colors hover:text-text-secondary"
-                        >
-                          {showConfirmPassword ? (
-                            <EyeOff className="size-3.5" />
-                          ) : (
-                            <Eye className="size-3.5" />
-                          )}
-                        </button>
-                      </div>
+                        {showConfirmPassword ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                      </button>
                     </div>
                   </div>
-                )}
-
-                {/* Nút Submit chính (Log In / Sign Up) */}
-                <button
-                  type="submit"
-                  disabled={isLoading || lockCountdown > 0}
-                  className={cn(
-                    "mt-1 inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-md bg-primary text-xs font-semibold text-surface-secondary shadow-sm transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-70",
-                    lockCountdown > 0 &&
-                      "border border-red-500/40 bg-red-500/15 text-red-200 hover:bg-red-500/15 disabled:opacity-100"
-                  )}
-                >
-                  {isLoading && <Loader2 className="size-4 animate-spin" />}
-                  {lockCountdown > 0 ? (
-                    <span className="flex items-center gap-1.5 font-mono text-xs font-medium text-red-200">
-                      <Lock className="size-3.5 text-red-400" />
-                      Locked due to multiple failed attempts (Wait {lockCountdown}s...)
-                    </span>
-                  ) : (
-                    <span>
-                      {isLoading
-                        ? activeTab === "login"
-                          ? "Logging in..."
-                          : "Creating account..."
-                        : activeTab === "login"
-                          ? "Log In"
-                          : "Sign Up"}
-                    </span>
-                  )}
-                </button>
-
-                {/* Đường kẻ phân cách "or continue with" */}
-                <div className="relative flex items-center py-0.5">
-                  <div className="grow border-t border-border-subtle" />
-                  <span className="mx-3 shrink-0 text-[11px] text-text-muted">
-                    or continue with
-                  </span>
-                  <div className="grow border-t border-border-subtle" />
                 </div>
+              )}
 
-                {/* Nút Continue with Google */}
+              {/* Primary Submit Button: Solid #4F46E5 with Hard Shadow */}
+              <button
+                type="submit"
+                disabled={isLoading || lockCountdown > 0}
+                className="w-full h-10 mt-1 border-2 border-[#0F172A] dark:border-[#334155] bg-[#4F46E5] text-white font-mono font-bold text-xs sm:text-sm uppercase tracking-wider cursor-pointer shadow-[4px_4px_0px_#0F172A] dark:shadow-[4px_4px_0px_#1E1B4B] hover:translate-x-[2px] hover:translate-y-[2px] hover:shadow-[2px_2px_0px_#0F172A] dark:hover:shadow-[2px_2px_0px_#1E1B4B] active:translate-x-[4px] active:translate-y-[4px] active:shadow-none transition-all flex items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {isLoading && <Loader2 className="size-3.5 animate-spin" />}
+                {lockCountdown > 0 ? (
+                  <span className="flex items-center gap-1.5 font-mono text-xs font-bold text-red-200">
+                    <Lock className="size-3 text-red-400" />
+                    LOCKED ({lockCountdown}S)
+                  </span>
+                ) : (
+                  <span className="flex items-center gap-1.5">
+                    {activeTab === "login" ? "SIGN IN ->" : "CREATE ACCOUNT ->"}
+                  </span>
+                )}
+              </button>
+            </form>
+
+            {/* OAuth Buttons (2 buttons side by side) */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={isLoading}
+                onClick={() => handleSocialClick("Google")}
+                className="h-9 w-full border-2 border-[#0F172A] dark:border-[#334155] bg-white dark:bg-[#111420] text-[#0F172A] dark:text-[#F8FAFC] font-mono text-xs font-bold shadow-[2px_2px_0px_#0F172A] dark:shadow-[2px_2px_0px_#334155] hover:translate-x-[1px] hover:translate-y-[1px] hover:shadow-none transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <svg viewBox="0 0 24 24" className="size-3.5 shrink-0" aria-hidden="true">
+                  <path
+                    d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                    fill="#4285F4"
+                  />
+                  <path
+                    d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                    fill="#34A853"
+                  />
+                  <path
+                    d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
+                    fill="#FBBC05"
+                  />
+                  <path
+                    d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
+                    fill="#EA4335"
+                  />
+                </svg>
+                <span>Google</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isLoading}
+                onClick={() => handleSocialClick("GitHub")}
+                className="h-9 w-full border-2 border-[#0F172A] dark:border-[#334155] bg-white dark:bg-[#111420] text-[#0F172A] dark:text-[#F8FAFC] font-mono text-xs font-bold shadow-[2px_2px_0px_#0F172A] dark:shadow-[2px_2px_0px_#334155] hover:translate-x-[1px] hover:translate-y-[1px] hover:shadow-none transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <svg viewBox="0 0 24 24" className="size-3.5 shrink-0 fill-current" aria-hidden="true">
+                  <path
+                    fillRule="evenodd"
+                    clipRule="evenodd"
+                    d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"
+                  />
+                </svg>
+                <span>GitHub</span>
+              </button>
+            </div>
+
+            {/* Continue as Guest */}
+            <div className="text-center pt-0.5">
+              <button
+                type="button"
+                disabled={isLoading}
+                onClick={handleGuestLogin}
+                className="font-mono text-xs font-bold text-[#475569] dark:text-[#94A3B8] hover:text-[#4F46E5] dark:hover:text-[#6366F1] underline cursor-pointer"
+              >
+                // Continue as Guest (Read-Only)
+              </button>
+            </div>
+
+            {/* Quick Demo Access Bar */}
+            <div className="border-t-2 border-[#0F172A] dark:border-[#334155] pt-3 flex items-center justify-between text-xs font-mono">
+              <span className="font-bold text-[#475569] dark:text-[#94A3B8]">
+                DEMO:
+              </span>
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  disabled={isLoading}
-                  onClick={handleGoogleSignInClick}
-                  className="inline-flex h-9.5 w-full cursor-pointer items-center justify-center gap-2.5 rounded-xl border border-border-subtle bg-surface-secondary/85 text-xs font-semibold text-text-primary transition-colors hover:border-border hover:bg-surface-secondary disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  <svg
-                    viewBox="0 0 24 24"
-                    className="size-4 shrink-0"
-                    aria-hidden="true"
-                  >
-                    <path
-                      d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                      fill="#4285F4"
-                    />
-                    <path
-                      d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                      fill="#34A853"
-                    />
-                    <path
-                      d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
-                      fill="#FBBC05"
-                    />
-                    <path
-                      d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
-                      fill="#EA4335"
-                    />
-                  </svg>
-                  <span>Continue with Google</span>
-                </button>
-
-                {/* Nút Continue as Guest (Thông qua Auth Service thống nhất) */}
-                <button
-                  type="button"
-                  disabled={isLoading}
-                  onClick={handleGuestLogin}
-                  className="inline-flex h-9.5 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-transparent text-xs font-semibold text-text-secondary transition-all hover:border-cyan hover:bg-cyan/8 hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  <User className="size-4 shrink-0 text-cyan" />
-                  <span>Continue as Guest</span>
-                </button>
-
-                {/* Dòng chuyển đổi tạo tài khoản / đăng nhập ở dưới cùng */}
-                <p className="pt-0.5 text-center text-xs text-text-secondary">
-                  {activeTab === "login" ? (
-                    <>
-                      New to {BRAND.name}?{" "}
-                      <button
-                        type="button"
-                        onClick={() => handleTabSwitch("signup")}
-                        className="cursor-pointer font-semibold text-primary underline underline-offset-4 transition-colors hover:text-primary-hover"
-                      >
-                        Create an account
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      Already have an account?{" "}
-                      <button
-                        type="button"
-                        onClick={() => handleTabSwitch("login")}
-                        className="cursor-pointer font-semibold text-primary underline underline-offset-4 transition-colors hover:text-primary-hover"
-                      >
-                        Log in
-                      </button>
-                    </>
+                  onClick={() => handleQuickFill("student", "student@offbyone.demo", "Demo1234")}
+                  className={cn(
+                    "border-2 px-2 py-0.5 font-bold transition-all cursor-pointer",
+                    selectedDemoRole === "student"
+                      ? "border-[#059669] bg-[#E6F4EE] text-[#059669] dark:border-emerald-500 dark:bg-emerald-500/20 dark:text-emerald-300"
+                      : "border-[#0F172A] dark:border-[#334155] bg-white dark:bg-[#111420] text-[#0F172A] dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-slate-800"
                   )}
-                </p>
-              </form>
+                >
+                  Student
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleQuickFill("tutor", "tutor@offbyone.demo", "Tutor1234")}
+                  className={cn(
+                    "border-2 px-2 py-0.5 font-bold transition-all cursor-pointer",
+                    selectedDemoRole === "tutor"
+                      ? "border-[#4F46E5] bg-[#EEF2FF] text-[#4F46E5] dark:border-indigo-500 dark:bg-indigo-500/20 dark:text-indigo-300"
+                      : "border-[#0F172A] dark:border-[#334155] bg-white dark:bg-[#111420] text-[#0F172A] dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-slate-800"
+                  )}
+                >
+                  Tutor
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleQuickFill("admin", "admin@offbyone.demo", "Admin1234")}
+                  className={cn(
+                    "border-2 px-2 py-0.5 font-bold transition-all cursor-pointer",
+                    selectedDemoRole === "admin"
+                      ? "border-[#7C3AED] bg-[#F5F3FF] text-[#7C3AED] dark:border-purple-500 dark:bg-purple-500/20 dark:text-purple-300"
+                      : "border-[#0F172A] dark:border-[#334155] bg-white dark:bg-[#111420] text-[#0F172A] dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-slate-800"
+                  )}
+                >
+                  Admin
+                </button>
+              </div>
             </div>
           </div>
         </div>
-      </main>
+      </div>
     </div>
   )
 }

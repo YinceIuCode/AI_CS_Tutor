@@ -1,10 +1,12 @@
 import time
 import uuid
 import re
-from fastapi import APIRouter, status
+from typing import Optional
+from fastapi import APIRouter, Depends, status
+from modules.authenticate.dependencies import get_optional_current_user
 from modules.common.request import CodeRunRequest, CodeSubmitRequest
 from modules.common.response import success_response, error_response
-from services.database.database import DatabaseService
+from services.database.database import DatabaseService, is_valid_uuid
 
 router = APIRouter(prefix="/api", tags=["Judge & Evaluation"])
 
@@ -99,26 +101,36 @@ def run_code(request: CodeRunRequest):
     return success_response(eval_result, message="Run Code executed successfully.")
 
 @router.post("/code/submit")
-def submit_code(request: CodeSubmitRequest):
+def submit_code(
+    request: CodeSubmitRequest,
+    current_user: Optional[dict] = Depends(get_optional_current_user),
+):
     task = DatabaseService.get_task_by_id(request.taskId)
     content = task.get("content", {}) if task else {}
     all_test_cases = content.get("testCases", [])
 
     eval_result = evaluate_cpp_code(request.code, all_test_cases)
 
-    # Record submission to Supabase
-    DatabaseService.record_submission({
-        "id": str(uuid.uuid4()),
-        "user_id": "00000001-0000-4000-8000-000000000001", # Can be extracted from cookie
-        "task_id": request.taskId,
-        "code": request.code,
-        "language": request.language,
-        "status": eval_result["status"],
-        "passed_count": eval_result["passedCount"],
-        "total_count": eval_result["totalCount"],
-        "execution_metrics": eval_result["metrics"],
-        "test_results": eval_result["testCases"]
-    })
+    # Record submission to Supabase matching exact table schema (only for valid registered UUID users)
+    user_id = current_user.get("id") if current_user else None
+    if user_id and is_valid_uuid(user_id) and current_user.get("accountType") != "guest":
+        metrics = eval_result.get("metrics") or {}
+        DatabaseService.record_submission({
+            "id": str(uuid.uuid4()),
+            "user_id": user_id,
+            "task_id": request.taskId,
+            "action_type": "submit",
+            "status": eval_result["status"],
+            "code": request.code,
+            "language": request.language,
+            "passed_test_cases": eval_result["passedCount"],
+            "total_test_cases": eval_result["totalCount"],
+            "runtime_ms": metrics.get("runtimeMs", 0),
+            "memory_mb": str(metrics.get("memoryMb", "0 MB")),
+            "stdout": eval_result.get("stdout", ""),
+            "error_details": eval_result.get("errorMessage"),
+            "test_case_results": eval_result["testCases"],
+        })
 
     # If 100% passed, update progress
     if eval_result["status"] == "success":

@@ -1,7 +1,7 @@
 import uuid
 from fastapi import APIRouter, Response, status
 from modules.common.request import SignupRequest
-from modules.common.response import success_response, error_response
+from modules.common.response import PublicUserDTO, success_response, error_response
 from modules.authenticate.security import (
     hash_password,
     create_access_token,
@@ -52,13 +52,13 @@ def signup(request: SignupRequest, response: Response):
     if not created:
         return error_response("Could not create user account on database.", status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    # 4. Initialize empty user_progress
+    # 4. Initialize empty user_progress (hints_remaining uses jsonb dict schema)
     DatabaseService.upsert_user_progress({
         "user_id": new_user_id,
         "completed_tasks": {},
         "quiz_answers": {},
         "code_drafts": {},
-        "hints_remaining": 3
+        "hints_remaining": {"default": 3}
     })
 
     # 5. Dual Token Generation (Access 15m, Refresh 7d)
@@ -84,14 +84,13 @@ def signup(request: SignupRequest, response: Response):
         path="/"
     )
 
-    public_user = {
-        "id": new_user_id,
-        "email": norm_email,
-        "fullName": request.fullName.strip(),
-        "role": "student",
-        "accountType": "registered",
-        "token": access_token
-    }
+    public_user = PublicUserDTO(
+        id=new_user_id,
+        email=norm_email,
+        fullName=request.fullName.strip(),
+        role="student",
+        accountType="registered",
+    ).model_dump()
 
     return success_response(
         {

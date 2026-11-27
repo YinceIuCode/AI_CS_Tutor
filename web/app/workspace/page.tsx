@@ -1,9 +1,13 @@
-"use client"
+﻿"use client"
 
 import * as React from "react"
 import Link from "next/link"
 import { useParams, useRouter } from "next/navigation"
-import Editor, { type OnMount, type BeforeMount } from "@monaco-editor/react"
+import Editor, { loader, type OnMount, type BeforeMount } from "@monaco-editor/react"
+
+if (typeof window !== "undefined") {
+  loader.config({ paths: { vs: "/monaco/vs" } })
+}
 import {
   AlertTriangle,
   ArrowLeft,
@@ -40,36 +44,41 @@ import { UserProfileMenu } from "@/components/user-profile-menu"
 import { useTheme } from "next-themes"
 import themeConfig from "@/config/theme.config.json"
 import { SocraticTutorPanel } from "@/components/workspace/SocraticTutorPanel"
+import {
+  VisualizerPanel,
+  DEFAULT_MOCK_TRACE_STEPS,
+} from "@/components/workspace/VisualizerPanel"
 import { ProblemDescriptionPanel } from "@/components/workspace/ProblemDescriptionPanel"
 import { CodeAnalysisPanel } from "@/components/workspace/CodeAnalysisPanel"
 import {
   runCode,
   submitCode,
+  resolveWorkspaceSession,
+  fetchTaskDetail,
+  evaluateQuizAnswer,
+  syncTaskProgressToSupabase,
   type ExecutionResult,
-} from "@/services/executionService"
-import { useAuth } from "@/hooks/useAuth"
-import { useUserProgress } from "@/hooks/useUserProgress"
-import { cn } from "@/lib/utils"
+} from "@/services"
+import { useAuth, useUserProgress, useCodeRunner } from "@/hooks"
+import { cn } from "@/lib"
 import { BRAND } from "@/config/brand"
 import { BrandLogo } from "@/components/brand-logo"
 import { ThemeToggleButton } from "@/components/theme-toggle-button"
 import { getSocraticTutorProfile } from "@/mocks/socraticTutorData"
-import { resolveWorkspaceSession, evaluateQuizAnswer } from "@/services/roadmapService"
-import { syncTaskProgressToSupabase } from "@/services/adminService"
 
 /**
- * Cấu hình các đường dẫn điều hướng (href) trong trang Workspace.
+ * Cáº¥u hÃ¬nh cÃ¡c Ä‘Æ°á»ng dáº«n Ä‘iá»u hÆ°á»›ng (href) trong trang Workspace.
  */
 export const WORKSPACE_LINKS = {
   brand: "/",
   backToSkillTree: "/roadmap",
-  profile: "/auth",
+  profile: "/?auth=login",
 } as const
 
 export type WorkspaceMode = "theory" | "quiz" | "coding"
 
 /**
- * Hàm tính tọa độ đoạn thẳng nối tâm 2 đường tròn (luôn thẳng và vuông góc 90° với tiếp tuyến).
+ * HÃ m tÃ­nh tá»a Ä‘á»™ Ä‘oáº¡n tháº³ng ná»‘i tÃ¢m 2 Ä‘Æ°á»ng trÃ²n (luÃ´n tháº³ng vÃ  vuÃ´ng gÃ³c 90Â° vá»›i tiáº¿p tuyáº¿n).
  */
 function getCircleEdge(
   x1: number,
@@ -94,7 +103,7 @@ function getCircleEdge(
 }
 
 /**
- * Cấu hình bảng màu Tokyo Night chuẩn VSCode cho Monaco Editor.
+ * Cáº¥u hÃ¬nh báº£ng mÃ u Tokyo Night chuáº©n VSCode cho Monaco Editor.
  */
 const handleEditorBeforeMount: BeforeMount = (monaco) => {
   // 1. OffByOne Tokyo Night Dark Theme
@@ -194,10 +203,10 @@ export function WorkspaceView({
   const resolvedNodeId = propNodeId || params?.nodeId || "avl-tree"
   const resolvedTaskId = propTaskId || params?.taskId || ""
 
-  // Protected Route: Yêu cầu phiên người dùng hoặc Guest. Admin redirect về /admin.
+  // Protected Route: YÃªu cáº§u phiÃªn ngÆ°á»i dÃ¹ng hoáº·c Guest. Admin redirect vá» /admin.
   React.useEffect(() => {
     if (!isInitializing && !isAuthenticated) {
-      router.replace("/auth")
+      router.replace("/?auth=login")
       return
     }
     if (!isInitializing && isAuthenticated && currentUser?.role === "admin") {
@@ -210,7 +219,7 @@ export function WorkspaceView({
     [resolvedNodeId, resolvedTaskId, userProgress]
   )
 
-  // Chặn mở Workspace nếu Node đang bị khóa trong đồ thị DAG (DAG Invariant Protection)
+  // Cháº·n má»Ÿ Workspace náº¿u Node Ä‘ang bá»‹ khÃ³a trong Ä‘á»“ thá»‹ DAG (DAG Invariant Protection)
   React.useEffect(() => {
     if (isProgressLoaded && node?.status === "locked") {
       router.replace("/roadmap")
@@ -222,9 +231,7 @@ export function WorkspaceView({
   React.useEffect(() => {
     let isCancelled = false
     setDynamicTaskDetail(null)
-    const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
-    fetch(`${apiUrl}/api/tasks/${encodeURIComponent(activeTask.id)}`)
-      .then((res) => (res.ok ? res.json() : null))
+    fetchTaskDetail(activeTask.id)
       .then((detail) => {
         if (!isCancelled && detail) {
           setDynamicTaskDetail(detail)
@@ -242,7 +249,7 @@ export function WorkspaceView({
     taskDetail?.type ||
     "theory") as WorkspaceMode
 
-  // Ở Task Quiz, lưu trữ và khôi phục trạng thái từng câu hỏi (Q1, Q2, Q3)
+  // á»ž Task Quiz, lÆ°u trá»¯ vÃ  khÃ´i phá»¥c tráº¡ng thÃ¡i tá»«ng cÃ¢u há»i (Q1, Q2, Q3)
   const [quizQuestionsMap, setQuizQuestionsMap] = React.useState<
     Record<string, { selected: string | null; checked: boolean; isCorrect: boolean }>
   >({})
@@ -250,10 +257,10 @@ export function WorkspaceView({
   const [quizQuestionIndex, setQuizQuestionIndex] = React.useState<number>(0)
   const [copiedTheoryCode, setCopiedTheoryCode] = React.useState<boolean>(false)
 
-  // Ref theo dõi Task ID hiện tại để chống reset kết quả executionResult khi Alt-Tab / focus lại
+  // Ref theo dÃµi Task ID hiá»‡n táº¡i Ä‘á»ƒ chá»‘ng reset káº¿t quáº£ executionResult khi Alt-Tab / focus láº¡i
   const activeTaskIdRef = React.useRef(activeTask.id)
 
-  // Helper kiểm tra một task đã hoàn thành chưa (bền vững qua completedTasks hoặc initial status)
+  // Helper kiá»ƒm tra má»™t task Ä‘Ã£ hoÃ n thÃ nh chÆ°a (bá»n vá»¯ng qua completedTasks hoáº·c initial status)
   const isTaskCompleted = React.useCallback(
     (taskId: string, initialStatus?: string) => {
       return (
@@ -264,7 +271,7 @@ export function WorkspaceView({
     [userProgress?.completedTasks]
   )
 
-  // Topic tasks progress count: chỉ đếm các task thực sự đã hoàn thành
+  // Topic tasks progress count: chá»‰ Ä‘áº¿m cÃ¡c task thá»±c sá»± Ä‘Ã£ hoÃ n thÃ nh
   const completedTasksCount = React.useMemo(() => {
     return node.tasks.filter((t) => isTaskCompleted(t.id, t.status)).length
   }, [node.tasks, isTaskCompleted])
@@ -275,12 +282,12 @@ export function WorkspaceView({
       const isActive = taskItem.id === activeTask.id
       const isDone = isTaskCompleted(taskItem.id, taskItem.status)
 
-      // Điều kiện mở khóa (Unlock):
-      // - Task 0 (Theory): Luôn luôn mở
-      // - Task > 0: Mở nếu tất cả task trước đó đã hoàn thành (allPreviousDone)
-      //   HOẶC chính task này đã từng hoàn thành (isDone)
-      //   HOẶC bất kỳ task nào sau đó đã hoàn thành (anyLaterDone)
-      //   HOẶC người dùng đang đứng xem chính task này (isActive)
+      // Äiá»u kiá»‡n má»Ÿ khÃ³a (Unlock):
+      // - Task 0 (Theory): LuÃ´n luÃ´n má»Ÿ
+      // - Task > 0: Má»Ÿ náº¿u táº¥t cáº£ task trÆ°á»›c Ä‘Ã³ Ä‘Ã£ hoÃ n thÃ nh (allPreviousDone)
+      //   HOáº¶C chÃ­nh task nÃ y Ä‘Ã£ tá»«ng hoÃ n thÃ nh (isDone)
+      //   HOáº¶C báº¥t ká»³ task nÃ o sau Ä‘Ã³ Ä‘Ã£ hoÃ n thÃ nh (anyLaterDone)
+      //   HOáº¶C ngÆ°á»i dÃ¹ng Ä‘ang Ä‘á»©ng xem chÃ­nh task nÃ y (isActive)
       const allPreviousDone = node.tasks
         .slice(0, idx)
         .every((prev) => isTaskCompleted(prev.id, prev.status))
@@ -462,7 +469,7 @@ bool verifyInvariant(Node* root) {
       prompt: `What is the tight operational time complexity bound for ${node.label}?`,
       options: [
         { id: "A", text: `${node.complexity || "O(log N)"} asymptotic bound`, isCorrect: true },
-        { id: "B", text: "O(N²) quadratic time in all cases", isCorrect: false },
+        { id: "B", text: "O(NÂ²) quadratic time in all cases", isCorrect: false },
         { id: "C", text: "O(1) constant time without traversal", isCorrect: false },
         { id: "D", text: "O(N!) factorial recursion depth", isCorrect: false },
       ],
@@ -476,7 +483,7 @@ bool verifyInvariant(Node* root) {
         { id: "A", text: "Local pointer updates or in-place partition without full reallocation", isCorrect: true },
         { id: "B", text: "Copying all elements into a new heap array on every insert", isCorrect: false },
         { id: "C", text: "Ignoring null checks and allowing undefined behavior", isCorrect: false },
-        { id: "D", text: "Allocating auxiliary O(N²) buffers for temporary pointers", isCorrect: false },
+        { id: "D", text: "Allocating auxiliary O(NÂ²) buffers for temporary pointers", isCorrect: false },
       ],
       explanation: "Correct! Splicing and pointer rotations operate locally with O(1) auxiliary space.",
       clue: "Does a rotation or partition require rebuilding the entire data structure?",
@@ -502,7 +509,7 @@ bool verifyInvariant(Node* root) {
 
   const isQuizFullyCompleted = correctQuizQuestionsCount === quizQuestions.length // 3/3 Correct
 
-  // State cho phần Monaco Code Editor (khôi phục code đang viết dở hoặc dùng initialCode)
+  // State cho pháº§n Monaco Code Editor (khÃ´i phá»¥c code Ä‘ang viáº¿t dá»Ÿ hoáº·c dÃ¹ng initialCode)
   const [code, setCode] = React.useState<string>(
     taskDetail?.initialCode || ""
   )
@@ -531,28 +538,143 @@ bool verifyInvariant(Node* root) {
   })
   const [hintsRemaining, setHintsRemaining] = React.useState<number>(2)
 
-  // State dùng chung quản lý cửa sổ công cụ nổi (tại 1 thời điểm chỉ mở "tutor" hoặc "visualization")
+  // State dÃ¹ng chung quáº£n lÃ½ cÃ´ng cá»¥ (táº¡i 1 thá»i Ä‘iá»ƒm chá»‰ má»Ÿ "tutor" hoáº·c "visualization")
   const [activeTool, setActiveTool] = React.useState<
     "tutor" | "visualization" | null
   >(null)
-  const [isVisMinimized, setIsVisMinimized] = React.useState<boolean>(false)
-  const [isVisExpanded, setIsVisExpanded] = React.useState<boolean>(false)
+  const [vizStepIndex, setVizStepIndex] = React.useState<number>(0)
   const [hasNewHintAlert, setHasNewHintAlert] = React.useState<boolean>(false)
   const [isProblemCollapsed, setIsProblemCollapsed] = React.useState<boolean>(false)
+  const prevProblemCollapsedRef = React.useRef<boolean>(false)
+  const [isPdfModalOpen, setIsPdfModalOpen] = React.useState<boolean>(false)
   const [mobileTab, setMobileTab] = React.useState<"problem" | "code">("code")
 
-  // Auto-resize Monaco Editor whenever Problem Description Panel toggles or mobile tab switches
+  // Resizable IDE Dimensions & Drag State (Task 3: Locked-Viewport IDE)
+  const [leftWidthPercent, setLeftWidthPercent] = React.useState<number>(38)
+  const [editorHeightPercent, setEditorHeightPercent] = React.useState<number>(68)
+  const [editorVizSplitPercent, setEditorVizSplitPercent] = React.useState<number>(45)
+  const [isDraggingCol, setIsDraggingCol] = React.useState<boolean>(false)
+  const [isDraggingRow, setIsDraggingRow] = React.useState<boolean>(false)
+  const [isDraggingVizCol, setIsDraggingVizCol] = React.useState<boolean>(false)
+
+  const ideContainerRef = React.useRef<HTMLDivElement>(null)
+  const rightClusterRef = React.useRef<HTMLDivElement>(null)
+  const editorSplitRef = React.useRef<HTMLDivElement>(null)
+
+  const isVizOpen = activeMode === "coding" && activeTool === "visualization"
+
+  const handleToggleVisualization = React.useCallback(
+    (forceNext?: boolean) => {
+      const nextOpen =
+        typeof forceNext === "boolean" ? forceNext : activeTool !== "visualization"
+      if (nextOpen) {
+        if (activeTool !== "visualization") {
+          prevProblemCollapsedRef.current = isProblemCollapsed
+          setIsProblemCollapsed(true)
+        }
+        setActiveTool("visualization")
+      } else {
+        setActiveTool((prev) => (prev === "visualization" ? null : prev))
+        setIsProblemCollapsed(prevProblemCollapsedRef.current)
+      }
+    },
+    [activeTool, isProblemCollapsed]
+  )
+
+  // Vertical divider drag handler (Col resize: 25% -> 55%)
+  const handleStartResizeCol = React.useCallback((e: React.MouseEvent) => {
+    e.preventDefault()
+    setIsDraggingCol(true)
+
+    const handleMouseMove = (moveEvent: MouseEvent) => {
+      if (!ideContainerRef.current) return
+      const rect = ideContainerRef.current.getBoundingClientRect()
+      const offsetX = moveEvent.clientX - rect.left
+      const percent = (offsetX / rect.width) * 100
+      const clamped = Math.min(Math.max(percent, 25), 55)
+      setLeftWidthPercent(clamped)
+    }
+
+    const handleMouseUp = () => {
+      setIsDraggingCol(false)
+      window.removeEventListener("mousemove", handleMouseMove)
+      window.removeEventListener("mouseup", handleMouseUp)
+      setTimeout(() => {
+        editorRef.current?.layout()
+      }, 50)
+    }
+
+    window.addEventListener("mousemove", handleMouseMove)
+    window.addEventListener("mouseup", handleMouseUp)
+  }, [])
+
+  // Horizontal divider drag handler (Row resize: 30% -> 85%)
+  const handleStartResizeRow = React.useCallback((e: React.MouseEvent) => {
+    e.preventDefault()
+    setIsDraggingRow(true)
+
+    const handleMouseMove = (moveEvent: MouseEvent) => {
+      if (!rightClusterRef.current) return
+      const rect = rightClusterRef.current.getBoundingClientRect()
+      const offsetY = moveEvent.clientY - rect.top
+      const percent = (offsetY / rect.height) * 100
+      const clamped = Math.min(Math.max(percent, 30), 85)
+      setEditorHeightPercent(clamped)
+    }
+
+    const handleMouseUp = () => {
+      setIsDraggingRow(false)
+      window.removeEventListener("mousemove", handleMouseMove)
+      window.removeEventListener("mouseup", handleMouseUp)
+      setTimeout(() => {
+        editorRef.current?.layout()
+      }, 50)
+    }
+
+    window.addEventListener("mousemove", handleMouseMove)
+    window.addEventListener("mouseup", handleMouseUp)
+  }, [])
+
+  // Vertical divider drag handler inside Editor | Visualizer Split View (25% -> 70%)
+  const handleStartResizeVizCol = React.useCallback((e: React.MouseEvent) => {
+    e.preventDefault()
+    setIsDraggingVizCol(true)
+
+    const handleMouseMove = (moveEvent: MouseEvent) => {
+      if (!editorSplitRef.current) return
+      const rect = editorSplitRef.current.getBoundingClientRect()
+      const offsetX = moveEvent.clientX - rect.left
+      const percent = (offsetX / rect.width) * 100
+      const clamped = Math.min(Math.max(percent, 25), 70)
+      setEditorVizSplitPercent(clamped)
+    }
+
+    const handleMouseUp = () => {
+      setIsDraggingVizCol(false)
+      window.removeEventListener("mousemove", handleMouseMove)
+      window.removeEventListener("mouseup", handleMouseUp)
+      setTimeout(() => {
+        editorRef.current?.layout()
+      }, 50)
+    }
+
+    window.addEventListener("mousemove", handleMouseMove)
+    window.addEventListener("mouseup", handleMouseUp)
+  }, [])
+
+  // Auto-resize Monaco Editor whenever dimensions, Problem Description Panel toggles, or Split View toggles
   React.useEffect(() => {
     const timer = setTimeout(() => {
       editorRef.current?.layout()
-    }, 80)
+    }, 60)
     return () => clearTimeout(timer)
-  }, [isProblemCollapsed, mobileTab])
+  }, [isProblemCollapsed, mobileTab, activeTool, leftWidthPercent, editorHeightPercent, editorVizSplitPercent])
 
-  // Refs tới Monaco Editor để điều khiển highlight dòng lỗi & cuộn tới dòng lỗi
+  // Refs tá»›i Monaco Editor Ä‘á»ƒ Ä‘iá»u khiá»ƒn highlight dÃ²ng lá»—i & dÃ²ng Ä‘ang cháº¡y Visualization
   const editorRef = React.useRef<any>(null)
   const monacoRef = React.useRef<any>(null)
   const decorationIdsRef = React.useRef<string[]>([])
+  const vizDecorationIdsRef = React.useRef<string[]>([])
 
   const socraticProfile = React.useMemo(
     () =>
@@ -583,7 +705,7 @@ bool verifyInvariant(Node* root) {
     [socraticProfile.faultyLine.line]
   )
 
-  // Đồng bộ Monaco line decoration (vệt mờ + con trỏ trỏ tới dòng lỗi) khi Run Code bị warning
+  // Äá»“ng bá»™ Monaco line decoration (vá»‡t má» + con trá» trá» tá»›i dÃ²ng lá»—i) khi Run Code bá»‹ warning
   React.useEffect(() => {
     const editor = editorRef.current
     const monaco = monacoRef.current
@@ -605,7 +727,7 @@ bool verifyInvariant(Node* root) {
               className: "algopath-faulty-line-bg",
               linesDecorationsClassName: "algopath-faulty-line-gutter",
               after: {
-                content: `  ⟵ [FAULT] ${socraticProfile.faultyLine.shortReason}`,
+                content: `  âŸµ [FAULT] ${socraticProfile.faultyLine.shortReason}`,
                 inlineClassName: "algopath-faulty-inline-pointer",
               },
             },
@@ -622,12 +744,51 @@ bool verifyInvariant(Node* root) {
     }
   }, [activeMode, codeRunOutcome, socraticProfile])
 
-  // Đồng bộ đáp án Quiz, bản nháp Code và số lượt Hint từ bộ nhớ của User khi đổi Task hoặc khi F5
+  // Äá»“ng bá»™ highlight dÃ²ng code Ä‘ang thá»±c thi khi Visualization Split View Ä‘ang báº­t
+  React.useEffect(() => {
+    const editor = editorRef.current
+    const monaco = monacoRef.current
+    if (!editor || !monaco) return
+
+    if (isVizOpen) {
+      const currentStep =
+        DEFAULT_MOCK_TRACE_STEPS[
+          Math.min(Math.max(0, vizStepIndex), DEFAULT_MOCK_TRACE_STEPS.length - 1)
+        ]
+      const targetLine = currentStep?.line || 1
+      const model = editor.getModel()
+      const maxLine = model ? model.getLineCount() : targetLine
+      const safeLine = Math.min(Math.max(1, targetLine), maxLine)
+
+      vizDecorationIdsRef.current = editor.deltaDecorations(
+        vizDecorationIdsRef.current,
+        [
+          {
+            range: new monaco.Range(safeLine, 1, safeLine, 1),
+            options: {
+              isWholeLine: true,
+              className: "algopath-viz-active-line-bg",
+              linesDecorationsClassName: "algopath-viz-active-line-gutter",
+              glyphMarginClassName: "algopath-viz-active-line-glyph",
+            },
+          },
+        ]
+      )
+      editor.revealLineInCenterIfOutsideViewport(safeLine)
+    } else {
+      vizDecorationIdsRef.current = editor.deltaDecorations(
+        vizDecorationIdsRef.current,
+        []
+      )
+    }
+  }, [isVizOpen, vizStepIndex])
+
+  // Äá»“ng bá»™ Ä‘Ã¡p Ã¡n Quiz, báº£n nhÃ¡p Code vÃ  sá»‘ lÆ°á»£t Hint tá»« bá»™ nhá»› cá»§a User khi Ä‘á»•i Task hoáº·c khi F5
   React.useEffect(() => {
     const isNewTask = activeTaskIdRef.current !== activeTask.id
     activeTaskIdRef.current = activeTask.id
 
-    // 1. Khôi phục trạng thái các câu hỏi Quiz
+    // 1. KhÃ´i phá»¥c tráº¡ng thÃ¡i cÃ¡c cÃ¢u há»i Quiz
     const savedQuiz = userProgress.quizAnswers?.[activeTask.id] as any
     if (savedQuiz?.questionsMap && typeof savedQuiz.questionsMap === "object") {
       setQuizQuestionsMap(savedQuiz.questionsMap)
@@ -644,7 +805,7 @@ bool verifyInvariant(Node* root) {
       setQuizQuestionIndex(0)
     }
 
-    // 2. Chống reset code & executionResult khi Alt-Tab / visibilitychange
+    // 2. Chá»‘ng reset code & executionResult khi Alt-Tab / visibilitychange
     if (isNewTask) {
       const savedCodeObj = userProgress.codeDrafts?.[activeTask.id]
       const savedCode =
@@ -655,7 +816,7 @@ bool verifyInvariant(Node* root) {
         setCode(taskDetail.initialCode)
       }
 
-      // Khôi phục kết quả chạy code từ sessionStorage nếu có
+      // KhÃ´i phá»¥c káº¿t quáº£ cháº¡y code tá»« sessionStorage náº¿u cÃ³
       const cachedRaw =
         typeof window !== "undefined"
           ? window.sessionStorage.getItem(`offbyone_exec_result_${activeTask.id}`)
@@ -715,9 +876,13 @@ bool verifyInvariant(Node* root) {
     )
     setIsCodeSavedBadge(false)
     setHasNewHintAlert(false)
-    setActiveTool((prev) =>
-      activeMode !== "coding" && prev === "visualization" ? null : prev
-    )
+    setActiveTool((prev) => {
+      if (activeMode !== "coding" && prev === "visualization") {
+        setIsProblemCollapsed(prevProblemCollapsedRef.current)
+        return null
+      }
+      return prev
+    })
   }, [
     activeTask.id,
     activeMode,
@@ -779,13 +944,8 @@ bool verifyInvariant(Node* root) {
     } as any)
 
     if (all3Correct) {
-      completeTask(activeTask.id)
+      completeTask(activeTask.id, { questionsMap: nextMap })
       setHasNewHintAlert(false)
-      if (currentUser?.id) {
-        syncTaskProgressToSupabase(currentUser.id, activeTask.id, true, {
-          questionsMap: nextMap,
-        }).catch(() => {})
-      }
     } else {
       setHasNewHintAlert(activeTool !== "tutor")
     }
@@ -870,7 +1030,7 @@ bool verifyInvariant(Node* root) {
       setHasNewHintAlert(!isPass && activeTool !== "tutor")
       setIsCodeSavedBadge(true)
 
-      // Lưu kết quả vào sessionStorage để chống reset khi Alt-Tab
+      // LÆ°u káº¿t quáº£ vÃ o sessionStorage Ä‘á»ƒ chá»‘ng reset khi Alt-Tab
       if (typeof window !== "undefined") {
         try {
           window.sessionStorage.setItem(
@@ -938,7 +1098,7 @@ bool verifyInvariant(Node* root) {
       setLastRunMetrics(result.metrics)
       setIsCodeSavedBadge(true)
 
-      // Lưu kết quả vào sessionStorage để chống reset khi Alt-Tab
+      // LÆ°u káº¿t quáº£ vÃ o sessionStorage Ä‘á»ƒ chá»‘ng reset khi Alt-Tab
       if (typeof window !== "undefined") {
         try {
           window.sessionStorage.setItem(
@@ -980,7 +1140,7 @@ bool verifyInvariant(Node* root) {
     [router, node.id]
   )
 
-  // Tìm Task kế tiếp trong cùng Node để điều hướng khi bấm nút "Next: Take Quiz" hoặc "Submit"
+  // TÃ¬m Task káº¿ tiáº¿p trong cÃ¹ng Node Ä‘á»ƒ Ä‘iá»u hÆ°á»›ng khi báº¥m nÃºt "Next: Take Quiz" hoáº·c "Submit"
   const nextTask = React.useMemo(() => {
     const currentIndex = node.tasks.findIndex((t) => t.id === activeTask.id)
     if (currentIndex >= 0 && currentIndex + 1 < node.tasks.length) {
@@ -993,22 +1153,14 @@ bool verifyInvariant(Node* root) {
 
   const handleCompleteTask1AndProceed = React.useCallback(() => {
     completeTask(activeTask.id)
-    if (currentUser?.id) {
-      syncTaskProgressToSupabase(currentUser.id, activeTask.id, true, null).catch(() => {})
-    }
     if (nextTask) {
       handleCompleteAndAdvance(nextTask.id)
     }
-  }, [activeTask.id, completeTask, currentUser?.id, nextTask, handleCompleteAndAdvance])
+  }, [activeTask.id, completeTask, nextTask, handleCompleteAndAdvance])
 
   const handleCompleteQuizAndOpenCode = React.useCallback(() => {
     if (!isQuizFullyCompleted) return
-    completeTask(activeTask.id)
-    if (currentUser?.id) {
-      syncTaskProgressToSupabase(currentUser.id, activeTask.id, true, {
-        questionsMap: quizQuestionsMap,
-      }).catch(() => {})
-    }
+    completeTask(activeTask.id, { questionsMap: quizQuestionsMap })
     if (nextTask) {
       handleCompleteAndAdvance(nextTask.id)
     }
@@ -1016,7 +1168,6 @@ bool verifyInvariant(Node* root) {
     isQuizFullyCompleted,
     activeTask.id,
     completeTask,
-    currentUser?.id,
     quizQuestionsMap,
     nextTask,
     handleCompleteAndAdvance,
@@ -1162,405 +1313,232 @@ bool verifyInvariant(Node* root) {
   }
 
   return (
-    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-background p-2 font-sans text-text-secondary selection:bg-primary/30 selection:text-text-primary">
-      {/* ==================== KHÔNG GIAN LÀM VIỆC IDE DOCKED 3 CỘT (MAIN WORKSPACE 100VH) ==================== */}
-      <main className="relative z-10 flex h-full min-h-0 w-full flex-1 gap-2 overflow-hidden">
-        {/* -------------------- CỘT 1 (TRÁI): THANH ĐIỀU HƯỚNG TASK THEO NODE + STEPPER + SOCRATIC -------------------- */}
-        <aside className="w-56 xl:w-64 h-full min-h-0 shrink-0 flex flex-col justify-between overflow-hidden rounded-lg border border-border-subtle bg-surface p-2.5">
-          {/* Top Header: BrandLogo + Back to Roadmap Link */}
-          <div className="shrink-0 space-y-2">
-            <div className="flex items-center justify-between gap-2 border-b border-border-subtle pb-2">
-              <Link
-                href={WORKSPACE_LINKS.brand}
-                className="group flex shrink-0 items-center transition-opacity hover:opacity-95"
-                title="OffByOne Home"
-              >
-                <BrandLogo size="sm" priority />
-              </Link>
-              <Link
-                href={WORKSPACE_LINKS.backToSkillTree}
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-border-subtle bg-surface-secondary px-2 text-[11px] font-medium text-text-secondary transition-colors hover:border-border hover:text-text-primary"
-                title="Back to Skill Tree"
-              >
-                <ArrowLeft className="size-3 text-primary" />
-                <span>Roadmap</span>
-              </Link>
-            </div>
+    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#EEF1F6] dark:bg-[#0b0d14] font-sans text-[#111827] dark:text-slate-300 selection:bg-indigo-500/30 selection:text-white">
+      {/* ==================== 1. UNIFIED STICKY TOPBAR (STICKY TOP-0 Z-40) ==================== */}
+      <header className="flex h-14 w-full shrink-0 items-center justify-between border-b border-[#D1D8E3] dark:border-slate-800/80 bg-[#F8FAFC]/95 dark:bg-[#0b0d14]/90 px-4 sm:px-6 z-40 backdrop-blur-md">
+        {/* Left cluster */}
+        <div className="flex items-center gap-3 min-w-0">
+          <Link
+            href={WORKSPACE_LINKS.backToSkillTree}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#D1D8E3] dark:border-slate-800 bg-[#FFFFFF] dark:bg-[#121520] px-2.5 text-xs font-semibold text-[#111827] dark:text-slate-300 transition-colors hover:border-[#CBD5E1] dark:hover:border-slate-700 hover:text-black dark:hover:text-white hover:bg-[#F1F5F9] dark:hover:bg-[#181d2c]"
+            title="Back to Learning Roadmap"
+          >
+            <ArrowLeft className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />
+            <span className="hidden sm:inline">Roadmap</span>
+          </Link>
 
-            {/* Topic Progress Bar */}
-            <div className="border-b border-border-subtle pb-2.5">
-              <div className="flex items-center justify-between">
-                <h1 className="text-xs font-bold uppercase tracking-wider text-text-primary truncate" title={node.label}>
-                  {node.label}
-                </h1>
-                <span className="font-mono text-[10px] font-bold text-[#7aa2f7]">
-                  {completedTasksCount}/{node.tasks.length}
-                </span>
-              </div>
-              <div className="mt-1.5 flex items-center justify-between text-[10px] text-text-muted">
-                <span>Topic Progress</span>
-                <span>{Math.round((completedTasksCount / Math.max(1, node.tasks.length)) * 100)}%</span>
-              </div>
-              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full border border-[#292e42] bg-[#16161e]">
-                <div
-                  className="h-full bg-emerald-500 transition-all duration-300"
-                  style={{
-                    width: `${Math.round((completedTasksCount / Math.max(1, node.tasks.length)) * 100)}%`,
-                  }}
-                />
-              </div>
-            </div>
+          <div className="h-4 w-px bg-[#D1D8E3] dark:bg-slate-800 hidden sm:block" />
+
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="truncate text-xs sm:text-sm font-bold text-[#111827] dark:text-slate-100" title={node.label}>
+              {node.shortCode ? `${node.shortCode} ` : ""}{node.label}
+            </span>
+            <span className="rounded-full bg-[#EEF2FF] border border-[#C7D2FE] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#4F46E5] dark:bg-indigo-500/10 dark:border-indigo-500/30 dark:text-indigo-400 shrink-0">
+              {completedTasksCount}/{node.tasks.length}
+            </span>
           </div>
+        </div>
 
-          {/* Connected Vertical Stepper (No Reverse Lock) */}
-          <div className="relative mt-2 flex-1 space-y-2.5 shrink-0 overflow-y-auto">
-            {/* Continuous vertical connector line */}
-            <div className="absolute left-[15px] top-3 bottom-5 w-0.5 bg-[#292e42] z-0" />
-
-            {stepperTasks.map((st) => (
-              <button
-                key={st.id}
-                type="button"
-                disabled={st.isLocked}
-                onClick={() => !st.isLocked && handleSelectTask(st.id)}
-                className={cn(
-                  "relative z-10 flex w-full items-start gap-2 rounded-lg border p-2 text-left transition-all",
-                  st.isDone && st.isActive
-                    ? "border-[#7aa2f7] ring-1 ring-[#7aa2f7]/60 bg-[#24283b] shadow-sm cursor-pointer"
-                    : st.isActive
-                    ? "border-[#7aa2f7] bg-[#7aa2f7]/10 shadow-sm cursor-pointer"
-                    : st.isDone
-                    ? "border-emerald-500/30 bg-[#16161e] hover:border-emerald-500/60 cursor-pointer"
-                    : st.isAvailable
-                    ? "border-[#292e42] bg-[#16161e] hover:border-[#7aa2f7]/50 cursor-pointer"
-                    : "border-[#292e42]/50 bg-[#16161e]/40 opacity-50 cursor-not-allowed"
-                )}
-              >
-                {/* Stepper Node Circle */}
-                <div
-                  className={cn(
-                    "flex size-6 shrink-0 items-center justify-center rounded-full transition-colors",
-                    st.isDone
-                      ? "border border-emerald-500 bg-emerald-500/20 text-emerald-400"
-                      : st.isActive
-                      ? "border-2 border-[#7aa2f7] bg-[#16161e] text-[#7aa2f7]"
-                      : st.isAvailable
-                      ? "border border-[#292e42] bg-[#1a1b26] text-[#c0caf5]"
-                      : "border border-[#292e42] bg-[#16161e] text-[#565f89]"
-                  )}
-                >
-                  {st.isDone ? (
-                    <Check className="size-3 stroke-[3]" />
-                  ) : st.isLocked ? (
-                    <Lock className="size-2.5 text-[#565f89]" />
-                  ) : (
-                    st.taskIcon
-                  )}
-                </div>
-
-                {/* Stepper Step Info */}
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-1">
-                    <span
-                      className={cn(
-                        "font-mono text-[10px] font-bold uppercase tracking-wider",
-                        st.isDone
-                          ? "text-emerald-400"
-                          : st.isActive
-                          ? "text-[#7aa2f7]"
-                          : "text-text-muted"
-                      )}
-                    >
-                      {`0${st.idx + 1} ${st.typeLabel}`}
-                    </span>
-
-                    {/* Status Badge: if isDone, ALWAYS show Done / Viewing • Done */}
-                    {st.isDone ? (
-                      <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.2 font-mono text-[9px] font-semibold text-emerald-400">
-                        {st.isActive ? "Viewing • Done" : "Done"}
-                      </span>
-                    ) : st.isActive ? (
-                      <span className="rounded bg-[#7aa2f7]/20 border border-[#7aa2f7]/40 px-1.5 py-0.2 font-mono text-[9px] font-bold text-[#7aa2f7]">
-                        Active
-                      </span>
-                    ) : (
-                      <span className="rounded border border-[#292e42] bg-[#16161e] px-1.5 py-0.2 font-mono text-[9px] text-[#565f89]">
-                        {st.isAvailable ? "Open" : "Locked"}
-                      </span>
-                    )}
-                  </div>
-
-                  <div
-                    className={cn(
-                      "mt-0.5 truncate text-[11px] font-medium leading-tight",
-                      st.isActive
-                        ? "text-white font-semibold"
-                        : st.isDone
-                        ? "text-[#c0caf5]"
-                        : "text-text-muted"
-                    )}
-                  >
-                    {st.title}
-                  </div>
-                </div>
-              </button>
-            ))}
-          </div>
-
-          {/* Socratic AI Tutor Card in Sidebar */}
-          <div className="mt-2 space-y-2 border-t border-border-subtle pt-2 shrink-0">
-            <div
+        {/* Center cluster (3-Step Segmented Stepper) */}
+        <div className="hidden md:flex items-center rounded-xl border border-[#D1D8E3] dark:border-slate-800 bg-[#E4E9F2] dark:bg-[#0d0f17] p-1 gap-1">
+          {stepperTasks.map((st) => (
+            <button
+              key={st.id}
+              type="button"
+              disabled={st.isLocked}
+              onClick={() => !st.isLocked && handleSelectTask(st.id)}
               className={cn(
-                "relative rounded-lg border p-2.5 transition-colors",
-                activeTool === "tutor"
-                  ? "border-[#7aa2f7]/60 bg-[#7aa2f7]/10"
-                  : hasNewHintAlert
-                  ? "border-warning/70 bg-surface"
-                  : "border-[#292e42] bg-[#16161e] hover:border-[#7aa2f7]/40"
+                "inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold transition-all",
+                st.isActive
+                  ? "border border-[#C7D2FE] bg-[#FFFFFF] text-[#4F46E5] shadow-xs font-bold dark:border-indigo-500/50 dark:bg-indigo-500/20 dark:text-white"
+                  : st.isDone
+                  ? "text-[#4B5563] dark:text-slate-300 hover:text-[#111827] dark:hover:text-white hover:bg-[#FFFFFF]/70 dark:hover:bg-slate-800/50 cursor-pointer"
+                  : st.isAvailable
+                  ? "text-[#6B7280] dark:text-slate-400 hover:text-[#111827] dark:hover:text-slate-200 hover:bg-[#FFFFFF]/40 dark:hover:bg-slate-800/30 cursor-pointer"
+                  : "text-[#94A3B8] dark:text-slate-600 opacity-50 cursor-not-allowed"
               )}
             >
-              <div className="flex items-start justify-between gap-1.5">
-                <div className="flex items-center gap-2">
-                  <span className="flex size-6 shrink-0 items-center justify-center rounded-md border border-[#7aa2f7]/35 bg-[#7aa2f7]/15 text-[#7aa2f7]">
-                    <Bot className="size-3.5" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="truncate text-[11px] font-bold text-white">
-                      Socratic AI Tutor
-                    </div>
-                    <div className="flex items-center gap-1 text-[9.5px] font-medium text-emerald-400">
-                      <span
-                        className={cn(
-                          "size-1.5 shrink-0 rounded-full bg-emerald-400",
-                          hasNewHintAlert && "bg-warning"
-                        )}
-                      />
-                      <span className={cn(hasNewHintAlert && "text-warning")}>
-                        {hasNewHintAlert ? "New hint ready" : "Ready to guide"}
-                      </span>
-                    </div>
-                  </div>
-                </div>
+              {st.isDone ? (
+                <Check className="size-3 text-[#059669] dark:text-emerald-400 stroke-[3]" />
+              ) : st.isLocked ? (
+                <Lock className="size-2.5 text-slate-500 dark:text-slate-600" />
+              ) : (
+                st.taskIcon
+              )}
+              <span>{`0${st.idx + 1} ${st.typeLabel}`}</span>
+              {st.isDone && (
+                <span className="size-1.5 rounded-full bg-[#059669] dark:bg-emerald-400" />
+              )}
+            </button>
+          ))}
+        </div>
 
-                <span className="shrink-0 rounded-md border border-[#7aa2f7]/30 bg-[#16161e] px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-[#7aa2f7] tabular-nums">
-                  {hintsRemaining}/3
-                </span>
-              </div>
+        {/* Right cluster */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          {/* PDF Slides button */}
+          <button
+            type="button"
+            onClick={() => setIsPdfModalOpen(true)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#D1D8E3] dark:border-slate-800 bg-[#FFFFFF] dark:bg-[#121520] px-2.5 text-xs font-medium text-[#111827] dark:text-slate-300 transition-colors hover:border-[#CBD5E1] dark:hover:border-slate-700 hover:text-black dark:hover:text-white hover:bg-[#F1F5F9] dark:hover:bg-[#181d2c] cursor-pointer"
+            title="Open RAG Courseware Slides"
+          >
+            <FileText className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />
+            <span className="hidden sm:inline">PDF Slides</span>
+          </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setHasNewHintAlert(false)
-                  setActiveTool((prev) => (prev === "tutor" ? null : "tutor"))
-                }}
-                className={cn(
-                  "mt-2 inline-flex h-7 w-full cursor-pointer items-center justify-center gap-1.5 rounded-md border text-[10.5px] font-semibold transition-colors",
-                  activeTool === "tutor"
-                    ? "border-[#7aa2f7] bg-[#7aa2f7]/20 text-[#7aa2f7]"
-                    : "border-[#292e42] bg-[#1a1b26] text-[#c0caf5] hover:border-[#7aa2f7]/60 hover:text-white hover:bg-[#24283b]"
-                )}
-              >
-                <Sparkles className="size-3 text-[#7aa2f7]" />
-                <span>{activeTool === "tutor" ? "Hide Socratic Panel" : "Get a Hint"}</span>
-              </button>
-            </div>
+          {/* Zero AI Assistant Toggle Button */}
+          <button
+            type="button"
+            onClick={() => {
+              setHasNewHintAlert(false)
+              setActiveTool((prev) => (prev === "tutor" ? null : "tutor"))
+            }}
+            className={cn(
+              "inline-flex h-8 items-center gap-2 rounded-lg border px-3 text-xs font-bold transition-all shadow-xs cursor-pointer",
+              activeTool === "tutor"
+                ? "border-[#4F46E5] bg-[#E0E7FF] text-[#3730A3] dark:border-indigo-400 dark:bg-indigo-500/30 dark:text-white"
+                : "border-[#C7D2FE] bg-[#EEF2FF] text-[#4F46E5] hover:bg-[#E0E7FF] dark:border-indigo-500/40 dark:bg-indigo-500/15 dark:text-indigo-300 dark:hover:bg-indigo-500/25"
+            )}
+            title="Toggle Zero Socratic Companion"
+          >
+            <span className="relative flex size-2 shrink-0">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+              <span className="relative inline-flex size-2 rounded-full bg-emerald-500" />
+            </span>
+            <Sparkles className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />
+            <span>Zero</span>
+            <span className="font-mono text-[10px] text-[#4F46E5] dark:text-indigo-400 opacity-80">
+              ({hintsRemaining}/3)
+            </span>
+          </button>
 
-            {/* Topic Reference Box */}
-            <div className="rounded-lg border border-[#292e42] bg-[#16161e] p-2.5 shrink-0">
-              <div className="flex items-center justify-between text-[11px] font-semibold text-[#7aa2f7]">
-                <div className="flex items-center gap-1.5">
-                  <FileText className="size-3.5 text-[#bb9af7]" />
-                  <span>Topic Reference</span>
-                </div>
-                <span className="rounded bg-[#7aa2f7]/10 px-1.5 py-0.2 font-mono text-[9px] text-[#7aa2f7] border border-[#7aa2f7]/30">
-                  RAG Indexed
-                </span>
-              </div>
-              <p className="mt-1 text-[10.5px] font-mono text-[#c0caf5] truncate" title={(node as any).document_id === "doc-oop-syllabus" ? "CS102_OOP_Cpp_Syllabus.pdf" : "CS101_DSA_Syllabus.pdf"}>
-                {(node as any).document_id === "doc-oop-syllabus" ? "CS102_OOP_Cpp_Syllabus.pdf" : "CS101_DSA_Syllabus.pdf"}
-              </p>
-              <div className="mt-1 flex items-center justify-between text-[10px] text-[#565f89]">
-                <span>{taskDetail?.slideLabel || "Slide 14 • Courseware"}</span>
-                <span className="font-mono text-emerald-400">Verified</span>
-              </div>
-            </div>
-          </div>
+          <div className="h-4 w-px bg-[#D1D8E3] dark:bg-slate-800 hidden sm:block" />
 
-          {/* Footer of Left Sidebar: Compact User Profile + ThemeToggle */}
-          <div className="mt-auto shrink-0 border-t border-border-subtle pt-2 flex items-center justify-between gap-2">
-            <div className="min-w-0 flex-1">
-              <UserProfileMenu />
-            </div>
-            <div className="shrink-0 ml-auto">
-              <ThemeToggleButton />
-            </div>
-          </div>
-        </aside>
+          <ThemeToggleButton />
+          <UserProfileMenu />
+        </div>
+      </header>
 
-        {/* -------------------- CỘT 2 (GIỮA): VÙNG LÀM VIỆC CHÍNH (THEORY / QUIZ / CODING) -------------------- */}
+      {/* Mobile Stepper bar (< md) */}
+      <div className="flex md:hidden border-b border-[#D1D8E3] dark:border-slate-800 bg-[#E4E9F2] dark:bg-[#0d0f17] px-4 py-1.5 gap-1 overflow-x-auto">
+        {stepperTasks.map((st) => (
+          <button
+            key={st.id}
+            type="button"
+            disabled={st.isLocked}
+            onClick={() => !st.isLocked && handleSelectTask(st.id)}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold shrink-0 transition-all",
+              st.isActive
+                ? "border border-[#C7D2FE] bg-[#FFFFFF] text-[#4F46E5] font-bold dark:border-indigo-500/50 dark:bg-indigo-500/20 dark:text-white"
+                : st.isDone
+                ? "text-[#4B5563] dark:text-slate-300 hover:text-black dark:hover:text-white"
+                : "text-[#94A3B8] dark:text-slate-600 opacity-50"
+            )}
+          >
+            {st.isDone ? (
+              <Check className="size-3 text-[#059669] dark:text-emerald-400 stroke-[3]" />
+            ) : st.isLocked ? (
+              <Lock className="size-2.5 text-slate-500 dark:text-slate-600" />
+            ) : (
+              st.taskIcon
+            )}
+            <span>{`0${st.idx + 1} ${st.typeLabel}`}</span>
+          </button>
+        ))}
+      </div>
+
+      {/* Main Workspace Body */}
+      <main className="flex flex-1 min-h-0 overflow-hidden relative">
+        {/* -------------------- Cá»˜T 2 (GIá»®A): VÃ™NG LÃ€M VIá»†C CHÃNH (THEORY / QUIZ / CODING) -------------------- */}
         <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden">
           {activeMode !== "coding" ? (
-            <section className="flex min-h-0 flex-1 flex-col overflow-y-auto rounded-lg border border-border-subtle bg-surface-secondary custom-description-scrollbar transition-colors duration-150 ease-out">
-              {/* Header Bar for Theory & Quiz */}
-              <div className="flex shrink-0 items-center justify-between border-b border-border-subtle bg-surface px-6 py-3">
-                <div className="flex items-center gap-2.5">
-                  {activeMode === "theory" ? (
-                    <BookOpen className="size-4 text-[#7aa2f7]" />
-                  ) : (
-                    <HelpCircle className="size-4 text-[#bb9af7]" />
-                  )}
-                  <h2 className="text-xs font-bold tracking-wider text-text-primary uppercase">
-                    {taskDetail?.headerTitle || taskDetail?.title || "Task Overview"}
-                  </h2>
-                </div>
-
-                {/* Theory Header Action */}
-                {activeMode === "theory" && (
-                  <div className="flex items-center gap-2">
-                    {isTask1Completed ? (
-                      <>
-                        <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/15 px-3 py-1 font-mono text-xs font-semibold text-emerald-400">
-                          <Check className="size-3.5 stroke-[3]" />
-                          Theory Completed
-                        </span>
-                        {nextTask && (
-                          <button
-                            type="button"
-                            onClick={() => handleSelectTask(nextTask.id)}
-                            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-[#7aa2f7]/40 bg-[#7aa2f7]/15 px-3.5 text-xs font-bold text-[#7aa2f7] hover:bg-[#7aa2f7]/25 transition-all shadow-sm"
-                          >
-                            <span>Continue to Task 2: Quiz</span>
-                            <ArrowRight className="size-3.5" />
-                          </button>
-                        )}
-                      </>
-                    ) : (
-                      nextTask && (
-                        <button
-                          type="button"
-                          onClick={handleCompleteTask1AndProceed}
-                          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md bg-[#7aa2f7] px-4 text-xs font-bold text-[#16161e] transition-all hover:bg-[#7aa2f7]/90 active:scale-95 shadow-sm"
-                        >
-                          <span>Mark as Completed &amp; Take Quiz</span>
-                          <ArrowRight className="size-3.5" />
-                        </button>
-                      )
-                    )}
-                  </div>
-                )}
-
-                {/* Quiz Header: Question Switcher Pills with Checkmarks */}
-                {activeMode === "quiz" && (
-                  <div className="flex items-center gap-2.5">
-                    <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-[#16161e] border border-[#292e42] text-[#c0caf5]">
-                      <span className={correctQuizQuestionsCount === quizQuestions.length ? "text-emerald-400" : "text-[#7aa2f7]"}>
-                        {correctQuizQuestionsCount}/{quizQuestions.length}
-                      </span> Correct
-                    </span>
-
-                    <div className="flex items-center gap-1.5">
-                      {quizQuestions.map((_: any, qIdx: number) => {
-                        const qK = `Q${qIdx + 1}`
-                        const qRecord = quizQuestionsMap[qK]
-                        const isQCorrect = qRecord?.isCorrect === true
-                        const isQFailed = qRecord?.checked === true && !isQCorrect
-                        const isCurrentPill = quizQuestionIndex === qIdx
-
-                        return (
-                          <button
-                            key={qIdx}
-                            type="button"
-                            onClick={() => setQuizQuestionIndex(qIdx)}
-                            className={cn(
-                              "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-mono text-xs font-bold transition-all cursor-pointer",
-                              isCurrentPill
-                                ? "border border-[#7aa2f7] bg-[#7aa2f7] text-[#16161e] shadow-sm"
-                                : isQCorrect
-                                ? "border border-emerald-500/40 bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25"
-                                : isQFailed
-                                ? "border border-rose-500/40 bg-rose-500/15 text-rose-400 hover:bg-rose-500/25"
-                                : "border border-[#292e42] bg-[#16161e] text-[#c0caf5] hover:border-[#7aa2f7]/50"
-                            )}
-                          >
-                            <span>Q{qIdx + 1}</span>
-                            {isQCorrect && <Check className="size-3 stroke-[3] text-emerald-400" />}
-                            {isQFailed && <span className="text-rose-400 text-[10px]">✗</span>}
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Main Content Area: Max-W-4xl Centered */}
-              <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col justify-between px-6 py-6 space-y-6">
-                {/* ==================== TRẠNG THÁI 1: INTERACTIVE TECH DOCS (THEORY) ==================== */}
+            <section className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-[#EEF1F6] dark:bg-[#0b0d14] custom-description-scrollbar">
+              {/* Main Content Area: Max-W-1440px Centered Full-Width */}
+              <div className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col justify-between px-4 sm:px-6 py-6 space-y-6">
+                {/* ==================== TRáº NG THÃI 1: INTERACTIVE TECH DOCS (THEORY) ==================== */}
                 {activeMode === "theory" && (
                   <div className="space-y-6">
-                    {/* Phần 1: Concept Overview & Complexity Strip */}
-                    <div className="rounded-xl border border-border-subtle bg-surface p-5 shadow-sm space-y-3">
+                    {/* Pháº§n 1: Concept Overview & Complexity Strip */}
+                    <div className="rounded-xl border border-[#D1D8E3] dark:border-slate-800/80 bg-[#FFFFFF] dark:bg-[#121520] p-5 sm:p-6 shadow-sm space-y-3">
                       <div>
-                        <span className="font-mono text-[11px] font-bold text-[#7aa2f7] uppercase tracking-wider">
+                        <span className="font-mono text-[11px] font-bold text-[#4F46E5] dark:text-indigo-400 uppercase tracking-wider">
                           {taskDetail?.moduleLabel || "Module 1 of 3"}
                         </span>
-                        <h3 className="mt-1 text-base sm:text-lg font-bold text-text-primary">
+                        <h3 className="mt-1 text-xl sm:text-2xl font-bold text-[#111827] dark:text-slate-100">
                           {taskDetail?.title || `${node.label} Core Foundations`}
                         </h3>
-                        <p className="mt-2 text-xs sm:text-sm leading-relaxed text-text-secondary">
+                        <p className="mt-2 text-sm leading-relaxed text-[#4B5563] dark:text-slate-400">
                           {taskDetail?.summaryLead || `${node.description} Mastering ${node.label} requires understanding structural invariants alongside operational bounds.`}
                         </p>
                       </div>
 
-                      {/* Complexity Strip */}
-                      <div className="mt-3 rounded-lg border border-[#292e42] bg-[#16161e] p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-[11px] font-bold text-[#7aa2f7] uppercase">Time Complexity:</span>
-                          <span className="font-mono text-emerald-400 font-semibold">
-                            Best O({node.id.includes("sort") ? "N log N" : "1"}) | Avg {node.complexity || "O(log N)"} | Worst {node.id.includes("sort") ? "O(N²)" : node.complexity || "O(log N)"}
-                          </span>
+                      {/* Complexity Strip 4 Ã´ ngang */}
+                      <div className="mt-4 pt-3 border-t border-[#D1D8E3] dark:border-slate-800/80">
+                        <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#4B5563] dark:text-slate-400 mb-2">
+                          Asymptotic Complexity Bounds
                         </div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-[11px] font-bold text-[#bb9af7] uppercase">Space:</span>
-                          <span className="font-mono text-white font-semibold">
-                            {node.complexity?.includes("log") ? "O(log N) stack" : "O(1) aux"}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-[11px] font-bold text-[#7dcfff] uppercase">Invariant:</span>
-                          <span className="font-mono text-cyan truncate max-w-[170px]">
-                            {node.label} Verified
-                          </span>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                          <div className="rounded-lg border border-[#D1D8E3] dark:border-slate-800 bg-[#F1F5F9] dark:bg-[#0d0f17] p-2.5 space-y-0.5">
+                            <div className="font-mono text-[10px] font-semibold uppercase text-[#4B5563] dark:text-slate-400">Best Case</div>
+                            <div className="font-mono text-xs font-bold text-[#059669] dark:text-emerald-400">
+                              O({node.id.includes("sort") ? "N log N" : "1"})
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-[#D1D8E3] dark:border-slate-800 bg-[#F1F5F9] dark:bg-[#0d0f17] p-2.5 space-y-0.5">
+                            <div className="font-mono text-[10px] font-semibold uppercase text-[#4B5563] dark:text-slate-400">Average Case</div>
+                            <div className="font-mono text-xs font-bold text-[#4F46E5] dark:text-indigo-400">
+                              {node.complexity || "O(log N)"}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-[#D1D8E3] dark:border-slate-800 bg-[#F1F5F9] dark:bg-[#0d0f17] p-2.5 space-y-0.5">
+                            <div className="font-mono text-[10px] font-semibold uppercase text-[#4B5563] dark:text-slate-400">Worst Case</div>
+                            <div className="font-mono text-xs font-bold text-amber-600 dark:text-amber-400">
+                              O({node.id.includes("sort") ? "NÂ²" : node.complexity?.replace("O(", "").replace(")", "") || "N"})
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-[#D1D8E3] dark:border-slate-800 bg-[#F1F5F9] dark:bg-[#0d0f17] p-2.5 space-y-0.5">
+                            <div className="font-mono text-[10px] font-semibold uppercase text-[#4B5563] dark:text-slate-400">Space Aux</div>
+                            <div className="font-mono text-xs font-bold text-[#0284C7] dark:text-cyan-400">
+                              {node.complexity?.includes("log") ? "O(log N)" : "O(1)"}
+                            </div>
+                          </div>
                         </div>
                       </div>
                     </div>
 
-                    {/* Phần 2: Core Breakdown (Left) & Code Reference / Dry-run (Right) */}
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                      {/* Left: 4 Core Technical Points */}
-                      <div className="space-y-3">
-                        <h4 className="text-xs font-bold uppercase tracking-wider text-[#7aa2f7] flex items-center gap-1.5">
-                          <BookOpen className="size-3.5" />
-                          <span>Core Structural Invariants</span>
-                        </h4>
-                        <div className="space-y-3">
+                    {/* Pháº§n 2: Core Breakdown (Left 7) & Code Reference / Dry-run (Right 5) */}
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                      {/* Left: Core Structural Invariants (Col-span 7) */}
+                      <div className="lg:col-span-7 space-y-4">
+                        <div className="flex items-center justify-between">
+                          <h4 className="text-xs font-bold uppercase tracking-wider text-[#111827] dark:text-slate-300 flex items-center gap-2">
+                            <BookOpen className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />
+                            <span>Core Structural Invariants</span>
+                          </h4>
+                          <span className="font-mono text-[10.5px] text-[#4B5563] dark:text-slate-400">
+                            4 Verified Guarantees
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                           {theoryCards.map((card: any) => (
                             <div
                               key={card.badge}
-                              className="rounded-xl border border-border-subtle bg-surface p-3.5 hover:border-[#7aa2f7]/50 transition-colors shadow-sm"
+                              className="rounded-xl border border-[#D1D8E3] dark:border-slate-800/80 bg-[#FFFFFF] dark:bg-[#121520] p-4 hover:border-[#4F46E5]/40 transition-colors shadow-sm space-y-2"
                             >
                               <div className="flex items-center justify-between gap-2">
-                                <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-[#7aa2f7]/15 font-mono text-[11px] font-bold text-[#7aa2f7]">
+                                <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-[#EEF2FF] dark:bg-indigo-500/15 font-mono text-[11px] font-bold text-[#4F46E5] dark:text-indigo-400">
                                   {card.badge}
                                 </span>
-                                <span className="rounded bg-[#7aa2f7]/10 border border-[#7aa2f7]/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#7aa2f7]">
+                                <span className="rounded bg-[#EEF2FF] border border-[#C7D2FE] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#4F46E5] dark:bg-indigo-500/10 dark:border-indigo-500/20 dark:text-indigo-400">
                                   {card.tag}
                                 </span>
                               </div>
-                              <h5 className="mt-2 text-xs font-bold text-white">
+                              <h5 className="text-xs font-bold text-[#111827] dark:text-slate-100">
                                 {card.title}
                               </h5>
-                              <p className="mt-1 text-[11.5px] leading-relaxed text-text-secondary">
+                              <p className="text-[11.5px] leading-relaxed text-[#4B5563] dark:text-slate-400">
                                 {card.detail}
                               </p>
                             </div>
@@ -1568,281 +1546,399 @@ bool verifyInvariant(Node* root) {
                         </div>
                       </div>
 
-                      {/* Right: Annotated C++ Snippet & Dry-Run Trace */}
-                      <div className="space-y-3">
-                        <div className="flex items-center justify-between">
-                          <h4 className="text-xs font-bold uppercase tracking-wider text-[#bb9af7] flex items-center gap-1.5">
-                            <Code2 className="size-3.5" />
-                            <span>C++ Reference Snippet</span>
-                          </h4>
-                          <button
-                            type="button"
-                            onClick={() => handleCopyTheoryCode(theorySnippet.code)}
-                            className="inline-flex items-center gap-1 text-[10.5px] font-mono text-text-muted hover:text-[#7aa2f7] transition-colors"
-                          >
-                            <Copy className="size-3" />
-                            <span>{copiedTheoryCode ? "Copied" : "Copy Code"}</span>
-                          </button>
-                        </div>
-
-                        {/* Code Block Container */}
-                        <div className="rounded-xl border border-[#292e42] bg-[#16161e] p-3 font-mono text-[11px] overflow-hidden shadow-sm">
-                          <div className="flex items-center justify-between border-b border-[#292e42] pb-2 text-[10px] text-[#565f89]">
-                            <span>{theorySnippet.title}</span>
-                            <span className="text-[#9ece6a]">C++17 Validated</span>
+                      {/* Right: Annotated C++ Snippet, Dry-Run Trace & Action Footer (Col-span 5, Sticky) */}
+                      <div className="lg:col-span-5 lg:sticky lg:top-20 space-y-4">
+                        {/* C++ Reference Snippet Card */}
+                        <div className="rounded-xl border border-[#D1D8E3] dark:border-slate-800/80 bg-[#FFFFFF] dark:bg-[#121520] p-4 shadow-sm space-y-3">
+                          <div className="flex items-center justify-between border-b border-[#D1D8E3] dark:border-slate-800/80 pb-2.5">
+                            <div className="flex items-center gap-1.5 text-xs font-bold text-[#111827] dark:text-slate-200">
+                              <Code2 className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />
+                              <span>C++ Reference Implementation</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className="rounded bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 font-mono text-[9.5px] font-semibold text-[#059669] dark:text-emerald-400">
+                                C++17 Validated
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleCopyTheoryCode(theorySnippet.code)}
+                                className="inline-flex items-center gap-1 text-[11px] font-mono text-[#4B5563] hover:text-[#4F46E5] dark:text-slate-400 dark:hover:text-indigo-400 transition-colors cursor-pointer"
+                              >
+                                <Copy className="size-3" />
+                                <span>{copiedTheoryCode ? "Copied" : "Copy"}</span>
+                              </button>
+                            </div>
                           </div>
-                          <pre className="mt-2 text-[#c0caf5] leading-relaxed overflow-x-auto custom-scrollbar">
-                            <code>{theorySnippet.code}</code>
-                          </pre>
+
+                          <div className="rounded-xl border border-[#CBD5E1] dark:border-slate-800 bg-[#F1F5F9] dark:bg-[#0d0f17] p-3 font-mono text-xs overflow-hidden">
+                            <div className="text-[10px] font-mono text-[#4B5563] dark:text-slate-400 pb-1.5 border-b border-[#D1D8E3] dark:border-slate-800/60 mb-2 truncate">
+                              {theorySnippet.title}
+                            </div>
+                            <pre className="text-[#111827] dark:text-slate-200 leading-relaxed overflow-x-auto custom-scrollbar max-h-56">
+                              <code>{theorySnippet.code}</code>
+                            </pre>
+                          </div>
                         </div>
 
                         {/* Dry-run Memory / Pointer State Trace */}
-                        <div className="rounded-xl border border-cyan/30 bg-surface p-3.5 space-y-2">
-                          <div className="flex items-center justify-between text-xs font-bold text-cyan">
-                            <span className="flex items-center gap-1.5">
-                              <Target className="size-3.5" />
+                        <div className="rounded-xl border border-[#D1D8E3] dark:border-slate-800/80 bg-[#FFFFFF] dark:bg-[#121520] p-4 shadow-sm space-y-2.5">
+                          <div className="flex items-center justify-between text-xs font-bold text-[#111827] dark:text-slate-200">
+                            <div className="flex items-center gap-1.5">
+                              <Target className="size-3.5 text-[#0284C7] dark:text-cyan-400" />
                               <span>Dry-Run State Trace</span>
-                            </span>
-                            <span className="font-mono text-[10px] text-text-muted">Memory State</span>
+                            </div>
+                            <span className="font-mono text-[10px] text-[#4B5563] dark:text-slate-400">Memory State</span>
                           </div>
 
-                          <div className="space-y-2 pt-1">
+                          <div className="space-y-2 pt-0.5">
                             {theorySnippet.traceSteps.map((step: any, sIdx: number) => (
-                              <div key={sIdx} className="rounded-lg border border-[#292e42] bg-[#16161e] p-2 text-xs">
-                                <div className="font-mono text-[10.5px] font-bold text-[#7aa2f7]">{step.label}</div>
-                                <div className="mt-0.5 text-[11px] text-text-secondary">{step.desc}</div>
+                              <div key={sIdx} className="rounded-lg border border-[#D1D8E3] dark:border-slate-800 bg-[#F1F5F9] dark:bg-[#0d0f17] p-2.5 text-xs space-y-0.5">
+                                <div className="font-mono text-[10.5px] font-bold text-[#4F46E5] dark:text-indigo-400">{step.label}</div>
+                                <div className="text-[11px] text-[#4B5563] dark:text-slate-400 leading-snug">{step.desc}</div>
                               </div>
                             ))}
                           </div>
 
-                          <p className="text-[10px] font-mono text-text-muted pt-1">
+                          <p className="text-[10px] font-mono text-[#4B5563] dark:text-slate-400 pt-1 border-t border-[#D1D8E3] dark:border-slate-800/60">
                             {theorySnippet.complexityNote}
                           </p>
                         </div>
-                      </div>
-                    </div>
 
-                    {/* Phần 3: Bottom Action Bar */}
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-surface p-4 shadow-sm">
-                      <button
-                        type="button"
-                        onClick={() => setActiveTool((prev) => (prev === "tutor" ? null : "tutor"))}
-                        className="inline-flex h-9 items-center gap-2 rounded-md border border-[#7aa2f7]/30 bg-[#7aa2f7]/10 px-4 text-xs font-semibold text-[#7aa2f7] transition-colors hover:bg-[#7aa2f7]/20"
-                      >
-                        <Sparkles className="size-3.5" />
-                        <span>Need Concept Guidance? Ask Socratic AI</span>
-                      </button>
+                        {/* Action Footer Card */}
+                        <div className="rounded-xl border border-[#D1D8E3] dark:border-slate-800/80 bg-[#FFFFFF] dark:bg-[#121520] p-4 shadow-sm space-y-3">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="text-[#4B5563] dark:text-slate-400 font-medium">Progress Status</span>
+                            {isTask1Completed ? (
+                              <span className="inline-flex items-center gap-1 rounded-md bg-[#E6F4EE] border border-[#A7F3D0] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#059669] dark:bg-emerald-500/15 dark:border-emerald-500/30 dark:text-emerald-400">
+                                <Check className="size-3 stroke-[3]" /> Theory Completed
+                              </span>
+                            ) : (
+                              <span className="font-mono text-[#4B5563] dark:text-slate-400 text-[11px]">Ready to advance</span>
+                            )}
+                          </div>
 
-                      <div className="flex items-center gap-2.5">
-                        {isTask1Completed ? (
-                          <>
-                            <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/15 px-3.5 py-1.5 font-mono text-xs font-semibold text-emerald-400">
-                              <Check className="size-3.5 stroke-[3]" />
-                              Theory Completed
-                            </span>
-                            {nextTask && (
+                          {isTask1Completed ? (
+                            nextTask && (
                               <button
                                 type="button"
                                 onClick={() => handleSelectTask(nextTask.id)}
-                                className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-md border border-[#7aa2f7]/40 bg-[#7aa2f7]/15 px-5 text-xs font-bold text-[#7aa2f7] shadow-sm transition-all hover:bg-[#7aa2f7]/25 active:scale-95"
+                                className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] text-xs font-bold text-[#4F46E5] shadow-xs transition-all hover:bg-[#E0E7FF] dark:border-indigo-500/40 dark:bg-indigo-500/20 dark:text-indigo-300 dark:hover:bg-indigo-500/30 active:scale-[0.99]"
                               >
                                 <span>Continue to Task 2: Quiz</span>
-                                <ArrowRight className="size-3.5" />
+                                <ArrowRight className="size-4" />
                               </button>
-                            )}
-                          </>
-                        ) : (
-                          nextTask && (
-                            <button
-                              type="button"
-                              onClick={handleCompleteTask1AndProceed}
-                              className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-md bg-[#7aa2f7] px-5 text-xs font-bold text-[#16161e] shadow-sm transition-all hover:bg-[#7aa2f7]/90 active:scale-95"
-                            >
-                              <span>Mark as Completed &amp; Take Quiz</span>
-                              <ArrowRight className="size-3.5" />
-                            </button>
-                          )
-                        )}
+                            )
+                          ) : (
+                            nextTask && (
+                              <button
+                                type="button"
+                                onClick={handleCompleteTask1AndProceed}
+                                className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#4F46E5] text-xs font-bold text-white shadow-md shadow-[#4F46E5]/30 transition-all hover:bg-[#4338CA] active:scale-[0.99]"
+                              >
+                                <span>Mark as Completed & Take Quiz</span>
+                                <ArrowRight className="size-4" />
+                              </button>
+                            )
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>
                 )}
 
-                {/* ==================== TRẠNG THÁI 2: INTERACTIVE QUIZ ==================== */}
+                {/* ==================== TRáº NG THÃI 2: INTERACTIVE QUIZ (2 Cá»˜T 8/4) ==================== */}
                 {activeMode === "quiz" && (
-                  <div className="space-y-6">
-                    {/* Question Prompt Card */}
-                    <div className="rounded-xl border border-border-subtle bg-surface p-5 sm:p-6 shadow-sm">
-                      <div className="flex items-center justify-between">
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                    {/* Cá»™t TrÃ¡i (lg:col-span-8) â€” Active Question Stage */}
+                    <div className="lg:col-span-8 space-y-5">
+                      {/* Question Prompt Card */}
+                      <div className="rounded-xl border border-[#D1D8E3] dark:border-slate-800/80 bg-[#FFFFFF] dark:bg-[#121520] p-5 sm:p-6 shadow-sm space-y-3">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <span className="rounded-md border border-[#C7D2FE] bg-[#EEF2FF] px-2 py-0.5 font-mono text-[10.5px] font-bold text-[#4F46E5] dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-400 uppercase tracking-wider">
+                              Question {quizQuestionIndex + 1} of {quizQuestions.length}
+                            </span>
+                            <span className="font-mono text-[11px] text-[#4B5563] dark:text-slate-400">
+                              Select one invariant below
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 font-mono text-xs">
+                            {isCurrentQCorrect ? (
+                              <span className="inline-flex items-center gap-1 rounded-md border border-[#A7F3D0] bg-[#E6F4EE] px-2.5 py-0.5 font-bold text-[#059669] dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-400">
+                                <Check className="size-3 stroke-[3]" /> Correct
+                              </span>
+                            ) : isCurrentQChecked ? (
+                              <span className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-rose-50 px-2.5 py-0.5 font-bold text-rose-600 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-400">
+                                <X className="size-3 stroke-[3]" /> Incorrect
+                              </span>
+                            ) : (
+                              <span className="text-[#94A3B8] dark:text-slate-500">Unanswered</span>
+                            )}
+                          </div>
+                        </div>
+
+                        <h3 className="text-base sm:text-lg font-bold text-[#111827] dark:text-slate-100 leading-snug">
+                          {currentQ.prompt}
+                        </h3>
+                      </div>
+
+                      {/* 4 Interactive Options */}
+                      <div className="space-y-3">
+                        {currentQ.options.map((option: any) => {
+                          const isSelected = currentQSelectedOption === option.id
+                          const isRightOption = Boolean(option.isCorrect)
+
+                          return (
+                            <button
+                              key={option.id}
+                              type="button"
+                              disabled={isEvaluatingQuiz}
+                              onClick={() => handleSelectQuizOption(option.id)}
+                              className={cn(
+                                "relative flex w-full cursor-pointer items-center rounded-xl border p-4 text-left transition-all shadow-sm",
+                                // If checked:
+                                isCurrentQChecked && isSelected && isRightOption && "border-[#059669] bg-[#E6F4EE] ring-1 ring-[#059669] dark:border-emerald-500/80 dark:bg-emerald-500/15 dark:ring-emerald-500/50",
+                                isCurrentQChecked && isSelected && !isRightOption && "border-rose-500 bg-rose-50 ring-1 ring-rose-400 dark:border-rose-500/80 dark:bg-rose-500/15 dark:ring-rose-500/50",
+                                isCurrentQChecked && !isSelected && isRightOption && "border-[#A7F3D0] bg-[#E6F4EE]/60 dark:border-emerald-500/40 dark:bg-emerald-500/5",
+                                // If not checked:
+                                !isCurrentQChecked && isSelected && "border-[#4F46E5] bg-[#EEF2FF] ring-1 ring-[#4F46E5] dark:border-indigo-500 dark:bg-indigo-500/15 dark:ring-indigo-500",
+                                !isCurrentQChecked && !isSelected && "border-[#D1D8E3] bg-[#FFFFFF] hover:border-[#4F46E5]/40 hover:bg-[#F8FAFC] dark:border-slate-800/80 dark:bg-[#121520] dark:hover:border-indigo-500/40 dark:hover:bg-[#161a29]"
+                              )}
+                            >
+                              <span
+                                className={cn(
+                                  "flex size-8 shrink-0 items-center justify-center rounded-lg text-xs font-bold transition-colors",
+                                  isCurrentQChecked && isSelected && isRightOption && "bg-[#059669] text-white dark:bg-emerald-500 dark:text-[#0b0d14]",
+                                  isCurrentQChecked && isSelected && !isRightOption && "bg-rose-500 text-white",
+                                  isCurrentQChecked && !isSelected && isRightOption && "bg-[#E6F4EE] text-[#059669] dark:bg-emerald-500/30 dark:text-emerald-300",
+                                  !isCurrentQChecked && isSelected && "bg-[#4F46E5] text-white dark:bg-indigo-500",
+                                  !isCurrentQChecked && !isSelected && "bg-[#E4E9F2] text-[#111827] dark:bg-[#1e2336] dark:text-slate-300"
+                                )}
+                              >
+                                {option.id}
+                              </span>
+
+                              <span
+                                className={cn(
+                                  "flex-1 px-4 text-xs font-medium sm:text-sm leading-relaxed",
+                                  isSelected ? "text-[#4F46E5] dark:text-white font-semibold" : "text-[#111827] dark:text-slate-300"
+                                )}
+                              >
+                                {option.text}
+                              </span>
+
+                              {isCurrentQChecked && isSelected && isRightOption && (
+                                <span className="shrink-0 inline-flex items-center gap-1 rounded-md bg-[#059669] px-2.5 py-1 text-[11px] font-bold text-white shadow-sm dark:bg-emerald-500 dark:text-[#0b0d14]">
+                                  <Check className="size-3 stroke-[3]" />
+                                  <span>Correct</span>
+                                </span>
+                              )}
+
+                              {isCurrentQChecked && isSelected && !isRightOption && (
+                                <span className="shrink-0 inline-flex items-center gap-1 rounded-md bg-rose-500 px-2.5 py-1 text-[11px] font-bold text-white shadow-sm">
+                                  <X className="size-3 stroke-[3]" />
+                                  <span>Incorrect</span>
+                                </span>
+                              )}
+                            </button>
+                          )
+                        })}
+                      </div>
+
+                      {/* Explanation Box (Revealed after Check Answer) */}
+                      {isCurrentQChecked && (
+                        <div
+                          className={cn(
+                            "rounded-xl border p-4.5 space-y-2 transition-all animate-in fade-in zoom-in-95",
+                            isCurrentQCorrect
+                              ? "border-[#A7F3D0] bg-[#E6F4EE] text-[#059669] dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-300"
+                              : "border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-300"
+                          )}
+                        >
+                          <div className="flex items-center gap-2 font-bold text-xs">
+                            {isCurrentQCorrect ? (
+                              <>
+                                <CheckCircle2 className="size-4 text-[#059669] dark:text-emerald-400" />
+                                <span className="text-[#059669] dark:text-emerald-400 uppercase tracking-wider">Correct! Invariant Verified</span>
+                              </>
+                            ) : (
+                              <>
+                                <AlertTriangle className="size-4 text-rose-600 dark:text-rose-400" />
+                                <span className="text-rose-600 dark:text-rose-400 uppercase tracking-wider">Concept Guidance</span>
+                              </>
+                            )}
+                          </div>
+                          <p className="text-xs leading-relaxed text-[#4B5563] dark:text-slate-300">
+                            {isCurrentQCorrect ? currentQ.explanation : currentQ.clue}
+                          </p>
+                        </div>
+                      )}
+
+                      {/* Grounded Action Bar at Bottom of Quiz */}
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#D1D8E3] dark:border-slate-800/80 bg-[#FFFFFF] dark:bg-[#121520] p-4 shadow-sm">
                         <div className="flex items-center gap-2">
-                          <span className="rounded-md border border-[#bb9af7]/30 bg-[#bb9af7]/10 px-2 py-0.5 font-mono text-[10px] font-bold text-[#bb9af7] uppercase tracking-wider">
-                            Question {quizQuestionIndex + 1} of {quizQuestions.length}
-                          </span>
-                          <span className="font-mono text-[10.5px] text-text-muted">
-                            Select one option below
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2 font-mono text-xs">
-                          {isCurrentQCorrect ? (
-                            <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 font-bold text-emerald-400">
-                              <Check className="size-3 stroke-[3]" /> Correct
-                            </span>
-                          ) : isCurrentQChecked ? (
-                            <span className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 bg-rose-500/15 px-2 py-0.5 font-bold text-rose-400">
-                              Incorrect
-                            </span>
-                          ) : (
-                            <span className="text-text-muted">Unanswered</span>
-                          )}
-                        </div>
-                      </div>
-                      <h3 className="mt-3 text-sm sm:text-base font-bold text-text-primary leading-snug">
-                        {currentQ.prompt}
-                      </h3>
-                    </div>
-
-                    {/* 4 Interactive Options */}
-                    <div className="space-y-3">
-                      {currentQ.options.map((option: any) => {
-                        const isSelected = currentQSelectedOption === option.id
-                        const isRightOption = Boolean(option.isCorrect)
-
-                        return (
+                          {/* Ask Zero for a Hint Button */}
                           <button
-                            key={option.id}
                             type="button"
-                            disabled={isEvaluatingQuiz}
-                            onClick={() => handleSelectQuizOption(option.id)}
-                            className={cn(
-                              "relative flex w-full cursor-pointer items-center rounded-xl border p-4 text-left transition-all shadow-sm",
-                              // If checked:
-                              isCurrentQChecked && isSelected && isRightOption && "border-emerald-500 bg-emerald-500/15",
-                              isCurrentQChecked && isSelected && !isRightOption && "border-rose-500 bg-rose-500/15",
-                              isCurrentQChecked && !isSelected && isRightOption && "border-emerald-500/50 bg-emerald-500/5",
-                              // If not checked:
-                              !isCurrentQChecked && isSelected && "border-[#7aa2f7] bg-[#7aa2f7]/15 ring-1 ring-[#7aa2f7]",
-                              !isCurrentQChecked && !isSelected && "border-border-subtle bg-surface hover:border-[#7aa2f7]/50 hover:bg-[#24283b]/30"
-                            )}
+                            onClick={() => setActiveTool((prev) => (prev === "tutor" ? null : "tutor"))}
+                            className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-3.5 text-xs font-semibold text-[#4F46E5] transition-colors hover:bg-[#E0E7FF] dark:border-indigo-500/40 dark:bg-indigo-500/15 dark:text-indigo-300 dark:hover:bg-indigo-500/25"
                           >
-                            <span
-                              className={cn(
-                                "flex size-8 shrink-0 items-center justify-center rounded-lg text-xs font-bold transition-colors",
-                                isCurrentQChecked && isSelected && isRightOption && "bg-emerald-500 text-[#16161e]",
-                                isCurrentQChecked && isSelected && !isRightOption && "bg-rose-500 text-white",
-                                isCurrentQChecked && !isSelected && isRightOption && "bg-emerald-500/30 text-emerald-300",
-                                !isCurrentQChecked && isSelected && "bg-[#7aa2f7] text-[#16161e]",
-                                !isCurrentQChecked && !isSelected && "bg-[#24283b] text-[#c0caf5]"
-                              )}
-                            >
-                              {option.id}
-                            </span>
-
-                            <span
-                              className={cn(
-                                "flex-1 px-4 text-xs font-medium sm:text-sm",
-                                isSelected ? "text-white font-semibold" : "text-text-secondary"
-                              )}
-                            >
-                              {option.text}
-                            </span>
-
-                            {isCurrentQChecked && isSelected && isRightOption && (
-                              <span className="shrink-0 inline-flex items-center gap-1 rounded-md bg-emerald-500 px-2.5 py-1 text-[11px] font-bold text-[#16161e] shadow-sm">
-                                <Check className="size-3 stroke-[3]" />
-                                <span>Correct</span>
-                              </span>
-                            )}
-
-                            {isCurrentQChecked && isSelected && !isRightOption && (
-                              <span className="shrink-0 inline-flex items-center gap-1 rounded-md bg-rose-500 px-2.5 py-1 text-[11px] font-bold text-white shadow-sm">
-                                <X className="size-3 stroke-[3]" />
-                                <span>Incorrect</span>
-                              </span>
-                            )}
+                            <Sparkles className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />
+                            <span>Ask Zero for a Hint</span>
                           </button>
-                        )
-                      })}
-                    </div>
 
-                    {/* Explanation Box (Revealed after Check Answer) */}
-                    {isCurrentQChecked && (
-                      <div
-                        className={cn(
-                          "rounded-xl border p-4.5 space-y-2 transition-all animate-in fade-in zoom-in-95",
-                          isCurrentQCorrect
-                            ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
-                            : "border-rose-500/40 bg-rose-500/10 text-rose-300"
-                        )}
-                      >
-                        <div className="flex items-center gap-2 font-bold text-xs">
-                          {isCurrentQCorrect ? (
-                            <>
-                              <CheckCircle2 className="size-4 text-emerald-400" />
-                              <span className="text-emerald-400 uppercase tracking-wider">Correct! Invariant Verified</span>
-                            </>
-                          ) : (
-                            <>
-                              <AlertTriangle className="size-4 text-rose-400" />
-                              <span className="text-rose-400 uppercase tracking-wider">Concept Guidance</span>
-                            </>
-                          )}
-                        </div>
-                        <p className="text-xs leading-relaxed text-[#c0caf5]">
-                          {isCurrentQCorrect ? currentQ.explanation : currentQ.clue}
-                        </p>
-                      </div>
-                    )}
-
-                    {/* Grounded Action Bar at Bottom of Quiz */}
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-surface p-4 shadow-sm">
-                      <button
-                        type="button"
-                        onClick={() => setActiveTool((prev) => (prev === "tutor" ? null : "tutor"))}
-                        className="inline-flex h-9 items-center gap-2 rounded-md border border-[#292e42] bg-[#24283b] px-4 text-xs font-semibold text-[#c0caf5] transition-colors hover:border-[#7aa2f7]/50 hover:text-white"
-                      >
-                        <Sparkles className="size-3.5 text-[#7aa2f7]" />
-                        <span>Ask Socratic Hint</span>
-                      </button>
-
-                      <div className="flex items-center gap-2.5">
-                        {isQuizFullyCompleted ? (
+                          {/* Prev / Next Question Buttons */}
                           <button
                             type="button"
-                            onClick={handleCompleteQuizAndOpenCode}
-                            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md bg-emerald-500 px-5 text-xs font-bold text-[#16161e] shadow-sm transition-all hover:bg-emerald-400"
+                            disabled={quizQuestionIndex === 0}
+                            onClick={() => setQuizQuestionIndex((prev) => Math.max(0, prev - 1))}
+                            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-[#D1D8E3] dark:border-slate-800 bg-[#F1F5F9] dark:bg-[#0d0f17] px-3 text-xs font-semibold text-[#111827] dark:text-slate-300 hover:bg-[#FFFFFF] dark:hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                           >
-                            <span>Quiz Completed (3/3) • Proceed to Coding</span>
+                            <ArrowLeft className="size-3.5" />
+                            <span>Prev</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={quizQuestionIndex === quizQuestions.length - 1}
+                            onClick={() => setQuizQuestionIndex((prev) => Math.min(quizQuestions.length - 1, prev + 1))}
+                            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-[#D1D8E3] dark:border-slate-800 bg-[#F1F5F9] dark:bg-[#0d0f17] px-3 text-xs font-semibold text-[#111827] dark:text-slate-300 hover:bg-[#FFFFFF] dark:hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                          >
+                            <span>Next</span>
                             <ArrowRight className="size-3.5" />
                           </button>
-                        ) : isCurrentQChecked && isCurrentQCorrect ? (
-                          (() => {
-                            const nextUnfinishedIdx = quizQuestions.findIndex(
-                              (_: any, idx: number) => !quizQuestionsMap[`Q${idx + 1}`]?.isCorrect
+                        </div>
+
+                        <div className="flex items-center gap-2.5">
+                          {isQuizFullyCompleted ? (
+                            <button
+                              type="button"
+                              onClick={handleCompleteQuizAndOpenCode}
+                              className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl bg-[#059669] px-4 text-xs font-bold text-white shadow-md shadow-[#059669]/20 transition-all hover:bg-[#047857] active:scale-[0.99] dark:bg-emerald-500 dark:text-[#0b0d14] dark:hover:bg-emerald-400"
+                            >
+                              <span>Quiz Completed (3/3) â€¢ Proceed to Coding</span>
+                              <ArrowRight className="size-3.5 stroke-[2.5]" />
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={!currentQSelectedOption || isEvaluatingQuiz}
+                              onClick={handleCheckQuizAnswer}
+                              className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl bg-[#4F46E5] px-5 text-xs font-bold text-white shadow-md shadow-[#4F46E5]/30 transition-all hover:bg-[#4338CA] disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.99]"
+                            >
+                              <span>{isEvaluatingQuiz ? "Checking..." : isCurrentQChecked ? "Re-check Answer" : "Check Answer"}</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Cá»™t Pháº£i (lg:col-span-4 lg:sticky lg:top-20) â€” Question Navigator & Companion */}
+                    <div className="lg:col-span-4 lg:sticky lg:top-20 space-y-4">
+                      {/* 1. Question Navigator Card */}
+                      <div className="rounded-xl border border-[#D1D8E3] dark:border-slate-800/80 bg-[#FFFFFF] dark:bg-[#121520] p-4 shadow-sm space-y-3.5">
+                        <div className="flex items-center justify-between border-b border-[#D1D8E3] dark:border-slate-800/80 pb-2.5">
+                          <div className="flex items-center gap-1.5 text-xs font-bold text-[#111827] dark:text-slate-200">
+                            <HelpCircle className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />
+                            <span>Question Navigator</span>
+                          </div>
+                          <span className="rounded-full bg-[#E6F4EE] border border-[#A7F3D0] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#059669] dark:bg-emerald-500/10 dark:border-emerald-500/30 dark:text-emerald-400">
+                            {correctQuizQuestionsCount}/{quizQuestions.length} Correct
+                          </span>
+                        </div>
+
+                        {/* Progress bar */}
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between font-mono text-[10.5px] text-[#4B5563] dark:text-slate-400">
+                            <span>Accuracy Progress</span>
+                            <span>{Math.round((correctQuizQuestionsCount / quizQuestions.length) * 100)}%</span>
+                          </div>
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-[#E4E9F2] dark:bg-[#0d0f17] border border-[#D1D8E3] dark:border-slate-800/80 p-0.5">
+                            <div
+                              className="h-full rounded-full bg-gradient-to-r from-[#4F46E5] to-[#059669] dark:from-indigo-500 dark:to-emerald-400 transition-all duration-300"
+                              style={{ width: `${(correctQuizQuestionsCount / quizQuestions.length) * 100}%` }}
+                            />
+                          </div>
+                        </div>
+
+                        {/* Q1, Q2, Q3 Jump Buttons */}
+                        <div className="grid grid-cols-3 gap-2 pt-1">
+                          {quizQuestions.map((_: any, idx: number) => {
+                            const qKey = `Q${idx + 1}`
+                            const qState = quizQuestionsMap[qKey]
+                            const isCorrect = Boolean(qState?.isCorrect)
+                            const isChecked = Boolean(qState?.checked)
+                            const isActive = quizQuestionIndex === idx
+
+                            return (
+                              <button
+                                key={qKey}
+                                type="button"
+                                onClick={() => setQuizQuestionIndex(idx)}
+                                className={cn(
+                                  "relative flex flex-col items-center justify-center rounded-xl p-2.5 transition-all cursor-pointer border shadow-sm",
+                                  isActive
+                                    ? "border-[#4F46E5] bg-[#EEF2FF] text-[#4F46E5] font-bold ring-1 ring-[#4F46E5] dark:border-indigo-500 dark:bg-indigo-500/20 dark:text-white"
+                                    : isCorrect
+                                    ? "border-[#A7F3D0] bg-[#E6F4EE] text-[#059669] hover:border-[#059669] dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-300"
+                                    : isChecked
+                                    ? "border-rose-300 bg-rose-50 text-rose-600 hover:border-rose-500 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-300"
+                                    : "border-[#D1D8E3] bg-[#F1F5F9] text-[#4B5563] hover:border-[#4F46E5] hover:text-[#111827] dark:border-slate-800 dark:bg-[#0d0f17] dark:text-slate-400 dark:hover:text-slate-200"
+                                )}
+                              >
+                                <div className="flex items-center gap-1 font-mono text-xs font-bold">
+                                  <span>{qKey}</span>
+                                  {isCorrect && <Check className="size-3 text-[#059669] dark:text-emerald-400 stroke-[3]" />}
+                                  {!isCorrect && isChecked && <X className="size-3 text-rose-500 dark:text-rose-400 stroke-[3]" />}
+                                </div>
+                                <span className="mt-1 font-mono text-[9.5px] uppercase tracking-wider text-[#4B5563] dark:text-slate-400">
+                                  {isCorrect ? "Done" : isActive ? "Viewing" : isChecked ? "Retry" : "Open"}
+                                </span>
+                              </button>
                             )
-                            if (nextUnfinishedIdx !== -1) {
-                              return (
-                                <button
-                                  type="button"
-                                  onClick={() => setQuizQuestionIndex(nextUnfinishedIdx)}
-                                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md bg-[#7aa2f7] px-5 text-xs font-bold text-[#16161e] shadow-sm transition-all hover:bg-[#7aa2f7]/90"
-                                >
-                                  <span>Go to Unanswered Question (Q{nextUnfinishedIdx + 1})</span>
-                                  <ArrowRight className="size-3.5" />
-                                </button>
-                              )
-                            }
-                            return null
-                          })()
-                        ) : (
+                          })}
+                        </div>
+                      </div>
+
+                      {/* 2. Quick Companion Card */}
+                      <div className="rounded-xl border border-[#D1D8E3] dark:border-slate-800/80 bg-[#FFFFFF] dark:bg-[#121520] p-4 shadow-sm space-y-3">
+                        <div className="text-xs font-bold text-[#111827] dark:text-slate-200 flex items-center gap-1.5">
+                          <Sparkles className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />
+                          <span>Quick Helper</span>
+                        </div>
+
+                        <div className="space-y-2">
+                          {/* Review Theory Invariant Button */}
+                          {(() => {
+                            const theoryTask = node.tasks.find((t) => t.type === "theory")
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => theoryTask && handleSelectTask(theoryTask.id)}
+                                className="w-full flex items-center justify-between rounded-lg border border-[#D1D8E3] dark:border-slate-800 bg-[#F1F5F9] dark:bg-[#0d0f17] px-3 py-2 text-xs font-medium text-[#111827] dark:text-slate-300 hover:border-[#4F46E5] hover:text-[#4F46E5] dark:hover:border-slate-700 dark:hover:text-white transition-colors cursor-pointer"
+                              >
+                                <span className="flex items-center gap-2">
+                                  <BookOpen className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />
+                                  <span>Review Theory Invariant</span>
+                                </span>
+                                <ArrowRight className="size-3 text-[#94A3B8] dark:text-slate-500" />
+                              </button>
+                            )
+                          })()}
+
+                          {/* Ask Zero for a Hint Button */}
                           <button
                             type="button"
-                            disabled={!currentQSelectedOption || isEvaluatingQuiz}
-                            onClick={handleCheckQuizAnswer}
-                            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md bg-[#7aa2f7] px-5 text-xs font-bold text-[#16161e] shadow-sm transition-all hover:bg-[#7aa2f7]/90 disabled:opacity-50 disabled:cursor-not-allowed"
+                            onClick={() => setActiveTool("tutor")}
+                            className="w-full flex items-center justify-between rounded-lg border border-[#C7D2FE] bg-[#EEF2FF] px-3 py-2 text-xs font-medium text-[#4F46E5] hover:bg-[#E0E7FF] transition-colors cursor-pointer dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300 dark:hover:bg-indigo-500/20"
                           >
-                            <span>{isEvaluatingQuiz ? "Checking..." : isCurrentQChecked ? "Re-check Answer" : "Check Answer"}</span>
+                            <span className="flex items-center gap-2">
+                              <Bot className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />
+                              <span>Ask Zero for a Hint</span>
+                            </span>
+                            <span className="font-mono text-[10px] text-[#4F46E5] dark:text-indigo-400">({hintsRemaining}/3)</span>
                           </button>
-                        )}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -1850,159 +1946,137 @@ bool verifyInvariant(Node* root) {
               </div>
             </section>
           ) : (
-          /* ==================== TRẠNG THÁI 3: CODE WORKSPACE (EXPANDED TO OCCUPY CENTER) ==================== */
-          <section className="flex min-h-0 flex-1 flex-col justify-between gap-2 overflow-hidden">
-            {/* 1. KHUNG TRÊN: MONACO CODE EDITOR */}
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface-secondary">
-              {/* Thanh Tab & Nút điều khiển Editor */}
-              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-surface px-3 py-1.5">
-                <div className="flex items-center gap-2">
-                  {/* Nút mở Problem Description Panel khi bị thu gọn */}
-                  {isProblemCollapsed && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsProblemCollapsed(false)
-                        setMobileTab("problem")
-                      }}
-                      className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-[#292e42] bg-[#16161e] px-2.5 text-[11px] font-semibold text-[#c0caf5] transition-colors hover:border-[#7aa2f7] hover:text-[#7aa2f7]"
-                      title="Expand Problem Description"
-                    >
-                      <PanelLeftOpen className="size-3.5 text-[#7aa2f7]" />
-                      <span>Expand Problem</span>
-                    </button>
-                  )}
-
-                  {/* Segmented Switch on smaller screens (< lg) */}
-                  <div className="inline-flex lg:hidden rounded-md border border-border-subtle bg-surface-secondary p-0.5 text-[11px]">
-                    <button
-                      type="button"
-                      onClick={() => setMobileTab("problem")}
-                      className={cn(
-                        "rounded px-2 py-0.5 font-medium transition-colors",
-                        mobileTab === "problem"
-                          ? "bg-[#7aa2f7]/15 text-[#7aa2f7] font-bold"
-                          : "text-text-muted hover:text-text-primary"
-                      )}
-                    >
-                      Problem
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setMobileTab("code")}
-                      className={cn(
-                        "rounded px-2 py-0.5 font-medium transition-colors",
-                        mobileTab === "code"
-                          ? "bg-primary/15 text-primary font-bold"
-                          : "text-text-muted hover:text-text-primary"
-                      )}
-                    >
-                      Code
-                    </button>
-                  </div>
-
-                  <div className="hidden sm:inline-flex items-center gap-2 rounded-md border border-[#292e42] bg-[#16161e] px-2.5 py-1 text-xs font-medium text-text-primary">
-                    <span className="font-mono text-[11px] font-bold text-[#7aa2f7]">
-                      {taskDetail?.language || "C++"}
-                    </span>
-                    <span className="font-mono text-[11px] text-[#c0caf5]">
-                      {taskDetail?.fileName || "solution.cpp"}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  {/* Nút mở cửa sổ nổi Visualization trên thanh công cụ Code Editor */}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setActiveTool((prev) =>
-                        prev === "visualization" ? null : "visualization"
-                      )
-                    }
-                    className={cn(
-                      "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-[11px] font-semibold transition-colors",
-                      activeTool === "visualization"
-                        ? "border-[#7aa2f7]/60 bg-[#7aa2f7]/15 text-[#7aa2f7]"
-                        : "border-border-subtle bg-surface-secondary text-text-primary hover:border-[#7aa2f7]/60 hover:text-[#7aa2f7]"
-                    )}
-                  >
-                    <Box className="size-3.5 text-[#7aa2f7]" />
-                    <span>Visualization</span>
-                  </button>
-
-                  <div className="hidden sm:inline-flex h-7 items-center rounded-md border border-border-subtle bg-surface-secondary px-2.5 font-mono text-[11px] text-text-muted">
-                    <span>C++17</span>
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={executionStatus === "running"}
-                    onClick={handleRunCode}
-                    className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-[11px] font-semibold text-text-primary transition-colors hover:border-primary disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    <Play className="size-3 text-primary" />
-                    <span>
-                      {executionStatus === "running" && activeAction === "run"
-                        ? "Running..."
-                        : "Run Code"}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={executionStatus === "running"}
-                    onClick={handleSubmitCode}
-                    className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md bg-primary px-3.5 text-[11px] font-bold text-surface-secondary transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    <Send className="size-3" />
-                    <span>
-                      {executionStatus === "running" && activeAction === "submit"
-                        ? "Submitting..."
-                        : "Submit"}
-                    </span>
-                  </button>
-                </div>
+            /* ==================== TRáº NG THÃI 3: CODE WORKSPACE (LOCKED-VIEWPORT RESIZABLE IDE) ==================== */
+            <section
+              ref={ideContainerRef}
+              className="flex h-[calc(100vh-3.5rem)] w-full overflow-hidden p-2.5 gap-0 bg-[#EEF1F6] dark:bg-[#0b0d14] relative select-none"
+            >
+              {/* 1. BOX TRÃI: PROBLEM DESCRIPTION (25% - 55% RESIZABLE) */}
+              <div
+                style={{ width: isProblemCollapsed ? "0%" : `${leftWidthPercent}%` }}
+                className={cn(
+                  "h-full shrink-0 flex flex-col rounded-xl border border-[#D1D8E3] dark:border-slate-800/80 bg-[#FFFFFF] dark:bg-[#111420] overflow-hidden shadow-sm transition-all duration-75",
+                  isProblemCollapsed && "hidden"
+                )}
+              >
+                <ProblemDescriptionPanel
+                  problem={resolvedProblem}
+                  taskTitle={activeTask.title}
+                  isCollapsed={isProblemCollapsed}
+                  onToggleCollapse={() => setIsProblemCollapsed(true)}
+                  className="h-full w-full bg-transparent border-none rounded-none"
+                />
               </div>
 
-              {/* VÙNG LÀM VIỆC CHÍNH 2 CỘT: PROBLEM DESCRIPTION (TRÁI) & MONACO EDITOR (PHẢI) */}
-              <div className="relative flex min-h-[340px] flex-1 overflow-hidden">
-                {/* CỘT TRÁI: Problem Description Panel */}
+              {/* 2. THANH KÃ‰O Dá»ŒC (VERTICAL RESIZER HANDLE) */}
+              {!isProblemCollapsed && (
                 <div
-                  className={cn(
-                    "w-full border-b lg:border-b-0 lg:border-r border-border-subtle shrink-0 transition-all",
-                    "lg:w-[380px] xl:w-[440px]",
-                    isProblemCollapsed ? "hidden" : "flex flex-col",
-                    mobileTab !== "problem" && "hidden lg:flex"
-                  )}
+                  role="separator"
+                  tabIndex={0}
+                  aria-label="Resize column divider"
+                  onMouseDown={handleStartResizeCol}
+                  className="w-2.5 shrink-0 flex items-center justify-center cursor-col-resize group transition-colors select-none z-10"
                 >
-                  <ProblemDescriptionPanel
-                    problem={resolvedProblem}
-                    taskTitle={activeTask.title}
-                    isCollapsed={isProblemCollapsed}
-                    onToggleCollapse={() => setIsProblemCollapsed(true)}
-                  />
+                  <div className="w-1 h-8 rounded-full bg-[#D1D8E3] group-hover:bg-[#4F46E5] dark:bg-slate-800 dark:group-hover:bg-indigo-500/80 group-hover:w-1.5 transition-all" />
                 </div>
+              )}
 
-                {/* CỘT PHẢI: Monaco Code Editor */}
+              {/* 3. Cá»¤M PHáº¢I: CODE EDITOR (TRÃŠN) + CONSOLE (DÆ¯á»šI) */}
+              <div
+                ref={rightClusterRef}
+                className="flex-1 min-w-0 h-full flex flex-col overflow-hidden gap-0"
+              >
+                {/* BOX TRÃŠN: CODE EDITOR (30% - 85% RESIZABLE) */}
                 <div
-                  className={cn(
-                    "flex flex-1 min-w-0 flex-col bg-surface-secondary",
-                    mobileTab !== "code" && "hidden lg:flex"
-                  )}
+                  style={{ height: `${editorHeightPercent}%` }}
+                  className="w-full shrink-0 flex flex-col rounded-xl border border-[#D1D8E3] dark:border-slate-800/80 bg-[#FFFFFF] dark:bg-[#111420] overflow-hidden shadow-sm"
                 >
-                  {/* Thanh chỉ báo mờ trỏ tới dòng code lỗi khi Run Code bị fail */}
-                  {codeRunOutcome === "warning" && (
-                    <div className="flex shrink-0 items-center justify-between gap-2 border-b border-danger/30 bg-danger/10 px-3.5 py-1.5 text-[11px]">
-                      <div className="flex min-w-0 items-center gap-2 text-warning">
-                        <span className="inline-flex items-center gap-1 rounded bg-danger/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-text-primary tabular-nums">
-                          ↳ Line {socraticProfile.faultyLine.line}
+                  {/* Toolbar cá»‘ Ä‘á»‹nh */}
+                  <div className="h-10 shrink-0 flex items-center justify-between border-b border-[#D1D8E3] dark:border-slate-800/80 bg-[#F8FAFC] dark:bg-[#0d0f17]/90 px-3 select-none">
+                    <div className="flex items-center gap-2">
+                      {isProblemCollapsed && (
+                        <button
+                          type="button"
+                          onClick={() => setIsProblemCollapsed(false)}
+                          className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-[#D1D8E3] dark:border-slate-800 bg-[#FFFFFF] dark:bg-[#121520] px-2.5 text-[11px] font-semibold text-[#111827] dark:text-slate-300 transition-colors hover:border-[#4F46E5] hover:text-[#4F46E5]"
+                          title="Expand Problem Description"
+                        >
+                          <PanelLeftOpen className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />
+                          <span>Problem</span>
+                        </button>
+                      )}
+
+                      <div className="inline-flex items-center gap-2 rounded-lg border border-[#D1D8E3] dark:border-slate-800 bg-[#E4E9F2] dark:bg-[#0d0f17] px-2.5 py-1 text-xs font-medium text-[#111827] dark:text-slate-200">
+                        <span className="font-mono text-[11px] font-bold text-[#4F46E5] dark:text-indigo-400">
+                          {taskDetail?.language || "C++"}
                         </span>
-                        <span className="truncate font-mono text-[10.5px] text-text-primary">
+                        <span className="font-mono text-[11px] text-[#4B5563] dark:text-slate-400">
+                          {taskDetail?.fileName || "solution.cpp"}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleVisualization()}
+                        className={cn(
+                          "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold transition-colors",
+                          isVizOpen
+                            ? "border-[#4F46E5] bg-[#EEF2FF] text-[#4F46E5] dark:border-indigo-500/60 dark:bg-indigo-500/20 dark:text-indigo-300"
+                            : "border-[#D1D8E3] bg-[#FFFFFF] text-[#4B5563] hover:border-[#4F46E5] hover:text-[#111827] dark:border-slate-800 dark:bg-[#121520] dark:text-slate-300 dark:hover:border-slate-700 dark:hover:text-white"
+                        )}
+                      >
+                        <Box className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />
+                        <span>Visualization</span>
+                      </button>
+
+                      <div className="hidden sm:inline-flex h-7 items-center rounded-lg border border-[#D1D8E3] dark:border-slate-800 bg-[#E4E9F2] dark:bg-[#0d0f17] px-2.5 font-mono text-[11px] text-[#4B5563] dark:text-slate-400">
+                        <span>C++17</span>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={executionStatus === "running"}
+                        onClick={handleRunCode}
+                        className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-[#D1D8E3] dark:border-slate-700 bg-[#FFFFFF] dark:bg-[#141824] px-3 text-[11px] font-semibold text-[#111827] dark:text-slate-200 transition-colors hover:border-[#4F46E5] hover:text-[#4F46E5] disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        <Play className="size-3 text-[#4F46E5] dark:text-indigo-400 fill-[#4F46E5]/20 dark:fill-indigo-400/20" />
+                        <span>
+                          {executionStatus === "running" && activeAction === "run"
+                            ? "Running..."
+                            : "Run Code"}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={executionStatus === "running"}
+                        onClick={handleSubmitCode}
+                        className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] px-3.5 text-[11px] font-bold text-white shadow-sm transition-all disabled:cursor-not-allowed disabled:opacity-60 active:scale-[0.99]"
+                      >
+                        <Send className="size-3" />
+                        <span>
+                          {executionStatus === "running" && activeAction === "submit"
+                            ? "Submitting..."
+                            : "Submit"}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Thanh chá»‰ bÃ¡o trá» tá»›i dÃ²ng code lá»—i khi Run Code warning */}
+                  {codeRunOutcome === "warning" && (
+                    <div className="flex shrink-0 items-center justify-between gap-2 border-b border-rose-300 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 px-3.5 py-1.5 text-[11px]">
+                      <div className="flex min-w-0 items-center gap-2 text-rose-700 dark:text-rose-300">
+                        <span className="inline-flex items-center gap-1 rounded bg-rose-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white tabular-nums">
+                          â†³ Line {socraticProfile.faultyLine.line}
+                        </span>
+                        <span className="truncate font-mono text-[10.5px] text-[#111827] dark:text-slate-200">
                           {socraticProfile.faultyLine.codeToken}
                         </span>
-                        <span className="hidden truncate text-warning/90 sm:inline">
-                          — {socraticProfile.faultyLine.shortReason}
+                        <span className="hidden truncate text-rose-600/80 dark:text-rose-300/80 sm:inline">
+                          â€” {socraticProfile.faultyLine.shortReason}
                         </span>
                       </div>
 
@@ -2011,82 +2085,135 @@ bool verifyInvariant(Node* root) {
                         onClick={() =>
                           handleFocusFaultyLine(socraticProfile.faultyLine.line)
                         }
-                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-danger/40 bg-surface px-2 py-0.5 font-mono text-[10px] font-semibold text-cyan transition-colors hover:border-cyan hover:text-text-primary"
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-rose-300 bg-white dark:border-rose-500/40 dark:bg-[#121520] px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-600 dark:text-rose-300 transition-colors hover:border-rose-500 hover:text-rose-700 dark:hover:text-white"
                       >
-                        <Target className="size-3 text-danger" />
-                        <span>
-                          Point to Line {socraticProfile.faultyLine.line}
-                        </span>
+                        <Target className="size-3 text-rose-500 dark:text-rose-400" />
+                        <span>Point to Line {socraticProfile.faultyLine.line}</span>
                       </button>
                     </div>
                   )}
 
-                  {/* Vùng soạn thảo Monaco Editor */}
-                  <div className="relative min-h-[300px] flex-1 bg-surface-secondary">
-                    <Editor
-                      height="100%"
-                      defaultLanguage="cpp"
-                      theme={monacoTheme}
-                      value={code}
-                      onChange={handleCodeChange}
-                      beforeMount={handleEditorBeforeMount}
-                      onMount={handleEditorDidMount}
-                      options={{
-                        minimap: { enabled: false },
-                        fontSize: 12.5,
-                        lineHeight: 19,
-                        fontFamily:
-                          "var(--font-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-                        scrollBeyondLastLine: false,
-                        renderLineHighlight: "all",
-                        padding: { top: 10, bottom: 10 },
-                        overviewRulerLanes: 0,
-                        hideCursorInOverviewRuler: true,
-                        overviewRulerBorder: false,
-                        automaticLayout: true,
-                        scrollbar: {
-                          verticalScrollbarSize: 8,
-                          horizontalScrollbarSize: 8,
-                        },
-                      }}
-                    />
-                  </div>
+                  {/* VÃ¹ng Split View: Monaco Editor (TrÃ¡i ~45%) + Docked Visualizer (Pháº£i ~55%) */}
+                  <div
+                    ref={editorSplitRef}
+                    className="flex flex-1 min-h-0 w-full overflow-hidden"
+                  >
+                    {/* Cá»™t TrÃ¡i: Monaco Editor + Status Bar */}
+                    <div
+                      style={{ width: isVizOpen ? `${editorVizSplitPercent}%` : "100%" }}
+                      className="flex h-full min-w-0 shrink-0 flex-col overflow-hidden"
+                    >
+                      <div className="relative flex-1 min-h-0 bg-[#F8FAFC] dark:bg-[#0b0d14]">
+                        <Editor
+                          height="100%"
+                          defaultLanguage="cpp"
+                          theme={monacoTheme}
+                          value={code}
+                          onChange={handleCodeChange}
+                          beforeMount={handleEditorBeforeMount}
+                          onMount={handleEditorDidMount}
+                          options={{
+                            minimap: { enabled: false },
+                            glyphMargin: isVizOpen,
+                            fontSize: 12.5,
+                            lineHeight: 19,
+                            fontFamily:
+                              "var(--font-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                            scrollBeyondLastLine: false,
+                            renderLineHighlight: "all",
+                            padding: { top: 10, bottom: 10 },
+                            overviewRulerLanes: 0,
+                            hideCursorInOverviewRuler: true,
+                            overviewRulerBorder: false,
+                            automaticLayout: true,
+                            scrollbar: {
+                              verticalScrollbarSize: 8,
+                              horizontalScrollbarSize: 8,
+                            },
+                          }}
+                        />
+                      </div>
 
-                  {/* Thanh trạng thái dưới đáy Editor (VSCode Status Bar) */}
-                  <div className="flex shrink-0 items-center justify-end gap-4 border-t border-border-subtle bg-surface px-4 py-1 font-mono text-[10px] text-text-muted">
-                    <span>
-                      Ln {cursorPos.line}, Col {cursorPos.col}
-                    </span>
-                    <span>{taskDetail?.language || "C++"}</span>
-                    <span>UTF-8</span>
-                    <span className="inline-flex items-center gap-1.5 text-success">
-                      <span className="size-1.5 rounded-full bg-success" />
-                      {isCodeSavedBadge ? "Draft Saved" : "Ready"}
-                    </span>
+                      {/* Thanh tráº¡ng thÃ¡i dÆ°á»›i Ä‘Ã¡y Editor */}
+                      <div className="h-6 shrink-0 flex items-center justify-end gap-4 border-t border-[#D1D8E3] dark:border-slate-800/80 bg-[#F8FAFC] dark:bg-[#0d0f17]/90 px-4 font-mono text-[10px] text-[#4B5563] dark:text-slate-400 select-none">
+                        <span>
+                          Ln {cursorPos.line}, Col {cursorPos.col}
+                        </span>
+                        <span>{taskDetail?.language || "C++"}</span>
+                        <span>UTF-8</span>
+                        <span className="inline-flex items-center gap-1.5 text-[#059669] dark:text-emerald-400">
+                          <span className="size-1.5 rounded-full bg-[#059669] dark:bg-emerald-400" />
+                          {isCodeSavedBadge ? "Draft Saved" : "Ready"}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Thanh kÃ©o dá»c giá»¯a Editor vÃ  Visualizer */}
+                    {isVizOpen && (
+                      <div
+                        role="separator"
+                        tabIndex={0}
+                        aria-label="Resize editor and visualizer split"
+                        onMouseDown={handleStartResizeVizCol}
+                        className="w-2 shrink-0 flex items-center justify-center border-l border-r border-[#D1D8E3] dark:border-slate-800/90 bg-[#EEF1F6] dark:bg-[#0b0d14] cursor-col-resize group transition-colors select-none z-10"
+                      >
+                        <div className="w-0.5 h-8 rounded-full bg-[#CBD5E1] group-hover:bg-[#4F46E5] dark:bg-slate-700 dark:group-hover:bg-indigo-400 group-hover:w-1 transition-all" />
+                      </div>
+                    )}
+
+                    {/* Cá»™t Pháº£i: Docked Visualization Panel (~55%) */}
+                    {isVizOpen && (
+                      <div className="flex-1 min-w-0 h-full overflow-hidden">
+                        <VisualizerPanel
+                          badgeLabel={taskDetail?.visualization?.badge || node.label}
+                          complexity={taskDetail?.analysis?.timeComplexity || node.complexity}
+                          steps={DEFAULT_MOCK_TRACE_STEPS}
+                          currentStepIndex={vizStepIndex}
+                          onStepChange={setVizStepIndex}
+                          onClose={() => handleToggleVisualization(false)}
+                        />
+                      </div>
+                    )}
                   </div>
                 </div>
-              </div>
-            </div>
 
-            {/* 2. KHUNG DƯỚI: CODE ANALYSIS & TEST RESULTS (STATE-DRIVEN DYNAMIC UI) */}
-            <CodeAnalysisPanel
-              status={executionStatus}
-              activeAction={activeAction}
-              executionResult={executionResult}
-              sampleTestCases={resolvedProblem?.examples}
-              isOutdated={isOutdated}
-              onRunCode={handleRunCode}
-              onFocusFaultyLine={handleFocusFaultyLine}
-            />
-          </section>
-        )}
+                {/* THANH KÃ‰O NGANG (HORIZONTAL RESIZER HANDLE) */}
+                <div
+                  role="separator"
+                  tabIndex={0}
+                  aria-label="Resize row divider"
+                  onMouseDown={handleStartResizeRow}
+                  className="h-2.5 shrink-0 flex items-center justify-center cursor-row-resize group transition-colors select-none z-10"
+                >
+                  <div className="h-1 w-12 rounded-full bg-[#D1D8E3] group-hover:bg-[#4F46E5] dark:bg-slate-800 dark:group-hover:bg-indigo-500/80 group-hover:h-1.5 transition-all" />
+                </div>
+
+                {/* BOX DÆ¯á»šI: CONSOLE & TEST RESULTS */}
+                <div
+                  style={{ height: `calc(${100 - editorHeightPercent}% - 0.625rem)` }}
+                  className="w-full flex-1 min-h-0 flex flex-col rounded-xl border border-[#D1D8E3] dark:border-slate-800/80 bg-[#FFFFFF] dark:bg-[#111420] overflow-hidden shadow-sm"
+                >
+                  <CodeAnalysisPanel
+                    status={executionStatus}
+                    activeAction={activeAction}
+                    executionResult={executionResult}
+                    sampleTestCases={resolvedProblem?.examples}
+                    isOutdated={isOutdated}
+                    onRunCode={handleRunCode}
+                    onFocusFaultyLine={handleFocusFaultyLine}
+                    className="h-full w-full flex flex-col overflow-hidden bg-transparent border-none rounded-none p-3"
+                  />
+                </div>
+              </div>
+            </section>
+          )}
         </div>
 
-        {/* -------------------- CỘT 3 (PHẢI): DOCKED SOCRATIC AI TUTOR PANEL -------------------- */}
+        {/* -------------------- DOCKED RIGHT PANEL: ZERO SOCRATIC COMPANION -------------------- */}
         {activeTool === "tutor" && (
           <aside
-            aria-label="Socratic AI Tutor Docked Panel"
-            className="w-[340px] xl:w-[360px] h-full shrink-0 flex flex-col border border-[#292e42] bg-[#16161e] rounded-lg overflow-hidden transition-all duration-200 animate-in fade-in slide-in-from-right-4"
+            aria-label="Zero Socratic Companion"
+            className="w-[380px] shrink-0 h-full border-l border-[#D1D8E3] dark:border-slate-800/80 bg-[#F8FAFC] dark:bg-[#0d101a] z-30 flex flex-col transition-all duration-200 animate-in slide-in-from-right-4 fade-in"
           >
             <SocraticTutorPanel
               nodeId={node.id}
@@ -2107,360 +2234,12 @@ bool verifyInvariant(Node* root) {
         )}
       </main>
 
-      {/* ==================== CỬA SỔ NỔI 1: VISUALIZATION FLOATING WINDOW (CHỈ Ở TASK CODING) ==================== */}
-      {activeMode === "coding" && activeTool === "visualization" && (
+      {/* Resizing Pointer Overlay for smooth Dragging across Monaco / IFrames */}
+      {(isDraggingCol || isDraggingRow || isDraggingVizCol) && (
         <div
-          className={cn(
-            "fixed top-[108px] right-6 z-50 flex flex-col rounded-xl border border-border-subtle bg-surface p-4 shadow-xl transition-all duration-150 animate-in fade-in zoom-in-95",
-            isVisExpanded
-              ? "w-[min(540px,calc(100vw-2rem))]"
-              : "w-[min(450px,calc(100vw-2rem))]"
-          )}
-        >
-          <div className="flex items-center justify-between border-b border-border-subtle pb-2.5">
-            <div className="flex items-center gap-2">
-              <div className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-cyan/35 bg-cyan/10 text-cyan">
-                <Box className="size-4" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="text-xs font-bold text-text-primary">
-                    Visualization
-                  </h2>
-                  <span className="rounded-md border border-border-subtle bg-surface px-2 py-0.5 text-[10px] font-semibold text-cyan">
-                    {taskDetail?.visualization?.badge || node.label}
-                  </span>
-                </div>
-                <p className="text-[10px] text-text-muted">
-                  Interactive Before → After State Transition
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              {/* Nút thu gọn / mở rộng nội dung cửa sổ Visualization */}
-              <button
-                type="button"
-                onClick={() => setIsVisMinimized((prev) => !prev)}
-                title={isVisMinimized ? "Expand diagram" : "Collapse diagram"}
-                className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg border border-border-subtle bg-surface text-text-secondary transition-colors hover:border-border hover:text-text-primary"
-              >
-                {isVisMinimized ? (
-                  <ChevronDown className="size-3.5" />
-                ) : (
-                  <ChevronUp className="size-3.5" />
-                )}
-              </button>
-
-              {/* Nút phóng rộng kích thước cửa sổ Visualization */}
-              {!isVisMinimized && (
-                <button
-                  type="button"
-                  onClick={() => setIsVisExpanded((prev) => !prev)}
-                  title={isVisExpanded ? "Standard window size" : "Expand window size"}
-                  className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg border border-border-subtle bg-surface text-text-secondary transition-colors hover:border-border hover:text-text-primary"
-                >
-                  {isVisExpanded ? (
-                    <Minimize2 className="size-3.5" />
-                  ) : (
-                    <Maximize2 className="size-3.5" />
-                  )}
-                </button>
-              )}
-
-              {/* Nút đóng cửa sổ Visualization */}
-              <button
-                type="button"
-                onClick={() => setActiveTool(null)}
-                aria-label="Close Visualization window"
-                className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg border border-border-subtle bg-surface text-text-secondary transition-colors hover:border-danger/60 hover:text-text-primary"
-              >
-                <X className="size-3.5" />
-              </button>
-            </div>
-          </div>
-
-          {!isVisMinimized && (
-            <div className="mt-3">
-              <div className="rounded-xl border border-border-subtle bg-surface-secondary p-3">
-                <svg
-                  viewBox="0 0 310 155"
-                  className={cn(
-                    "w-full select-none transition-all duration-200",
-                    isVisExpanded ? "h-[260px]" : "h-[215px]"
-                  )}
-                  aria-label="Algorithm Visualization"
-                >
-                  <text
-                    x="72"
-                    y="15"
-                    textAnchor="middle"
-                    fill="#A9B1D6"
-                    fontSize="9.5"
-                    fontWeight="600"
-                  >
-                    {taskDetail?.visualization?.beforeTitle ||
-                      "Before (Right Rotation)"}
-                  </text>
-                  <text
-                    x="238"
-                    y="15"
-                    textAnchor="middle"
-                    fill="#A9B1D6"
-                    fontSize="9.5"
-                    fontWeight="600"
-                  >
-                    {taskDetail?.visualization?.afterTitle || "After"}
-                  </text>
-
-                  {[
-                    {
-                      x1: 88,
-                      y1: 42,
-                      r1: 14,
-                      x2: 52,
-                      y2: 85,
-                      r2: 14,
-                      color: "#7DCFFF",
-                    },
-                    {
-                      x1: 88,
-                      y1: 42,
-                      r1: 14,
-                      x2: 118,
-                      y2: 85,
-                      r2: 13,
-                      color: "#545C7E",
-                    },
-                    {
-                      x1: 52,
-                      y1: 85,
-                      r1: 14,
-                      x2: 26,
-                      y2: 130,
-                      r2: 13,
-                      color: "#7DCFFF",
-                    },
-                    {
-                      x1: 52,
-                      y1: 85,
-                      r1: 14,
-                      x2: 76,
-                      y2: 130,
-                      r2: 13,
-                      color: "#7DCFFF",
-                    },
-                    {
-                      x1: 222,
-                      y1: 42,
-                      r1: 14,
-                      x2: 192,
-                      y2: 85,
-                      r2: 13,
-                      color: "#545C7E",
-                    },
-                    {
-                      x1: 222,
-                      y1: 42,
-                      r1: 14,
-                      x2: 258,
-                      y2: 85,
-                      r2: 14,
-                      color: "#7AA2F7",
-                    },
-                    {
-                      x1: 258,
-                      y1: 85,
-                      r1: 14,
-                      x2: 234,
-                      y2: 130,
-                      r2: 13,
-                      color: "#7AA2F7",
-                    },
-                    {
-                      x1: 258,
-                      y1: 85,
-                      r1: 14,
-                      x2: 284,
-                      y2: 130,
-                      r2: 13,
-                      color: "#7AA2F7",
-                    },
-                  ].map((e, idx) => {
-                    const pts = getCircleEdge(
-                      e.x1,
-                      e.y1,
-                      e.r1,
-                      e.x2,
-                      e.y2,
-                      e.r2
-                    )
-                    return (
-                      <line
-                        key={idx}
-                        x1={pts.x1}
-                        y1={pts.y1}
-                        x2={pts.x2}
-                        y2={pts.y2}
-                        stroke={e.color}
-                        strokeWidth="1.6"
-                        strokeLinecap="round"
-                      />
-                    )
-                  })}
-
-                  <g
-                    transform="translate(146, 75)"
-                    stroke="var(--color-primary)"
-                    strokeWidth="1.8"
-                    fill="none"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    <line x1="0" y1="0" x2="16" y2="0" />
-                    <polyline points="11,-4 16,0 11,4" />
-                  </g>
-
-                  {[
-                    {
-                      id: "b-y",
-                      label: "y",
-                      x: 88,
-                      y: 42,
-                      r: 14,
-                      fill: "#3B336A",
-                      stroke: "#C7A9FF",
-                      text: "var(--color-text-primary)",
-                    },
-                    {
-                      id: "b-x",
-                      label: "x",
-                      x: 52,
-                      y: 85,
-                      r: 14,
-                      fill: "#1E4E68",
-                      stroke: "#7DCFFF",
-                      text: "var(--color-text-primary)",
-                    },
-                    {
-                      id: "b-t3",
-                      label: "T3",
-                      x: 118,
-                      y: 85,
-                      r: 13,
-                      fill: "var(--color-surface)",
-                      stroke: "var(--color-border)",
-                      text: "var(--color-text-secondary)",
-                    },
-                    {
-                      id: "b-t1",
-                      label: "T1",
-                      x: 26,
-                      y: 130,
-                      r: 13,
-                      fill: "var(--color-surface)",
-                      stroke: "var(--color-border)",
-                      text: "var(--color-text-secondary)",
-                    },
-                    {
-                      id: "b-t2",
-                      label: "T2",
-                      x: 76,
-                      y: 130,
-                      r: 13,
-                      fill: "var(--color-surface)",
-                      stroke: "var(--color-border)",
-                      text: "var(--color-text-secondary)",
-                    },
-                    {
-                      id: "a-x",
-                      label: "x",
-                      x: 222,
-                      y: 42,
-                      r: 14,
-                      fill: "#1E4E68",
-                      stroke: "#7DCFFF",
-                      text: "var(--color-text-primary)",
-                    },
-                    {
-                      id: "a-t1",
-                      label: "T1",
-                      x: 192,
-                      y: 85,
-                      r: 13,
-                      fill: "var(--color-surface)",
-                      stroke: "var(--color-border)",
-                      text: "var(--color-text-secondary)",
-                    },
-                    {
-                      id: "a-y",
-                      label: "y",
-                      x: 258,
-                      y: 85,
-                      r: 14,
-                      fill: "#3B336A",
-                      stroke: "#C7A9FF",
-                      text: "var(--color-text-primary)",
-                    },
-                    {
-                      id: "a-t2",
-                      label: "T2",
-                      x: 234,
-                      y: 130,
-                      r: 13,
-                      fill: "var(--color-surface)",
-                      stroke: "var(--color-border)",
-                      text: "var(--color-text-secondary)",
-                    },
-                    {
-                      id: "a-t3",
-                      label: "T3",
-                      x: 284,
-                      y: 130,
-                      r: 13,
-                      fill: "var(--color-surface)",
-                      stroke: "var(--color-border)",
-                      text: "var(--color-text-secondary)",
-                    },
-                  ].map((visNode) => (
-                    <g
-                      key={visNode.id}
-                      transform={`translate(${visNode.x}, ${visNode.y})`}
-                    >
-                      <circle
-                        r={visNode.r}
-                        fill={visNode.fill}
-                        stroke={visNode.stroke}
-                        strokeWidth="1.75"
-                      />
-                      <text
-                        y="3.5"
-                        textAnchor="middle"
-                        fill={visNode.text}
-                        fontSize="10"
-                        fontWeight="700"
-                      >
-                        {visNode.label}
-                      </text>
-                    </g>
-                  ))}
-                </svg>
-              </div>
-
-              <div className="mt-2.5 flex items-center justify-between rounded-lg border border-border-subtle bg-surface px-3 py-1.5 text-[10.5px] text-text-secondary">
-                <span>
-                  Complexity Bound:{" "}
-                  <strong className="font-mono text-success">
-                    {taskDetail?.analysis?.timeComplexity || node.complexity}
-                  </strong>
-                </span>
-                <span className="font-mono text-[10px] text-cyan">
-                  Pointer Invariant View
-                </span>
-              </div>
-            </div>
-          )}
-        </div>
+          className="fixed inset-0 z-50 pointer-events-auto select-none"
+          style={{ cursor: isDraggingRow ? "row-resize" : "col-resize" }}
+        />
       )}
     </div>
   )

@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
+import { useRouter, useSearchParams, usePathname } from "next/navigation"
 import {
   Activity,
   AlertTriangle,
@@ -48,12 +48,14 @@ import {
   Square,
   CheckSquare,
   Cpu,
+  Compass,
   Tag,
   Sliders,
 } from "lucide-react"
-import { useAuth } from "@/hooks/useAuth"
+import { useAuth } from "@/hooks"
 import { BrandLogo } from "@/components/brand-logo"
 import { ThemeToggleButton } from "@/components/theme-toggle-button"
+import { SystemErrorView } from "@/components/ui/SystemErrorView"
 import {
   SUPPORTED_TABLES,
   fetchTableData,
@@ -68,11 +70,33 @@ import {
   restoreDefaultCS101Seed,
   detectDagCycle,
   inspectRawSupabaseData,
-} from "@/services/adminService"
+} from "@/services"
 import { MOCK_ROADMAP_NODES } from "@/mocks/roadmapData"
 import { WORKSPACE_TASK_DETAILS } from "@/mocks/workspaceTasks"
 
-type AdminTab = "database" | "curriculum" | "users" | "submissions"
+import {
+  AdminSidebar,
+  DashboardModule,
+  AnalyticsModule,
+  AIModule,
+  FeedbackModule,
+  SettingsModule,
+  type AdminSection,
+  type AuditLogEntry,
+} from "@/components/admin"
+
+export type AdminTab =
+  | "dashboard"
+  | "analytics"
+  | "users"
+  | "content"
+  | "curriculum"
+  | "database"
+  | "explorer"
+  | "ai"
+  | "feedback"
+  | "settings"
+  | "submissions"
 
 
 /**
@@ -153,17 +177,88 @@ function TokyoNightCodeEditor({
   )
 }
 
-export default function AdminPage() {
+function AdminContent() {
   const router = useRouter()
-  const { currentUser, isInitializing, isAuthenticated, logout, login } = useAuth()
+  const searchParams = useSearchParams()
+  const pathname = usePathname()
+  const {
+    currentUser,
+    isInitializing,
+    isAuthenticated,
+    isLoading: isAuthLoading,
+    isSwitchingRole,
+    setIsSwitchingRole,
+    logout,
+    login,
+  } = useAuth() as any
 
-  const [activeTab, setActiveTab] = React.useState<AdminTab>("database")
+  // Read URL query parameters (URL as Single Source of Truth)
+  const urlSection = searchParams.get("section")
+  const urlTable = searchParams.get("table")
+  const urlDoc = searchParams.get("doc")
+  const urlNode = searchParams.get("node")
+  const urlUser = searchParams.get("user")
+
+  const [activeTab, setActiveTab] = React.useState<AdminTab>(() => {
+    if (urlSection === "dashboard") return "dashboard"
+    if (urlSection === "analytics" || urlSection === "submissions") return "analytics"
+    if (urlSection === "users") return "users"
+    if (urlSection === "content" || urlSection === "curriculum") return "content"
+    if (urlSection === "database" || urlSection === "explorer") return "database"
+    if (urlSection === "ai") return "ai"
+    if (urlSection === "feedback") return "feedback"
+    if (urlSection === "settings") return "settings"
+    return "dashboard"
+  })
   const [toastMessage, setToastMessage] = React.useState<string | null>(null)
 
+  // Audit Logs State
+  const [auditLogs, setAuditLogs] = React.useState<AuditLogEntry[]>([
+    {
+      id: "log-1",
+      timestamp: "Today, 02:40 AM",
+      category: "SYSTEM",
+      description: "Initialized Executive Console v2.0 with 8 operational modules",
+      operator: "admin@offbyone.demo",
+      status: "SUCCESS",
+    },
+    {
+      id: "log-2",
+      timestamp: "Today, 02:42 AM",
+      category: "PRESET",
+      description: "Synchronized Demo Preset 2 (67% Mid-Course) to student@offbyone.demo",
+      operator: "admin@offbyone.demo",
+      status: "SUCCESS",
+    },
+    {
+      id: "log-3",
+      timestamp: "Today, 02:45 AM",
+      category: "CURRICULUM",
+      description: "Verified DAG Integrity check for CS101 DSA (0 cycles detected)",
+      operator: "admin@offbyone.demo",
+      status: "SUCCESS",
+    },
+  ])
+
+  const addAuditLog = React.useCallback(
+    (category: AuditLogEntry["category"], description: string) => {
+      const newEntry: AuditLogEntry = {
+        id: `log-${Date.now()}`,
+        timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+        category,
+        description,
+        operator: currentUser?.email || "admin@offbyone.demo",
+        status: "SUCCESS",
+      }
+      setAuditLogs((prev) => [newEntry, ...prev])
+    },
+    [currentUser?.email]
+  )
+
   // ==================== CASCADING CONTEXT FILTER STATE ====================
-  const [selectedUserId, setSelectedUserId] = React.useState<string>("")
-  const [selectedDocumentId, setSelectedDocumentId] = React.useState<string>("")
-  const [selectedNodeIdScope, setSelectedNodeIdScope] = React.useState<string>("")
+  const [selectedUserId, setSelectedUserId] = React.useState<string>(() => urlUser || "")
+  const [selectedDocumentId, setSelectedDocumentId] = React.useState<string>(() => urlDoc || "")
+  const [selectedNodeIdScope, setSelectedNodeIdScope] = React.useState<string>(() => urlNode || "")
 
   // Relational context lists
   const [usersList, setUsersList] = React.useState<any[]>([])
@@ -176,7 +271,25 @@ export default function AdminPage() {
   const [inspectorResult, setInspectorResult] = React.useState<any>(null)
 
   // Tab 1 (Database Explorer) state
-  const [selectedTable, setSelectedTable] = React.useState<string>("roadmap_nodes")
+  const [selectedTable, setSelectedTable] = React.useState<string>(() => urlTable || "roadmap_nodes")
+
+  // URL State Synchronization: keeps activeTab, selectedTable, doc, node, user in sync with URL
+  React.useEffect(() => {
+    const params = new URLSearchParams(searchParams.toString())
+    if (activeTab) params.set("section", activeTab)
+    if (selectedTable) params.set("table", selectedTable)
+    if (selectedDocumentId) params.set("doc", selectedDocumentId)
+    else params.delete("doc")
+    if (selectedNodeIdScope) params.set("node", selectedNodeIdScope)
+    else params.delete("node")
+    if (selectedUserId) params.set("user", selectedUserId)
+    else params.delete("user")
+
+    const nextQuery = params.toString()
+    if (nextQuery !== searchParams.toString()) {
+      router.replace(`${pathname}?${nextQuery}`, { scroll: false })
+    }
+  }, [activeTab, selectedTable, selectedDocumentId, selectedNodeIdScope, selectedUserId, pathname, router, searchParams])
   const [tableRows, setTableRows] = React.useState<any[]>([])
   const [isLoadingTable, setIsLoadingTable] = React.useState<boolean>(false)
   const [tableSearch, setTableSearch] = React.useState<string>("")
@@ -566,6 +679,14 @@ export default function AdminPage() {
     }
   }, [isInitializing, isAuthenticated, hasAccess, router])
 
+  // Tự động reset trạng thái chuyển role khi unmount khỏi trang /admin
+  React.useEffect(() => {
+    return () => {
+      setIsSwitchingRole?.(false)
+      setIsSwitchingAccount(false)
+    }
+  }, [setIsSwitchingRole])
+
   // ==================== PEDAGOGICAL INSIGHTS METRICS ====================
   const pedagogicalMetrics = React.useMemo(() => {
     const totalUsers = usersList.length
@@ -671,13 +792,15 @@ export default function AdminPage() {
 
   const handleSwitchToStudent = async () => {
     setIsSwitchingAccount(true)
+    setIsSwitchingRole?.(true)
     try {
       showToast("Switching session to student@offbyone.demo...")
       await login("student@offbyone.demo", "Demo1234")
-      window.location.href = "/roadmap"
+      router.replace("/roadmap")
     } catch (err: any) {
       showToast(`Failed to switch: ${err?.message || "Error"}`)
       setIsSwitchingAccount(false)
+      setIsSwitchingRole?.(false)
     }
   }
 
@@ -1150,43 +1273,73 @@ export default function AdminPage() {
     setJsonErrors({})
   }
 
-  // ==================== 403 ACCESS DENIED GUARD (ĐẶT SAU TẤT CẢ CÁC HOOKS) ====================
-  if (!isInitializing && (!isAuthenticated || !hasAccess)) {
+  // ==================== 1. TRANSITION / SWITCHING ROLE SCREEN ====================
+  // Khi đang chuyển đổi phiên sang Student hoặc đang load auth, giữ màn hình chuyển cảnh mượt thay vì nháy 403
+  if (isInitializing || isSwitchingAccount || isSwitchingRole || isAuthLoading) {
     return (
       <div className="flex h-screen w-screen flex-col items-center justify-center bg-[#16161e] p-6 text-center text-[#c0caf5]">
-        <div className="mx-auto flex size-16 items-center justify-center rounded-2xl border border-red-500/40 bg-red-500/10 text-red-400 shadow-2xl">
-          <ShieldAlert className="size-8" />
+        <div className="mx-auto flex size-14 items-center justify-center rounded-2xl border border-blue-500/40 bg-blue-500/10 text-blue-400 shadow-2xl">
+          <Loader2 className="size-7 animate-spin text-blue-400" />
         </div>
-        <h1 className="mt-5 text-2xl font-bold tracking-tight text-white">
-          403 Access Denied
-        </h1>
-        <p className="mt-2 text-sm text-[#7aa2f7] font-semibold">
-          Admin or Tutor Privileges Required
+        <h2 className="mt-4 text-lg font-bold text-white">
+          {isSwitchingAccount || isSwitchingRole
+            ? "Switching to Student Mode..."
+            : "Authenticating clearance..."}
+        </h2>
+        <p className="mt-1 text-xs font-mono text-[#7aa2f7]">
+          {isSwitchingAccount || isSwitchingRole
+            ? "Redirecting session to Learning Roadmap (/roadmap)..."
+            : "Verifying administrative privileges..."}
         </p>
-        <p className="mt-2 max-w-md text-xs leading-relaxed text-[#565f89]">
-          Your current session ({currentUser?.email || "anonymous"}) does not have
-          administrative clearance. Only verified Tutors and Admins can access
-          the Database & Content Console.
-        </p>
-        <div className="mt-6 flex items-center gap-3">
-          <Link
-            href="/roadmap"
-            className="flex items-center gap-2 rounded-lg bg-[#7aa2f7] px-4 py-2 text-xs font-semibold text-[#16161e] transition-transform hover:scale-105"
-          >
-            <ArrowLeft className="size-4" />
-            <span>Return to Roadmap</span>
-          </Link>
-          <button
-            onClick={() => {
-              logout()
-              router.push("/auth")
-            }}
-            className="rounded-lg border border-[#292e42] bg-[#1a1b26] px-4 py-2 text-xs font-semibold text-[#c0caf5] hover:bg-[#24283b]"
-          >
-            Switch Account
-          </button>
-        </div>
       </div>
+    )
+  }
+
+  // ==================== 2. STUDENT REDIRECT SCREEN ====================
+  // Nếu phiên đã là student (đang được router.replace('/roadmap') chuyển đi)
+  if (isAuthenticated && !hasAccess && currentUser?.role === "student") {
+    return (
+      <div className="flex h-screen w-screen flex-col items-center justify-center bg-[#16161e] p-6 text-center text-[#c0caf5]">
+        <div className="mx-auto flex size-14 items-center justify-center rounded-2xl border border-blue-500/40 bg-blue-500/10 text-blue-400 shadow-2xl">
+          <Loader2 className="size-7 animate-spin text-blue-400" />
+        </div>
+        <h2 className="mt-4 text-lg font-bold text-white">
+          Redirecting to Student Roadmap...
+        </h2>
+        <p className="mt-1 text-xs font-mono text-[#7aa2f7]">
+          Navigating to /roadmap...
+        </p>
+      </div>
+    )
+  }
+
+  // ==================== 3. 403 ACCESS DENIED GUARD (ĐẶT SAU TẤT CẢ CÁC HOOKS) ====================
+  if (!isAuthenticated || !hasAccess) {
+    return (
+      <SystemErrorView
+        code="403"
+        tag="ERR_403 // INSUFFICIENT_PRIVILEGES"
+        title="Access Denied"
+        description="Your current account does not have Admin or Tutor clearance to access this console."
+        technicalDetail={
+          currentUser?.email
+            ? `Active session: ${currentUser.email} (Role: ${currentUser.role || "unknown"})`
+            : "No authenticated session detected"
+        }
+        primaryAction={{
+          label: "Return to Roadmap",
+          href: "/roadmap",
+          iconName: "compass",
+        }}
+        secondaryAction={{
+          label: "Switch Account",
+          onClick: () => {
+            logout()
+            router.push("/?auth=login")
+          },
+          iconName: "users",
+        }}
+      />
     )
   }
 
@@ -1200,130 +1353,26 @@ export default function AdminPage() {
         </div>
       )}
 
-      {/* ==================== LEFT SIDEBAR ==================== */}
-      <aside className="flex w-64 shrink-0 flex-col border-r border-[#24283b] bg-[#1a1b26]/90">
-        {/* Brand Header */}
-        <div className="flex h-14 shrink-0 items-center justify-between border-b border-[#24283b] px-4">
-          <BrandLogo size="sm" priority />
-          <span className="flex items-center gap-1 rounded-full border border-[#bb9af7]/40 bg-[#bb9af7]/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#bb9af7]">
-            <Shield className="size-3" />
-            CONSOLE
-          </span>
-        </div>
-
-        {/* Top Action Button: Switch to Student Demo (Admin) or Back to Roadmap (Tutor) */}
-        <div className="p-3">
-          {currentUser?.role === "admin" ? (
-            <button
-              type="button"
-              onClick={handleSwitchToStudent}
-              disabled={isSwitchingAccount}
-              className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#7aa2f7]/50 bg-[#7aa2f7]/15 px-3 py-2 text-xs font-semibold text-[#7aa2f7] transition-all hover:border-[#7aa2f7] hover:bg-[#7aa2f7]/25 shadow-sm disabled:opacity-50"
-              title="Switch session to student@offbyone.demo and open Roadmap"
-            >
-              {isSwitchingAccount ? (
-                <Loader2 className="size-3.5 animate-spin" />
-              ) : (
-                <UserCheck className="size-3.5 text-[#7aa2f7]" />
-              )}
-              <span>Switch to Student Demo</span>
-            </button>
-          ) : (
-            <Link
-              href="/roadmap"
-              className="flex w-full items-center gap-2 rounded-lg border border-[#292e42] bg-[#16161e] px-3 py-2 text-xs font-semibold text-[#7aa2f7] transition-colors hover:border-[#7aa2f7]/50 hover:bg-[#7aa2f7]/10"
-            >
-              <ArrowLeft className="size-3.5" />
-              <span>Back to Roadmap</span>
-            </Link>
-          )}
-        </div>
-
-        {/* Navigation Tabs */}
-        <nav className="flex-1 space-y-1 px-3">
-          <button
-            onClick={() => setActiveTab("database")}
-            className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-xs font-medium transition-all ${
-              activeTab === "database"
-                ? "border border-[#7aa2f7]/40 bg-[#7aa2f7]/15 text-[#7aa2f7] font-bold shadow-sm"
-                : "text-[#565f89] hover:bg-[#24283b]/60 hover:text-[#c0caf5]"
-            }`}
-          >
-            <Database className="size-4" />
-            <span>Database Explorer</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab("curriculum")}
-            className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-xs font-medium transition-all ${
-              activeTab === "curriculum"
-                ? "border border-[#bb9af7]/40 bg-[#bb9af7]/15 text-[#bb9af7] font-bold shadow-sm"
-                : "text-[#565f89] hover:bg-[#24283b]/60 hover:text-[#c0caf5]"
-            }`}
-          >
-            <Layers className="size-4" />
-            <span>Curriculum Builder</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab("users")}
-            className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-xs font-medium transition-all ${
-              activeTab === "users"
-                ? "border border-[#7dcfff]/40 bg-[#7dcfff]/15 text-[#7dcfff] font-bold shadow-sm"
-                : "text-[#565f89] hover:bg-[#24283b]/60 hover:text-[#c0caf5]"
-            }`}
-          >
-            <Users className="size-4" />
-            <span>User & Progress Control</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab("submissions")}
-            className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-xs font-medium transition-all ${
-              activeTab === "submissions"
-                ? "border border-[#9ece6a]/40 bg-[#9ece6a]/15 text-[#9ece6a] font-bold shadow-sm"
-                : "text-[#565f89] hover:bg-[#24283b]/60 hover:text-[#c0caf5]"
-            }`}
-          >
-            <Terminal className="size-4" />
-            <span>Submissions Monitor</span>
-          </button>
-        </nav>
-
-        {/* Footer Info & Logout */}
-        <div className="border-t border-[#24283b] p-3 space-y-2.5">
-          <div className="flex items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="relative flex size-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-tr from-[#6366f1] via-[#8b5cf6] to-[#d946ef] text-white shadow-[0_0_12px_rgba(168,85,247,0.4)] ring-2 ring-purple-400/50">
-                <ShieldCheck className="size-4.5 text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.6)]" />
-                <span className="absolute -bottom-0.5 -right-0.5 size-2 rounded-full bg-emerald-400 ring-1.5 ring-[#1a1b26]" />
-              </div>
-              <div className="min-w-0">
-                <div className="truncate text-xs font-bold text-white">
-                  {currentUser?.fullName || "System Admin"}
-                </div>
-                <div className="text-[10px] font-semibold text-[#bb9af7] uppercase tracking-wider flex items-center gap-1">
-                  <span className="size-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                  {currentUser?.role || "admin"}
-                </div>
-              </div>
-            </div>
-            <ThemeToggleButton />
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              logout()
-              router.push("/auth")
-            }}
-            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-400 transition-colors hover:border-rose-500/60 hover:bg-rose-500/20"
-          >
-            <LogOut className="size-3.5" />
-            <span>Log Out</span>
-          </button>
-        </div>
-      </aside>
+      {/* ==================== LEFT SIDEBAR (8 MODULES) ==================== */}
+      <AdminSidebar
+        activeSection={
+          activeTab === "curriculum"
+            ? "content"
+            : activeTab === "submissions"
+            ? "analytics"
+            : activeTab === "explorer"
+            ? "database"
+            : (activeTab as AdminSection)
+        }
+        onSelectSection={(sec) => setActiveTab(sec as AdminTab)}
+        currentUser={currentUser}
+        onSwitchToStudent={handleSwitchToStudent}
+        isSwitchingAccount={isSwitchingAccount}
+        onLogout={() => {
+          logout()
+          router.push("/?auth=login")
+        }}
+      />
 
       {/* ==================== MAIN CONTENT AREA ==================== */}
       <main className="flex flex-1 flex-col overflow-hidden bg-[#16161e]">
@@ -1331,9 +1380,14 @@ export default function AdminPage() {
         <header className="flex h-14 shrink-0 items-center justify-between border-b border-[#24283b] bg-[#1a1b26] px-6">
           <div className="flex items-center gap-3">
             <h1 className="text-sm font-bold text-white tracking-wide uppercase">
-              {activeTab === "database" && "Direct Supabase Database Explorer"}
-              {activeTab === "curriculum" && "Curriculum & Task Visual Builder"}
+              {activeTab === "dashboard" && "Platform Executive Dashboard"}
+              {activeTab === "analytics" && "Learning & Submission Analytics"}
               {activeTab === "users" && "User Roles & Demo Progress Controller"}
+              {(activeTab === "content" || activeTab === "curriculum") && "Curriculum & Task Visual Builder"}
+              {(activeTab === "database" || activeTab === "explorer") && "Direct Supabase Database Explorer"}
+              {activeTab === "ai" && "Socratic AI Engine & Guardrails Management"}
+              {activeTab === "feedback" && "Student Feedback & Bug Reports"}
+              {activeTab === "settings" && "System Settings & Audit Logs"}
               {activeTab === "submissions" && "Real-time Code Submissions & Judge Logs"}
             </h1>
             <span
@@ -1470,79 +1524,121 @@ export default function AdminPage() {
           </div>
         </header>
 
-        {/* ==================== TAB 1: DATABASE EXPLORER ==================== */}
-        {activeTab === "database" && (
-          <div className="flex flex-1 flex-col overflow-hidden p-5 space-y-3">
-            {/* 1. COMPACT TELEMETRY RIBBON (HEIGHT ~40PX) */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 shrink-0">
-              {/* KPI 1: Users & Active Students */}
-              <div className="flex items-center justify-between gap-2 rounded-lg border border-[#292e42] bg-[#1a1b26] px-3.5 py-2 shadow-sm">
-                <div className="flex items-center gap-2 min-w-0">
-                  <Users className="size-4 shrink-0 text-[#7dcfff]" />
-                  <span className="text-[11px] font-semibold text-[#565f89] uppercase tracking-wider truncate">
-                    Learners
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="font-mono text-xs font-bold text-white">{pedagogicalMetrics.totalUsers}</span>
-                  <span className="rounded bg-[#7dcfff]/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#7dcfff] border border-[#7dcfff]/30">
-                    {pedagogicalMetrics.engagementRate}% Active
-                  </span>
-                </div>
-              </div>
+        {/* ==================== MODULE 1: DASHBOARD ==================== */}
+        {activeTab === "dashboard" && (
+          <div className="flex-1 overflow-y-auto p-6 bg-[#0b0d14]">
+            <DashboardModule
+              usersCount={pedagogicalMetrics.totalUsers}
+              documentsCount={pedagogicalMetrics.totalDocs}
+              nodesCount={pedagogicalMetrics.totalNodes}
+              studentsList={usersList}
+              selectedStudentId={selectedUserId}
+              onSelectStudentId={(id) => setSelectedUserId(id)}
+              onApplyPreset={(presetId) => {
+                if (presetId === "preset-empty") handleApplyDemoPresetAction("empty")
+                else if (presetId === "preset-mid") handleApplyDemoPresetAction("mid_course")
+                else if (presetId === "preset-mastered") handleApplyDemoPresetAction("mastery")
+              }}
+              isApplyingPreset={isApplyingPreset}
+              onExportSnapshot={handleOpenRawInspector}
+              onRestoreSeed={handleRestoreSeedsAction}
+              onNavigateSection={(sec) => setActiveTab(sec)}
+            />
+          </div>
+        )}
 
-              {/* KPI 2: Indexed RAG Syllabi & Total Nodes */}
-              <div className="flex items-center justify-between gap-2 rounded-lg border border-[#292e42] bg-[#1a1b26] px-3.5 py-2 shadow-sm">
-                <div className="flex items-center gap-2 min-w-0">
-                  <BookOpen className="size-4 shrink-0 text-[#bb9af7]" />
-                  <span className="text-[11px] font-semibold text-[#565f89] uppercase tracking-wider truncate">
-                    Syllabi & Nodes
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="font-mono text-xs font-bold text-white">{pedagogicalMetrics.totalDocs}</span>
-                  <span className="text-xs text-[#565f89]">/</span>
-                  <span className="font-mono text-xs font-bold text-[#bb9af7]">{pedagogicalMetrics.totalNodes}</span>
-                </div>
-              </div>
+        {/* ==================== MODULE 2: ANALYTICS ==================== */}
+        {activeTab === "analytics" && (
+          <div className="flex-1 overflow-y-auto p-6 bg-[#0b0d14]">
+            <AnalyticsModule submissionsList={tableRows || []} />
+          </div>
+        )}
 
-              {/* KPI 3: Code Submission Pass Rate */}
-              <div className="flex items-center justify-between gap-2 rounded-lg border border-[#292e42] bg-[#1a1b26] px-3.5 py-2 shadow-sm">
-                <div className="flex items-center gap-2 min-w-0">
-                  <CheckCircle2 className="size-4 shrink-0 text-emerald-400" />
-                  <span className="text-[11px] font-semibold text-[#565f89] uppercase tracking-wider truncate">
-                    C++ Pass Rate
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="font-mono text-xs font-bold text-emerald-400">{pedagogicalMetrics.passRate}%</span>
-                  <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-400 border border-emerald-500/30">
-                    {pedagogicalMetrics.passedSubs}/{pedagogicalMetrics.totalSubs}
-                  </span>
-                </div>
-              </div>
+        {/* ==================== MODULE 6: AI MANAGEMENT ==================== */}
+        {activeTab === "ai" && (
+          <div className="flex-1 overflow-y-auto p-6 bg-[#0b0d14]">
+            <AIModule onShowToast={showToast} />
+          </div>
+        )}
 
-              {/* KPI 4: Top Bottleneck Topic */}
-              <div className="flex items-center justify-between gap-2 rounded-lg border border-[#292e42] bg-[#1a1b26] px-3.5 py-2 shadow-sm">
-                <div className="flex items-center gap-2 min-w-0">
-                  <ShieldAlert className="size-4 shrink-0 text-red-400" />
-                  <span className="text-[11px] font-semibold text-[#565f89] uppercase tracking-wider truncate">
-                    Bottleneck
+        {/* ==================== MODULE 7: FEEDBACK & REPORTS ==================== */}
+        {activeTab === "feedback" && (
+          <div className="flex-1 overflow-y-auto p-6 bg-[#0b0d14]">
+            <FeedbackModule
+              onJumpToNode={(nodeId) => {
+                setActiveTab("content")
+                setCurriculumNodeId(nodeId)
+                showToast(`Jumped to Node: ${nodeId}`)
+              }}
+              onShowToast={showToast}
+            />
+          </div>
+        )}
+
+        {/* ==================== MODULE 8: SYSTEM SETTINGS & AUDIT LOGS ==================== */}
+        {activeTab === "settings" && (
+          <div className="flex-1 overflow-y-auto p-6 bg-[#0b0d14]">
+            <SettingsModule
+              auditLogs={auditLogs}
+              onClearLogs={() => setAuditLogs([])}
+              onRestoreSeed={handleRestoreSeedsAction}
+              onClearCache={() => {
+                if (typeof window !== "undefined") {
+                  window.sessionStorage.clear()
+                }
+                showToast("Cleared browser session cache.")
+              }}
+              onShowToast={showToast}
+            />
+          </div>
+        )}
+
+        {/* ==================== MODULE 5: DATABASE EXPLORER ==================== */}
+        {(activeTab === "database" || activeTab === "explorer") && (
+          <div className="flex flex-1 flex-col overflow-hidden p-6 space-y-4 bg-[#0b0d14]">
+            {/* Unified Page Header */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#1e2433] pb-4 shrink-0">
+              <div>
+                <h1 className="text-xl font-bold tracking-tight text-slate-100 flex items-center gap-2">
+                  <span>Supabase Database Explorer</span>
+                  <span className="rounded-full bg-blue-500/10 px-2 py-0.5 text-[11px] font-semibold text-blue-400 border border-blue-500/20 font-mono">
+                    6 Live Tables
                   </span>
-                </div>
-                <span
-                  className="font-mono text-xs font-bold text-red-300 truncate max-w-[130px]"
-                  title={pedagogicalMetrics.bottleneckNode ? `${pedagogicalMetrics.bottleneckNode.label} (${pedagogicalMetrics.bottleneckNode.errorType})` : "All Passing"}
+                </h1>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Direct inspection and CRUD operations across all 6 relational & JSONB tables.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    loadTableData(selectedTable)
+                    loadRelationalContext()
+                    showToast(`Refreshed ${selectedTable} data`)
+                  }}
+                  className="flex items-center gap-1.5 rounded-lg border border-[#23293b] bg-[#141824] px-3 py-1.5 text-xs font-semibold text-slate-300 hover:border-slate-600 hover:bg-[#1a2030] transition-colors shadow-sm"
+                  title="Refresh table rows from Supabase"
                 >
-                  {pedagogicalMetrics.bottleneckNode ? pedagogicalMetrics.bottleneckNode.label : "0 Errors"}
-                </span>
+                  <RefreshCw className={`size-3.5 text-blue-400 ${isLoadingTable ? "animate-spin" : ""}`} />
+                  <span>Refresh Data</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenNewRecord}
+                  className="flex items-center gap-1.5 rounded-lg border border-blue-500/40 bg-blue-500/15 px-3 py-1.5 text-xs font-semibold text-blue-300 hover:bg-blue-500/25 transition-all shadow-sm"
+                  title="Create new record in current table"
+                >
+                  <Plus className="size-3.5" />
+                  <span>New Record</span>
+                </button>
               </div>
             </div>
 
-            {/* 2. UNIFIED TABLE CONTAINER (TABLE TABS + COMPACT SCOPE FILTER + DATA GRID) */}
-            <div className="rounded-xl border border-[#292e42] bg-[#1a1b26]/60 flex-1 flex flex-col min-h-0 overflow-hidden shadow-lg">
+            {/* UNIFIED TABLE CONTAINER (TABLE TABS + COMPACT SCOPE FILTER + DATA GRID) */}
+            <div className="rounded-xl border border-[#1e2433] bg-[#121520] flex-1 flex flex-col min-h-0 overflow-hidden shadow-sm">
               {/* Tầng 1: Table Segmented Tabs & Search Bar */}
-              <div className="border-b border-[#292e42] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 bg-[#1a1b26] shrink-0">
+              <div className="border-b border-[#1e2433] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 bg-[#0d0f17] shrink-0">
                 <div className="flex flex-wrap items-center gap-1.5">
                   {SUPPORTED_TABLES.map((tbl) => {
                     let count = 0
@@ -1559,15 +1655,15 @@ export default function AdminPage() {
                         onClick={() => setSelectedTable(tbl)}
                         className={`rounded-lg px-2.5 py-1 font-mono text-xs font-semibold transition-all flex items-center gap-1.5 ${
                           selectedTable === tbl
-                            ? "border border-[#7aa2f7] bg-[#7aa2f7] text-[#16161e] shadow-sm font-bold"
-                            : "border border-[#292e42] bg-[#16161e] text-[#7aa2f7] hover:bg-[#24283b] hover:text-white"
+                            ? "border border-blue-500/40 bg-blue-500/15 text-blue-300 font-bold shadow-sm"
+                            : "border border-[#23293b] bg-[#141824] text-slate-400 hover:border-slate-600 hover:text-slate-200 hover:bg-[#1a2030]"
                         }`}
                       >
                         <span>{tbl}</span>
                         {count > 0 && (
                           <span
                             className={`rounded px-1 text-[10px] ${
-                              selectedTable === tbl ? "bg-[#16161e]/20 text-[#16161e]" : "bg-[#24283b] text-[#565f89]"
+                              selectedTable === tbl ? "bg-blue-500/20 text-blue-300" : "bg-[#1e2433] text-slate-500"
                             }`}
                           >
                             {count}
@@ -1579,28 +1675,28 @@ export default function AdminPage() {
                 </div>
 
                 <div className="relative w-56 shrink-0">
-                  <Search className="absolute left-2.5 top-2.5 size-3.5 text-[#565f89]" />
+                  <Search className="absolute left-2.5 top-2.5 size-3.5 text-slate-500" />
                   <input
                     type="text"
                     value={tableSearch}
                     onChange={(e) => setTableSearch(e.target.value)}
                     placeholder="Search in table..."
-                    className="w-full rounded-lg border border-[#292e42] bg-[#16161e] py-1.5 pr-3 pl-8 text-xs text-white placeholder:text-[#565f89] focus:border-[#7aa2f7] focus:outline-none"
+                    className="w-full rounded-lg border border-[#23293b] bg-[#121520] py-1.5 pr-3 pl-8 text-xs text-slate-200 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
                   />
                 </div>
               </div>
 
               {/* Tầng 2: Compact Scope Filter Bar (All on Single Row) */}
-              <div className="border-b border-[#292e42] px-4 py-2 bg-[#16161e]/60 flex flex-wrap items-center justify-between gap-3 shrink-0">
+              <div className="border-b border-[#1e2433] px-4 py-2 bg-[#121520] flex flex-wrap items-center justify-between gap-3 shrink-0">
                 <div className="flex flex-wrap items-center gap-3">
                   {/* Dropdown 1: User Scope */}
                   <div className="flex items-center gap-1.5">
-                    <User className="size-3.5 text-[#7dcfff]" />
-                    <span className="text-[11px] font-semibold text-[#565f89]">User:</span>
+                    <User className="size-3.5 text-blue-400" />
+                    <span className="text-[11px] font-semibold text-slate-400">User:</span>
                     <select
                       value={selectedUserId}
                       onChange={(e) => setSelectedUserId(e.target.value)}
-                      className="h-7 rounded-md border border-[#292e42] bg-[#16161e] px-2 text-xs font-semibold text-white focus:border-[#7dcfff] focus:outline-none max-w-[190px] truncate"
+                      className="h-7 rounded-lg border border-[#23293b] bg-[#0d0f17] px-2 text-xs font-semibold text-slate-200 focus:border-blue-500 focus:outline-none max-w-[190px] truncate"
                     >
                       <option value="">All Users ({usersList.length})</option>
                       {usersList.map((u) => (
@@ -1611,19 +1707,19 @@ export default function AdminPage() {
                     </select>
                   </div>
 
-                  <div className="h-3.5 w-px bg-[#292e42]" />
+                  <div className="h-3.5 w-px bg-[#1e2433]" />
 
                   {/* Dropdown 2: Document Scope */}
                   <div className="flex items-center gap-1.5">
-                    <FileText className="size-3.5 text-[#bb9af7]" />
-                    <span className="text-[11px] font-semibold text-[#565f89]">Doc:</span>
+                    <FileText className="size-3.5 text-purple-400" />
+                    <span className="text-[11px] font-semibold text-slate-400">Doc:</span>
                     <select
                       value={selectedDocumentId}
                       onChange={(e) => {
                         setSelectedDocumentId(e.target.value)
                         setSelectedNodeIdScope("")
                       }}
-                      className="h-7 rounded-md border border-[#292e42] bg-[#16161e] px-2 text-xs font-semibold text-white focus:border-[#bb9af7] focus:outline-none max-w-[210px] truncate"
+                      className="h-7 rounded-lg border border-[#23293b] bg-[#0d0f17] px-2 text-xs font-semibold text-slate-200 focus:border-purple-500 focus:outline-none max-w-[210px] truncate"
                     >
                       <option value="">All Docs ({documentsList.length})</option>
                       {documentsList.map((d) => {
@@ -1644,16 +1740,16 @@ export default function AdminPage() {
                     </select>
                   </div>
 
-                  <div className="h-3.5 w-px bg-[#292e42]" />
+                  <div className="h-3.5 w-px bg-[#1e2433]" />
 
                   {/* Dropdown 3: Node Scope */}
                   <div className="flex items-center gap-1.5">
-                    <Layers className="size-3.5 text-[#7aa2f7]" />
-                    <span className="text-[11px] font-semibold text-[#565f89]">Node:</span>
+                    <Layers className="size-3.5 text-blue-400" />
+                    <span className="text-[11px] font-semibold text-slate-400">Node:</span>
                     <select
                       value={selectedNodeIdScope}
                       onChange={(e) => setSelectedNodeIdScope(e.target.value)}
-                      className="h-7 rounded-md border border-[#292e42] bg-[#16161e] px-2 text-xs font-semibold text-white focus:border-[#7aa2f7] focus:outline-none max-w-[190px] truncate"
+                      className="h-7 rounded-lg border border-[#23293b] bg-[#0d0f17] px-2 text-xs font-semibold text-slate-200 focus:border-blue-500 focus:outline-none max-w-[190px] truncate"
                     >
                       <option value="">All Nodes ({availableNodesForDropdown.length})</option>
                       {availableNodesForDropdown.map((n) => (
@@ -1674,7 +1770,7 @@ export default function AdminPage() {
                       setSelectedNodeIdScope("")
                       showToast("Context filters cleared.")
                     }}
-                    className="flex items-center gap-1 rounded-md bg-[#24283b] h-7 px-2.5 text-xs font-semibold text-red-300 hover:bg-red-500/20 transition-colors border border-red-500/30 shrink-0"
+                    className="flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 h-7 px-2.5 text-xs font-semibold text-rose-300 hover:bg-rose-500/20 transition-all shrink-0"
                     title="Clear Active Filters"
                   >
                     <X className="size-3" />
@@ -1709,7 +1805,7 @@ export default function AdminPage() {
                 </div>
               ) : (
                 <table className="w-full text-left text-xs">
-                  <thead className="sticky top-0 z-10 border-b border-[#292e42] bg-[#16161e] font-mono text-[11px] font-semibold text-[#7aa2f7] uppercase tracking-wider">
+                  <thead className="sticky top-0 z-10 border-b border-[#1e2433] bg-[#0d0f17] font-mono text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
                     <tr>
                       <th className="px-4 py-3">ID</th>
 
@@ -1930,7 +2026,7 @@ export default function AdminPage() {
                               ))}
 
                           {/* ==================== ACTIONS COLUMN WITH 1-CLICK DRILL-DOWN ==================== */}
-                          <td className="px-4 py-2 text-right whitespace-nowrap space-x-1.5">
+                          <td className="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
                             {/* 1-Click Drill-down from Users table */}
                             {selectedTable === "users" && (
                               <button
@@ -1939,7 +2035,7 @@ export default function AdminPage() {
                                   setSelectedTable("knowledge_documents")
                                   showToast(`Scoped to documents of user: ${row.email}`)
                                 }}
-                                className="inline-flex items-center gap-1 rounded-md bg-[#7dcfff]/10 h-7 px-2.5 text-xs font-medium text-[#7dcfff] hover:bg-[#7dcfff]/20 border border-[#7dcfff]/30 mr-1 transition-colors"
+                                className="inline-flex items-center gap-1 rounded-lg border border-blue-500/30 bg-blue-500/10 h-7 px-2.5 text-xs font-semibold text-blue-300 hover:bg-blue-500/20 mr-1 transition-colors shadow-sm"
                               >
                                 <span>Filter by User</span>
                                 <ArrowRight className="size-3" />
@@ -1954,7 +2050,7 @@ export default function AdminPage() {
                                   setSelectedTable("roadmap_nodes")
                                   showToast(`Scoped to roadmap of: ${row.file_name || row.title}`)
                                 }}
-                                className="inline-flex items-center gap-1 rounded-md bg-cyan/10 h-7 px-2.5 text-xs font-medium text-cyan hover:bg-cyan/20 border border-cyan/30 mr-1 transition-colors"
+                                className="inline-flex items-center gap-1 rounded-lg border border-purple-500/30 bg-purple-500/10 h-7 px-2.5 text-xs font-semibold text-purple-300 hover:bg-purple-500/20 mr-1 transition-colors shadow-sm"
                               >
                                 <span>View Roadmap ({typeof row.linked_nodes_count === "number" ? row.linked_nodes_count : (parseInt(String(row.linked_nodes_count)) || 10)})</span>
                                 <ArrowRight className="size-3" />
@@ -1970,7 +2066,7 @@ export default function AdminPage() {
                                   setSelectedTable("tasks")
                                   showToast(`Scoped to tasks of: ${row.label}`)
                                 }}
-                                className="inline-flex items-center gap-1 rounded-md bg-[#bb9af7]/10 h-7 px-2.5 text-xs font-medium text-[#bb9af7] hover:bg-[#bb9af7]/20 border border-[#bb9af7]/30 mr-1 transition-colors"
+                                className="inline-flex items-center gap-1 rounded-lg border border-purple-500/30 bg-purple-500/10 h-7 px-2.5 text-xs font-semibold text-purple-300 hover:bg-purple-500/20 mr-1 transition-colors shadow-sm"
                               >
                                 <span>View Tasks (3)</span>
                                 <ArrowRight className="size-3" />
@@ -2017,7 +2113,7 @@ export default function AdminPage() {
                                 setJsonErrors({})
                                 setDrawerTab("visual")
                               }}
-                              className="inline-flex items-center gap-1 rounded-md bg-[#7aa2f7]/10 h-7 px-2.5 text-xs font-medium text-[#7aa2f7] hover:bg-[#7aa2f7]/20 border border-[#7aa2f7]/30 transition-colors"
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#23293b] bg-[#141824] h-7 px-2.5 text-xs font-semibold text-slate-300 hover:border-slate-500 hover:bg-[#1a2030] transition-colors shadow-sm"
                             >
                               <Edit2 className="size-3" />
                               <span>Edit</span>
@@ -2026,7 +2122,7 @@ export default function AdminPage() {
                             {/* Delete Button */}
                             <button
                               onClick={() => handleDeleteRow(row.id)}
-                              className="inline-flex items-center gap-1 rounded-md bg-red-500/10 h-7 px-2.5 text-xs font-medium text-red-400 hover:bg-red-500/20 border border-red-500/30 transition-colors"
+                              className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 h-7 px-2.5 text-xs font-semibold text-rose-300 hover:bg-rose-500/20 transition-all shadow-sm"
                             >
                               <Trash2 className="size-3" />
                               <span>Delete</span>
@@ -2043,22 +2139,54 @@ export default function AdminPage() {
         </div>
       )}
 
-        {/* ==================== TAB 2: COURSE & LESSON STUDIO (TOKYO NIGHT UNSLOP) ==================== */}
-        {activeTab === "curriculum" && (
-          <div className="flex flex-1 flex-col overflow-y-auto p-5 space-y-5">
+        {/* ==================== MODULE 4: CONTENT MANAGEMENT (CURRICULUM VISUAL BUILDER) ==================== */}
+        {(activeTab === "curriculum" || activeTab === "content") && (
+          <div className="flex flex-1 flex-col overflow-y-auto p-6 space-y-6 bg-[#0b0d14]">
+            {/* Unified Page Header */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#1e2433] pb-4 shrink-0">
+              <div>
+                <h1 className="text-xl font-bold tracking-tight text-slate-100 flex items-center gap-2">
+                  <span>Curriculum & Content Studio</span>
+                  <span className="rounded-full bg-purple-500/10 px-2 py-0.5 text-[11px] font-semibold text-purple-400 border border-purple-500/20 font-mono">
+                    {documentsList.length} Syllabi / {nodesList.length} Nodes
+                  </span>
+                </h1>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Design syllabi, DAG prerequisites, interactive quizzes, and C++ coding labs.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {isCurriculumDirty && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold text-amber-300">
+                    <span className="size-1.5 rounded-full bg-amber-400 animate-pulse" />
+                    Unsaved Changes
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={handleSaveCurriculumStudio}
+                  disabled={isSavingCurriculum || curriculumDagCycle.hasCycle}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-blue-500/40 bg-blue-500/15 px-3.5 py-1.5 text-xs font-semibold text-blue-300 hover:bg-blue-500/25 transition-all shadow-sm disabled:opacity-50"
+                >
+                  {isSavingCurriculum ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
+                  <span>Save to Database</span>
+                </button>
+              </div>
+            </div>
+
             {/* 1. TOP TOOLBAR: Document Scope + Node Selector + Actions */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#24283b] bg-[#1a1b26] p-4 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#1e2433] bg-[#121520] p-4 shadow-sm shrink-0">
               <div className="flex flex-wrap items-center gap-3">
                 {/* Dropdown 1: Syllabus / Document */}
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-[#565f89]">Syllabus / Document:</span>
+                  <span className="text-xs font-semibold text-slate-400">Syllabus / Document:</span>
                   <select
                     value={curriculumDocId}
                     onChange={(e) => {
                       setCurriculumDocId(e.target.value)
                       setIsCurriculumDirty(true)
                     }}
-                    className="rounded-lg border border-[#292e42] bg-[#16161e] px-3 py-1.5 text-xs font-semibold text-[#7aa2f7] focus:border-[#7aa2f7] focus:outline-none"
+                    className="rounded-lg border border-[#23293b] bg-[#0d0f17] px-3 py-1.5 text-xs font-semibold text-purple-300 focus:border-purple-500 focus:outline-none"
                   >
                     {documentsList.map((doc) => (
                       <option key={doc.id} value={doc.id}>
@@ -2070,11 +2198,11 @@ export default function AdminPage() {
 
                 {/* Dropdown 2: Select Node (Scoped to active document) */}
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-[#565f89]">Select Node:</span>
+                  <span className="text-xs font-semibold text-slate-400">Select Node:</span>
                   <select
                     value={curriculumNodeId}
                     onChange={(e) => setCurriculumNodeId(e.target.value)}
-                    className="rounded-lg border border-[#292e42] bg-[#16161e] px-3 py-1.5 text-xs font-semibold text-white focus:border-[#7aa2f7] focus:outline-none"
+                    className="rounded-lg border border-[#23293b] bg-[#0d0f17] px-3 py-1.5 text-xs font-semibold text-slate-200 focus:border-blue-500 focus:outline-none"
                   >
                     {studioDocNodes.map((n) => (
                       <option key={n.id} value={n.id}>
@@ -2088,38 +2216,27 @@ export default function AdminPage() {
                 <button
                   type="button"
                   onClick={() => setIsNewNodeModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#7aa2f7]/40 bg-[#7aa2f7]/10 px-3 py-1.5 text-xs font-semibold text-[#7aa2f7] hover:bg-[#7aa2f7]/20 transition-colors"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#23293b] bg-[#141824] px-3 py-1.5 text-xs font-semibold text-slate-300 hover:border-slate-500 hover:bg-[#1a2030] transition-colors shadow-sm"
                 >
-                  <Plus className="size-3.5" />
+                  <Plus className="size-3.5 text-blue-400" />
                   <span>New Node</span>
-                </button>
-              </div>
-
-              {/* Status Badge & Save Button */}
-              <div className="flex items-center gap-3">
-                {isCurriculumDirty && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/30 bg-amber-400/10 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
-                    <span className="size-1.5 rounded-full bg-amber-400 animate-pulse" />
-                    Unsaved Changes
-                  </span>
-                )}
-                <button
-                  type="button"
-                  onClick={handleSaveCurriculumStudio}
-                  disabled={isSavingCurriculum || curriculumDagCycle.hasCycle}
-                  className="inline-flex items-center gap-2 rounded-lg bg-[#bb9af7] px-4 py-1.5 text-xs font-bold text-[#16161e] shadow-md transition-all hover:bg-[#bb9af7]/90 disabled:opacity-50"
-                >
-                  {isSavingCurriculum ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
-                  <span>Save to Database</span>
                 </button>
               </div>
             </div>
 
             {/* 2. NODE METADATA & VISUAL DAG PREREQUISITES EDITOR */}
-            <div className="rounded-xl border border-[#24283b] bg-[#1a1b26] p-4 space-y-4">
+            <div className="rounded-xl border border-[#1e2433] bg-[#121520] p-5 shadow-sm space-y-4 shrink-0">
+              <div className="flex items-center justify-between border-b border-[#1a1f2c] pb-3">
+                <div className="flex items-center gap-2">
+                  <Layers className="size-4 text-blue-400" />
+                  <h2 className="text-sm font-bold text-slate-200">Node Architecture & DAG Dependency</h2>
+                </div>
+                <span className="text-[11px] font-mono text-slate-500">ID: {curriculumNodeId}</span>
+              </div>
+
               <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
                 <div>
-                  <label className="text-[11px] font-semibold text-[#565f89]">Node Label</label>
+                  <label className="text-[11px] font-semibold text-slate-400">Node Label</label>
                   <input
                     type="text"
                     value={nodeMeta.label}
@@ -2127,11 +2244,11 @@ export default function AdminPage() {
                       setNodeMeta({ ...nodeMeta, label: e.target.value })
                       setIsCurriculumDirty(true)
                     }}
-                    className="mt-1 w-full rounded border border-[#292e42] bg-[#16161e] px-2.5 py-1.5 text-xs text-white focus:border-[#7aa2f7] focus:outline-none"
+                    className="mt-1 w-full rounded-lg border border-[#23293b] bg-[#0d0f17] px-3 py-1.5 text-xs text-slate-200 focus:border-blue-500 focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="text-[11px] font-semibold text-[#565f89]">Short Code</label>
+                  <label className="text-[11px] font-semibold text-slate-400">Short Code</label>
                   <input
                     type="text"
                     value={nodeMeta.shortCode}
@@ -2139,11 +2256,11 @@ export default function AdminPage() {
                       setNodeMeta({ ...nodeMeta, shortCode: e.target.value })
                       setIsCurriculumDirty(true)
                     }}
-                    className="mt-1 w-full rounded border border-[#292e42] bg-[#16161e] px-2.5 py-1.5 text-xs text-white focus:border-[#7aa2f7] focus:outline-none"
+                    className="mt-1 w-full rounded-lg border border-[#23293b] bg-[#0d0f17] px-3 py-1.5 text-xs text-slate-200 focus:border-blue-500 focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="text-[11px] font-semibold text-[#565f89]">Target Complexity</label>
+                  <label className="text-[11px] font-semibold text-slate-400">Target Complexity</label>
                   <input
                     type="text"
                     value={nodeMeta.targetComplexity}
@@ -2151,11 +2268,11 @@ export default function AdminPage() {
                       setNodeMeta({ ...nodeMeta, targetComplexity: e.target.value })
                       setIsCurriculumDirty(true)
                     }}
-                    className="mt-1 w-full rounded border border-[#292e42] bg-[#16161e] px-2.5 py-1.5 text-xs font-mono text-[#7aa2f7] focus:border-[#7aa2f7] focus:outline-none"
+                    className="mt-1 w-full rounded-lg border border-[#23293b] bg-[#0d0f17] px-3 py-1.5 text-xs font-mono text-blue-400 focus:border-blue-500 focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="text-[11px] font-semibold text-[#565f89]">Slide PDF Reference</label>
+                  <label className="text-[11px] font-semibold text-slate-400">Slide PDF Reference</label>
                   <input
                     type="text"
                     value={nodeMeta.slideReference}
@@ -2163,18 +2280,18 @@ export default function AdminPage() {
                       setNodeMeta({ ...nodeMeta, slideReference: e.target.value })
                       setIsCurriculumDirty(true)
                     }}
-                    className="mt-1 w-full rounded border border-[#292e42] bg-[#16161e] px-2.5 py-1.5 text-xs text-[#c0caf5] focus:border-[#7aa2f7] focus:outline-none"
+                    className="mt-1 w-full rounded-lg border border-[#23293b] bg-[#0d0f17] px-3 py-1.5 text-xs text-slate-200 focus:border-blue-500 focus:outline-none"
                   />
                 </div>
               </div>
 
               {/* Row 2: DAG Prerequisites Selection & Cycle Banner */}
-              <div className="space-y-2 pt-1 border-t border-[#24283b]">
+              <div className="space-y-2 pt-2 border-t border-[#1a1f2c]">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold text-[#565f89] uppercase tracking-wider">
-                    DAG Prerequisites (Parent Nodes in same document)
+                  <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+                    DAG Prerequisites (Parent Nodes in same syllabus)
                   </span>
-                  <span className="text-[10px] text-[#565f89]">
+                  <span className="text-[10px] text-slate-500 font-mono">
                     {nodeMeta.prerequisites.length} selected
                   </span>
                 </div>
@@ -2206,15 +2323,15 @@ export default function AdminPage() {
                           }}
                           className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-all ${
                             isPrereq
-                              ? "border-[#7aa2f7] bg-[#7aa2f7]/15 text-[#7aa2f7] shadow-sm"
-                              : "border-[#292e42] bg-[#16161e] text-[#565f89] hover:border-[#7aa2f7]/40 hover:text-[#c0caf5]"
+                              ? "border-blue-500/40 bg-blue-500/15 text-blue-300 font-semibold shadow-sm"
+                              : "border-[#23293b] bg-[#0d0f17] text-slate-400 hover:border-slate-600 hover:text-slate-200"
                           }`}
                         >
-                          <span className="font-mono text-[10px] text-[#565f89]">
+                          <span className="font-mono text-[10px] text-slate-500">
                             {parent.short_code || parent.shortCode || "•"}
                           </span>
                           <span>{parent.label}</span>
-                          {isPrereq && <Check className="size-3 text-[#7aa2f7]" />}
+                          {isPrereq && <Check className="size-3 text-blue-400" />}
                         </button>
                       )
                     })}
@@ -2222,15 +2339,15 @@ export default function AdminPage() {
               </div>
             </div>
 
-            {/* 3. LESSON TABS NAVIGATION */}
-            <div className="flex items-center gap-2 border-b border-[#24283b] pb-2">
+            {/* 3. LESSON TABS NAVIGATION (Segmented Control in Dark Frame) */}
+            <div className="rounded-xl border border-[#1e2433] bg-[#121520] p-1.5 inline-flex items-center gap-1 self-start shrink-0">
               <button
                 type="button"
                 onClick={() => setCurriculumActiveTab("theory")}
-                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-all ${
                   curriculumActiveTab === "theory"
-                    ? "bg-[#7aa2f7] text-[#16161e] shadow-sm font-bold"
-                    : "text-[#565f89] hover:bg-[#1a1b26] hover:text-[#c0caf5]"
+                    ? "border border-blue-500/40 bg-blue-500/15 text-blue-300 font-semibold shadow-sm"
+                    : "text-slate-400 hover:bg-[#171b29] hover:text-slate-200"
                 }`}
               >
                 <BookOpen className="size-3.5" />
@@ -2240,10 +2357,10 @@ export default function AdminPage() {
               <button
                 type="button"
                 onClick={() => setCurriculumActiveTab("quiz")}
-                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-all ${
                   curriculumActiveTab === "quiz"
-                    ? "bg-[#7aa2f7] text-[#16161e] shadow-sm font-bold"
-                    : "text-[#565f89] hover:bg-[#1a1b26] hover:text-[#c0caf5]"
+                    ? "border border-blue-500/40 bg-blue-500/15 text-blue-300 font-semibold shadow-sm"
+                    : "text-slate-400 hover:bg-[#171b29] hover:text-slate-200"
                 }`}
               >
                 <HelpCircle className="size-3.5" />
@@ -2253,10 +2370,10 @@ export default function AdminPage() {
               <button
                 type="button"
                 onClick={() => setCurriculumActiveTab("coding")}
-                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-all ${
                   curriculumActiveTab === "coding"
-                    ? "bg-[#7aa2f7] text-[#16161e] shadow-sm font-bold"
-                    : "text-[#565f89] hover:bg-[#1a1b26] hover:text-[#c0caf5]"
+                    ? "border border-blue-500/40 bg-blue-500/15 text-blue-300 font-semibold shadow-sm"
+                    : "text-slate-400 hover:bg-[#171b29] hover:text-slate-200"
                 }`}
               >
                 <Code2 className="size-3.5" />
@@ -2266,13 +2383,13 @@ export default function AdminPage() {
               <button
                 type="button"
                 onClick={() => setCurriculumActiveTab("guardrails")}
-                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-all ${
                   curriculumActiveTab === "guardrails"
-                    ? "bg-[#7aa2f7] text-[#16161e] shadow-sm font-bold"
-                    : "text-[#565f89] hover:bg-[#1a1b26] hover:text-[#c0caf5]"
+                    ? "border border-blue-500/40 bg-blue-500/15 text-blue-300 font-semibold shadow-sm"
+                    : "text-slate-400 hover:bg-[#171b29] hover:text-slate-200"
                 }`}
               >
-                <ShieldCheck className="size-3.5" />
+                <Terminal className="size-3.5" />
                 <span>Task 4: Socratic AI Guardrails</span>
               </button>
             </div>
@@ -2284,9 +2401,9 @@ export default function AdminPage() {
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 w-full">
                 {/* Left Column (6): Theory Specs, Complexity Strip, Invariants */}
                 <div className="xl:col-span-6 space-y-4">
-                  <div className="rounded-xl border border-[#24283b] bg-[#1a1b26] p-4 space-y-3">
+                  <div className="rounded-xl border border-[#1e2433] bg-[#121520] p-5 space-y-4 shadow-sm">
                     <div>
-                      <label className="text-[11px] font-semibold text-[#565f89]">Theory Header Title</label>
+                      <label className="text-[11px] font-semibold text-slate-400">Theory Header Title</label>
                       <input
                         type="text"
                         value={theoryState.headerTitle}
@@ -2294,12 +2411,12 @@ export default function AdminPage() {
                           setTheoryState({ ...theoryState, headerTitle: e.target.value })
                           setIsCurriculumDirty(true)
                         }}
-                        className="mt-1 w-full rounded border border-[#292e42] bg-[#16161e] px-2.5 py-1.5 text-xs font-bold text-white focus:border-[#7aa2f7] focus:outline-none"
+                        className="mt-1 w-full rounded-lg border border-[#23293b] bg-[#0d0f17] px-3 py-1.5 text-xs font-bold text-white focus:border-blue-500 focus:outline-none"
                       />
                     </div>
 
                     <div>
-                      <label className="text-[11px] font-semibold text-[#565f89]">Summary Lead Paragraph</label>
+                      <label className="text-[11px] font-semibold text-slate-400">Summary Lead Paragraph</label>
                       <textarea
                         rows={3}
                         value={theoryState.summaryLead}
@@ -2307,18 +2424,18 @@ export default function AdminPage() {
                           setTheoryState({ ...theoryState, summaryLead: e.target.value })
                           setIsCurriculumDirty(true)
                         }}
-                        className="mt-1 w-full rounded border border-[#292e42] bg-[#16161e] p-2.5 text-xs text-[#c0caf5] leading-relaxed focus:border-[#7aa2f7] focus:outline-none"
+                        className="mt-1 w-full rounded-lg border border-[#23293b] bg-[#0d0f17] p-2.5 text-xs text-slate-200 leading-relaxed focus:border-blue-500 focus:outline-none"
                       />
                     </div>
 
                     {/* 4-item Complexity Strip */}
                     <div>
-                      <label className="text-[11px] font-semibold text-[#565f89] uppercase tracking-wider">
+                      <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
                         Operational Complexity Strip
                       </label>
                       <div className="mt-1.5 grid grid-cols-4 gap-2">
-                        <div className="rounded-lg border border-[#292e42] bg-[#16161e] p-2 text-center">
-                          <span className="text-[10px] text-[#565f89]">Best</span>
+                        <div className="rounded-lg border border-[#1e2433] bg-[#0d0f17] p-2 text-center">
+                          <span className="text-[10px] text-slate-400">Best</span>
                           <input
                             type="text"
                             value={theoryState.complexityStrip.best}
@@ -2329,11 +2446,11 @@ export default function AdminPage() {
                               })
                               setIsCurriculumDirty(true)
                             }}
-                            className="mt-0.5 w-full bg-transparent text-center font-mono text-xs text-[#7aa2f7] focus:outline-none"
+                            className="mt-0.5 w-full bg-transparent text-center font-mono text-xs text-blue-400 focus:outline-none"
                           />
                         </div>
-                        <div className="rounded-lg border border-[#292e42] bg-[#16161e] p-2 text-center">
-                          <span className="text-[10px] text-[#565f89]">Average</span>
+                        <div className="rounded-lg border border-[#1e2433] bg-[#0d0f17] p-2 text-center">
+                          <span className="text-[10px] text-slate-400">Average</span>
                           <input
                             type="text"
                             value={theoryState.complexityStrip.average}
@@ -2344,11 +2461,11 @@ export default function AdminPage() {
                               })
                               setIsCurriculumDirty(true)
                             }}
-                            className="mt-0.5 w-full bg-transparent text-center font-mono text-xs text-[#7aa2f7] focus:outline-none"
+                            className="mt-0.5 w-full bg-transparent text-center font-mono text-xs text-blue-400 focus:outline-none"
                           />
                         </div>
-                        <div className="rounded-lg border border-[#292e42] bg-[#16161e] p-2 text-center">
-                          <span className="text-[10px] text-[#565f89]">Worst</span>
+                        <div className="rounded-lg border border-[#1e2433] bg-[#0d0f17] p-2 text-center">
+                          <span className="text-[10px] text-slate-400">Worst</span>
                           <input
                             type="text"
                             value={theoryState.complexityStrip.worst}
@@ -2359,11 +2476,11 @@ export default function AdminPage() {
                               })
                               setIsCurriculumDirty(true)
                             }}
-                            className="mt-0.5 w-full bg-transparent text-center font-mono text-xs text-[#7aa2f7] focus:outline-none"
+                            className="mt-0.5 w-full bg-transparent text-center font-mono text-xs text-blue-400 focus:outline-none"
                           />
                         </div>
-                        <div className="rounded-lg border border-[#292e42] bg-[#16161e] p-2 text-center">
-                          <span className="text-[10px] text-[#565f89]">Space</span>
+                        <div className="rounded-lg border border-[#1e2433] bg-[#0d0f17] p-2 text-center">
+                          <span className="text-[10px] text-slate-400">Space</span>
                           <input
                             type="text"
                             value={theoryState.complexityStrip.space}
@@ -2374,7 +2491,7 @@ export default function AdminPage() {
                               })
                               setIsCurriculumDirty(true)
                             }}
-                            className="mt-0.5 w-full bg-transparent text-center font-mono text-xs text-[#9ece6a] focus:outline-none"
+                            className="mt-0.5 w-full bg-transparent text-center font-mono text-xs text-emerald-400 focus:outline-none"
                           />
                         </div>
                       </div>
@@ -2382,11 +2499,11 @@ export default function AdminPage() {
                   </div>
 
                   {/* Structural Invariants List */}
-                  <div className="rounded-xl border border-[#24283b] bg-[#1a1b26] p-4 space-y-3">
-                    <div className="flex items-center justify-between border-b border-[#24283b] pb-2">
+                  <div className="rounded-xl border border-[#1e2433] bg-[#121520] p-5 space-y-4 shadow-sm">
+                    <div className="flex items-center justify-between border-b border-[#1a1f2c] pb-3">
                       <div className="flex items-center gap-2">
-                        <Layers className="size-4 text-[#7aa2f7]" />
-                        <h3 className="text-xs font-bold text-white">Structural Invariants & Properties</h3>
+                        <Layers className="size-4 text-blue-400" />
+                        <h3 className="text-sm font-bold text-slate-200">Structural Invariants & Properties</h3>
                       </div>
                       <button
                         type="button"
@@ -2412,7 +2529,7 @@ export default function AdminPage() {
 
                     <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
                       {theoryState.invariantsList.map((card, cIdx) => (
-                        <div key={card.id || cIdx} className="rounded-lg border border-[#292e42] bg-[#16161e] p-3 space-y-2">
+                        <div key={card.id || cIdx} className="rounded-lg border border-[#1e2433] bg-[#0d0f17] p-3 space-y-2">
                           <div className="flex items-center justify-between gap-2">
                             <input
                               type="text"
@@ -2436,7 +2553,7 @@ export default function AdminPage() {
                                   setTheoryState({ ...theoryState, invariantsList: next })
                                   setIsCurriculumDirty(true)
                                 }}
-                                className="w-24 rounded border border-[#292e42] bg-[#1a1b26] px-1.5 py-0.5 text-center text-[10px] font-mono text-[#bb9af7] focus:outline-none"
+                                className="w-24 rounded-lg border border-[#23293b] bg-[#121520] px-1.5 py-0.5 text-center text-[10px] font-mono text-purple-400 focus:outline-none"
                                 placeholder="Tag"
                               />
                               <button
@@ -2446,7 +2563,7 @@ export default function AdminPage() {
                                   setTheoryState({ ...theoryState, invariantsList: next })
                                   setIsCurriculumDirty(true)
                                 }}
-                                className="text-[#565f89] hover:text-red-400"
+                                className="text-slate-400 hover:text-rose-400 transition-colors"
                               >
                                 <Trash2 className="size-3.5" />
                               </button>
@@ -2461,7 +2578,7 @@ export default function AdminPage() {
                               setTheoryState({ ...theoryState, invariantsList: next })
                               setIsCurriculumDirty(true)
                             }}
-                            className="w-full rounded border border-[#292e42] bg-[#1a1b26] p-2 text-[11px] text-[#c0caf5] focus:outline-none"
+                            className="w-full rounded-lg border border-[#23293b] bg-[#121520] p-2 text-[11px] text-slate-200 focus:outline-none"
                             placeholder="Detail description..."
                           />
                         </div>
@@ -2472,11 +2589,11 @@ export default function AdminPage() {
 
                 {/* Right Column (6): C++ Reference Snippet Editor, Socratic Check, Live Preview */}
                 <div className="xl:col-span-6 space-y-4">
-                  <div className="rounded-xl border border-[#24283b] bg-[#1a1b26] p-4 space-y-3">
-                    <div className="flex items-center justify-between border-b border-[#24283b] pb-2">
+                  <div className="rounded-xl border border-[#1e2433] bg-[#121520] p-5 space-y-4 shadow-sm">
+                    <div className="flex items-center justify-between border-b border-[#1a1f2c] pb-3">
                       <div className="flex items-center gap-2">
-                        <Code2 className="size-4 text-[#7aa2f7]" />
-                        <h3 className="text-xs font-bold text-white">C++ Structural Snippet Reference</h3>
+                        <Code2 className="size-4 text-blue-400" />
+                        <h3 className="text-sm font-bold text-slate-200">C++ Structural Snippet Reference</h3>
                       </div>
                       <input
                         type="text"
@@ -2485,7 +2602,7 @@ export default function AdminPage() {
                           setTheoryState({ ...theoryState, snippetTitle: e.target.value })
                           setIsCurriculumDirty(true)
                         }}
-                        className="rounded border border-[#292e42] bg-[#16161e] px-2 py-0.5 text-xs text-[#7aa2f7] focus:outline-none"
+                        className="rounded-lg border border-[#23293b] bg-[#0d0f17] px-2.5 py-0.5 text-xs text-blue-400 focus:outline-none font-semibold"
                       />
                     </div>
 
@@ -2499,7 +2616,7 @@ export default function AdminPage() {
                     />
 
                     <div>
-                      <label className="text-[11px] font-semibold text-[#565f89]">Socratic Reflection Question</label>
+                      <label className="text-[11px] font-semibold text-slate-400">Socratic Reflection Question</label>
                       <textarea
                         rows={2}
                         value={theoryState.socraticCheck}
@@ -2507,17 +2624,19 @@ export default function AdminPage() {
                           setTheoryState({ ...theoryState, socraticCheck: e.target.value })
                           setIsCurriculumDirty(true)
                         }}
-                        className="mt-1 w-full rounded border border-[#292e42] bg-[#16161e] p-2 text-xs text-[#7dcfff] focus:border-[#7aa2f7] focus:outline-none"
+                        className="mt-1 w-full rounded-lg border border-[#23293b] bg-[#0d0f17] p-2 text-xs text-cyan-300 focus:border-blue-500 focus:outline-none"
                       />
                     </div>
 
-                    <div className="flex items-center justify-between pt-2 border-t border-[#24283b]">
-                      <span className="text-xs font-semibold text-[#565f89]">Student Workspace Preview</span>
+                    <div className="flex items-center justify-between pt-2 border-t border-[#1a1f2c]">
+                      <span className="text-xs font-semibold text-slate-400">Student Workspace Preview</span>
                       <button
                         type="button"
                         onClick={() => setTheoryState({ ...theoryState, showLivePreview: !theoryState.showLivePreview })}
                         className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-all ${
-                          theoryState.showLivePreview ? "bg-[#7aa2f7] text-[#16161e]" : "border border-[#292e42] bg-[#16161e] text-[#c0caf5]"
+                          theoryState.showLivePreview
+                            ? "border border-blue-500/40 bg-blue-500/15 text-blue-300 shadow-sm"
+                            : "border border-[#23293b] bg-[#141824] text-slate-300 hover:border-slate-500"
                         }`}
                       >
                         <Eye className="size-3.5" />
@@ -2526,12 +2645,12 @@ export default function AdminPage() {
                     </div>
 
                     {theoryState.showLivePreview && (
-                      <div className="mt-3 rounded-xl border border-[#7aa2f7]/40 bg-[#16161e] p-4 space-y-3 shadow-inner">
-                        <div className="flex items-center justify-between border-b border-[#292e42] pb-2">
-                          <span className="font-mono text-[10px] uppercase text-[#7aa2f7]">{theoryState.headerTitle}</span>
-                          <span className="rounded bg-[#7aa2f7]/20 px-2 py-0.5 text-[10px] font-bold text-[#7aa2f7]">Live Theory Card</span>
+                      <div className="mt-3 rounded-xl border border-blue-500/30 bg-[#0d0f17] p-4 space-y-3 shadow-inner">
+                        <div className="flex items-center justify-between border-b border-[#1e2433] pb-2">
+                          <span className="font-mono text-[10px] uppercase text-blue-400 font-semibold">{theoryState.headerTitle}</span>
+                          <span className="rounded bg-blue-500/15 border border-blue-500/30 px-2 py-0.5 text-[10px] font-bold text-blue-400">Live Theory Card</span>
                         </div>
-                        <p className="text-xs text-[#c0caf5] leading-relaxed">{theoryState.summaryLead}</p>
+                        <p className="text-xs text-slate-300 leading-relaxed">{theoryState.summaryLead}</p>
                         <div className="rounded-lg border border-[#7dcfff]/30 bg-[#7dcfff]/5 p-3 text-xs text-[#7dcfff]">
                           <span className="font-bold">Socratic Check: </span>
                           <span>{theoryState.socraticCheck}</span>
@@ -2548,9 +2667,9 @@ export default function AdminPage() {
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 w-full">
                 {/* Left Column (7): Question Pills, Prompt, 4 Options A-D with Radio, Explanation */}
                 <div className="xl:col-span-7 space-y-4">
-                  <div className="rounded-xl border border-[#24283b] bg-[#1a1b26] p-4 space-y-4">
+                  <div className="rounded-xl border border-[#1e2433] bg-[#121520] p-5 space-y-4 shadow-sm">
                     {/* Question Tabs Header */}
-                    <div className="flex items-center justify-between border-b border-[#24283b] pb-3">
+                    <div className="flex items-center justify-between border-b border-[#1a1f2c] pb-3">
                       <div className="flex items-center gap-2">
                         {quizQuestions.map((q, qIdx) => (
                           <button
@@ -2563,8 +2682,8 @@ export default function AdminPage() {
                             }}
                             className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
                               activeQuizIndex === qIdx
-                                ? "bg-[#7aa2f7] text-[#16161e] shadow-sm"
-                                : "border border-[#292e42] bg-[#16161e] text-[#565f89] hover:text-[#c0caf5]"
+                                ? "border border-blue-500/40 bg-blue-500/15 text-blue-300 shadow-sm"
+                                : "border border-[#23293b] bg-[#141824] text-slate-400 hover:text-slate-200 hover:border-slate-500"
                             }`}
                           >
                             Q{qIdx + 1}
@@ -2610,7 +2729,7 @@ export default function AdminPage() {
 
                     {/* Active Question Prompt */}
                     <div>
-                      <label className="text-[11px] font-semibold text-[#565f89]">
+                      <label className="text-[11px] font-semibold text-slate-400">
                         Question {activeQuizIndex + 1} Prompt
                       </label>
                       <textarea
@@ -2622,13 +2741,13 @@ export default function AdminPage() {
                           setQuizQuestions(next)
                           setIsCurriculumDirty(true)
                         }}
-                        className="mt-1 w-full rounded border border-[#292e42] bg-[#16161e] p-2.5 text-xs text-white leading-relaxed focus:border-[#7aa2f7] focus:outline-none"
+                        className="mt-1 w-full rounded-lg border border-[#23293b] bg-[#0d0f17] p-2.5 text-xs text-white leading-relaxed focus:border-blue-500 focus:outline-none"
                       />
                     </div>
 
                     {/* 4 Options A-D with Radio Buttons */}
                     <div className="space-y-2">
-                      <label className="text-[11px] font-semibold text-[#565f89] uppercase tracking-wider">
+                      <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
                         Select Options (Click radio to mark Correct Answer)
                       </label>
                       {(quizQuestions[activeQuizIndex]?.options || ["A", "B", "C", "D"]).map((opt, optIdx) => {
@@ -2640,7 +2759,7 @@ export default function AdminPage() {
                             className={`flex items-center gap-3 rounded-lg border p-2.5 transition-all ${
                               isCorrect
                                 ? "border-emerald-500/60 bg-emerald-500/10 shadow-sm"
-                                : "border-[#292e42] bg-[#16161e]"
+                                : "border-[#1e2433] bg-[#0d0f17]"
                             }`}
                           >
                             <input
@@ -2655,7 +2774,7 @@ export default function AdminPage() {
                               }}
                               className="size-4 accent-emerald-500 cursor-pointer"
                             />
-                            <span className="font-mono text-xs font-bold text-[#7aa2f7]">{letter}.</span>
+                            <span className="font-mono text-xs font-bold text-blue-400">{letter}.</span>
                             <input
                               type="text"
                               value={opt}
@@ -2681,7 +2800,7 @@ export default function AdminPage() {
 
                     {/* Answer Explanation */}
                     <div>
-                      <label className="text-[11px] font-semibold text-[#565f89]">Detailed Answer Explanation</label>
+                      <label className="text-[11px] font-semibold text-slate-400">Detailed Answer Explanation</label>
                       <textarea
                         rows={2}
                         value={quizQuestions[activeQuizIndex]?.explanation || ""}
@@ -2691,7 +2810,7 @@ export default function AdminPage() {
                           setQuizQuestions(next)
                           setIsCurriculumDirty(true)
                         }}
-                        className="mt-1 w-full rounded border border-[#292e42] bg-[#16161e] p-2.5 text-xs text-emerald-300 leading-relaxed focus:border-emerald-500 focus:outline-none"
+                        className="mt-1 w-full rounded-lg border border-[#23293b] bg-[#0d0f17] p-2.5 text-xs text-emerald-300 leading-relaxed focus:border-emerald-500 focus:outline-none"
                       />
                     </div>
                   </div>
@@ -2699,9 +2818,9 @@ export default function AdminPage() {
 
                 {/* Right Column (5): Socratic Hint & Live Quiz Card Preview */}
                 <div className="xl:col-span-5 space-y-4">
-                  <div className="rounded-xl border border-[#24283b] bg-[#1a1b26] p-4 space-y-3">
+                  <div className="rounded-xl border border-[#1e2433] bg-[#121520] p-5 space-y-4 shadow-sm">
                     <div>
-                      <label className="text-[11px] font-semibold text-[#565f89]">Question Socratic Hint</label>
+                      <label className="text-[11px] font-semibold text-slate-400">Question Socratic Hint</label>
                       <textarea
                         rows={3}
                         value={quizQuestions[activeQuizIndex]?.socraticHint || ""}
@@ -2711,20 +2830,20 @@ export default function AdminPage() {
                           setQuizQuestions(next)
                           setIsCurriculumDirty(true)
                         }}
-                        className="mt-1 w-full rounded border border-[#292e42] bg-[#16161e] p-2.5 text-xs text-[#7dcfff] leading-relaxed focus:border-[#7aa2f7] focus:outline-none"
+                        className="mt-1 w-full rounded-lg border border-[#23293b] bg-[#0d0f17] p-2.5 text-xs text-cyan-300 leading-relaxed focus:border-blue-500 focus:outline-none"
                       />
                     </div>
 
-                    <div className="border-t border-[#24283b] pt-3">
+                    <div className="border-t border-[#1a1f2c] pt-3">
                       <div className="flex items-center justify-between mb-3">
-                        <span className="text-xs font-bold text-white">Live Quiz Card Preview</span>
-                        <span className="font-mono text-[10px] text-[#7aa2f7]">
+                        <span className="text-sm font-bold text-slate-200">Live Quiz Card Preview</span>
+                        <span className="font-mono text-[10px] text-blue-400 font-semibold">
                           Q{activeQuizIndex + 1} of {quizQuestions.length}
                         </span>
                       </div>
 
-                      <div className="rounded-xl border border-[#24283b] bg-[#16161e] p-4 space-y-3 shadow-inner">
-                        <p className="text-xs font-medium text-white leading-relaxed">
+                      <div className="rounded-xl border border-[#1e2433] bg-[#0d0f17] p-4 space-y-3 shadow-inner">
+                        <p className="text-xs font-semibold text-white leading-relaxed">
                           {quizQuestions[activeQuizIndex]?.prompt}
                         </p>
 
@@ -2738,11 +2857,11 @@ export default function AdminPage() {
                                 onClick={() => setLiveQuizSelectedOption(oIdx)}
                                 className={`w-full text-left flex items-center gap-2.5 rounded-lg border p-2.5 text-xs transition-all ${
                                   isSelected
-                                    ? "border-[#7aa2f7] bg-[#7aa2f7]/20 text-white font-semibold"
-                                    : "border-[#292e42] bg-[#1a1b26] text-[#c0caf5] hover:border-[#7aa2f7]/50"
+                                    ? "border-blue-500/40 bg-blue-500/15 text-white font-semibold shadow-sm"
+                                    : "border-[#1e2433] bg-[#121520] text-slate-200 hover:border-blue-500/30"
                                 }`}
                               >
-                                <span className="font-mono text-[11px] text-[#7aa2f7]">{String.fromCharCode(65 + oIdx)}.</span>
+                                <span className="font-mono text-[11px] text-blue-400">{String.fromCharCode(65 + oIdx)}.</span>
                                 <span className="flex-1">{opt}</span>
                               </button>
                             )
@@ -2753,7 +2872,7 @@ export default function AdminPage() {
                           <button
                             type="button"
                             onClick={() => setLiveQuizShowHint(!liveQuizShowHint)}
-                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#7dcfff] hover:underline"
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-cyan-300 hover:underline"
                           >
                             <Sparkles className="size-3" />
                             <span>{liveQuizShowHint ? "Hide Socratic Hint" : "Ask Socratic Tutor"}</span>
@@ -2773,7 +2892,7 @@ export default function AdminPage() {
                         </div>
 
                         {liveQuizShowHint && (
-                          <div className="rounded-lg border border-[#7dcfff]/30 bg-[#7dcfff]/10 p-2.5 text-xs text-[#7dcfff]">
+                          <div className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 p-2.5 text-xs text-cyan-300">
                             <span className="font-bold">Tutor Guidance: </span>
                             <span>{quizQuestions[activeQuizIndex]?.socraticHint}</span>
                           </div>
@@ -2790,10 +2909,10 @@ export default function AdminPage() {
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 w-full">
                 {/* Left Column (5): Problem Specs, Difficulty, Test Suite Builder */}
                 <div className="xl:col-span-5 space-y-4">
-                  <div className="rounded-xl border border-[#24283b] bg-[#1a1b26] p-4 space-y-3">
+                  <div className="rounded-xl border border-[#1e2433] bg-[#121520] p-5 space-y-4 shadow-sm">
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex-1">
-                        <label className="text-[11px] font-semibold text-[#565f89]">Task Title</label>
+                        <label className="text-[11px] font-semibold text-slate-400">Task Title</label>
                         <input
                           type="text"
                           value={codingState.taskTitle}
@@ -2801,18 +2920,18 @@ export default function AdminPage() {
                             setCodingState({ ...codingState, taskTitle: e.target.value })
                             setIsCurriculumDirty(true)
                           }}
-                          className="mt-1 w-full rounded border border-[#292e42] bg-[#16161e] px-2.5 py-1.5 text-xs font-bold text-white focus:border-[#7aa2f7] focus:outline-none"
+                          className="mt-1 w-full rounded-lg border border-[#23293b] bg-[#0d0f17] px-3 py-1.5 text-xs font-bold text-white focus:border-blue-500 focus:outline-none"
                         />
                       </div>
                       <div className="w-28">
-                        <label className="text-[11px] font-semibold text-[#565f89]">Difficulty</label>
+                        <label className="text-[11px] font-semibold text-slate-400">Difficulty</label>
                         <select
                           value={codingState.difficulty}
                           onChange={(e: any) => {
                             setCodingState({ ...codingState, difficulty: e.target.value })
                             setIsCurriculumDirty(true)
                           }}
-                          className="mt-1 w-full rounded border border-[#292e42] bg-[#16161e] px-2.5 py-1.5 text-xs font-bold text-[#7aa2f7] focus:outline-none"
+                          className="mt-1 w-full rounded-lg border border-[#23293b] bg-[#0d0f17] px-2.5 py-1.5 text-xs font-bold text-blue-400 focus:outline-none"
                         >
                           <option value="Easy">Easy</option>
                           <option value="Medium">Medium</option>
@@ -2822,7 +2941,7 @@ export default function AdminPage() {
                     </div>
 
                     <div>
-                      <label className="text-[11px] font-semibold text-[#565f89]">Problem Statement</label>
+                      <label className="text-[11px] font-semibold text-slate-400">Problem Statement</label>
                       <textarea
                         rows={3}
                         value={codingState.problemStatement}
@@ -2830,13 +2949,13 @@ export default function AdminPage() {
                           setCodingState({ ...codingState, problemStatement: e.target.value })
                           setIsCurriculumDirty(true)
                         }}
-                        className="mt-1 w-full rounded border border-[#292e42] bg-[#16161e] p-2.5 text-xs text-[#c0caf5] leading-relaxed focus:border-[#7aa2f7] focus:outline-none"
+                        className="mt-1 w-full rounded-lg border border-[#23293b] bg-[#0d0f17] p-2.5 text-xs text-slate-200 leading-relaxed focus:border-blue-500 focus:outline-none"
                       />
                     </div>
 
                     <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="text-[11px] font-semibold text-[#565f89]">Input Format</label>
+                        <label className="text-[11px] font-semibold text-slate-400">Input Format</label>
                         <input
                           type="text"
                           value={codingState.inputFormat}
@@ -2844,11 +2963,11 @@ export default function AdminPage() {
                             setCodingState({ ...codingState, inputFormat: e.target.value })
                             setIsCurriculumDirty(true)
                           }}
-                          className="mt-1 w-full rounded border border-[#292e42] bg-[#16161e] px-2.5 py-1 text-xs text-[#c0caf5] focus:outline-none"
+                          className="mt-1 w-full rounded-lg border border-[#23293b] bg-[#0d0f17] px-2.5 py-1 text-xs text-slate-200 focus:outline-none"
                         />
                       </div>
                       <div>
-                        <label className="text-[11px] font-semibold text-[#565f89]">Output Format</label>
+                        <label className="text-[11px] font-semibold text-slate-400">Output Format</label>
                         <input
                           type="text"
                           value={codingState.outputFormat}
@@ -2856,18 +2975,18 @@ export default function AdminPage() {
                             setCodingState({ ...codingState, outputFormat: e.target.value })
                             setIsCurriculumDirty(true)
                           }}
-                          className="mt-1 w-full rounded border border-[#292e42] bg-[#16161e] px-2.5 py-1 text-xs text-[#c0caf5] focus:outline-none"
+                          className="mt-1 w-full rounded-lg border border-[#23293b] bg-[#0d0f17] px-2.5 py-1 text-xs text-slate-200 focus:outline-none"
                         />
                       </div>
                     </div>
                   </div>
 
                   {/* Dynamic Test Suite Builder */}
-                  <div className="rounded-xl border border-[#24283b] bg-[#1a1b26] p-4 space-y-3">
-                    <div className="flex items-center justify-between border-b border-[#24283b] pb-2">
+                  <div className="rounded-xl border border-[#1e2433] bg-[#121520] p-5 space-y-4 shadow-sm">
+                    <div className="flex items-center justify-between border-b border-[#1a1f2c] pb-3">
                       <div className="flex items-center gap-2">
-                        <Terminal className="size-4 text-[#7aa2f7]" />
-                        <h3 className="text-xs font-bold text-white">Test Suite Specifications ({codingState.testCases.length})</h3>
+                        <Terminal className="size-4 text-blue-400" />
+                        <h3 className="text-sm font-bold text-slate-200">Test Suite Specifications ({codingState.testCases.length})</h3>
                       </div>
                       <button
                         type="button"
@@ -2885,7 +3004,7 @@ export default function AdminPage() {
                           setCodingState({ ...codingState, testCases: nextTc })
                           setIsCurriculumDirty(true)
                         }}
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#7aa2f7] hover:underline"
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-400 hover:underline"
                       >
                         <Plus className="size-3" />
                         <span>Add Test Case</span>
@@ -2894,7 +3013,7 @@ export default function AdminPage() {
 
                     <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1">
                       {codingState.testCases.map((tc, tcIdx) => (
-                        <div key={tc.id || tcIdx} className="rounded-lg border border-[#292e42] bg-[#16161e] p-3 space-y-2">
+                        <div key={tc.id || tcIdx} className="rounded-lg border border-[#1e2433] bg-[#0d0f17] p-3 space-y-2">
                           <div className="flex items-center justify-between gap-2">
                             <input
                               type="text"
@@ -2929,7 +3048,7 @@ export default function AdminPage() {
                                   setCodingState({ ...codingState, testCases: next })
                                   setIsCurriculumDirty(true)
                                 }}
-                                className="text-[#565f89] hover:text-red-400"
+                                className="text-slate-400 hover:text-rose-400 transition-colors"
                               >
                                 <Trash2 className="size-3.5" />
                               </button>
@@ -2938,7 +3057,7 @@ export default function AdminPage() {
 
                           <div className="grid grid-cols-2 gap-2">
                             <div>
-                              <span className="text-[10px] text-[#565f89]">Input</span>
+                              <span className="text-[10px] text-slate-400">Input</span>
                               <input
                                 type="text"
                                 value={tc.input}
@@ -2948,11 +3067,11 @@ export default function AdminPage() {
                                   setCodingState({ ...codingState, testCases: next })
                                   setIsCurriculumDirty(true)
                                 }}
-                                className="w-full rounded border border-[#292e42] bg-[#1a1b26] p-1.5 font-mono text-[11px] text-[#c0caf5] focus:outline-none"
+                                className="w-full rounded-lg border border-[#23293b] bg-[#121520] p-1.5 font-mono text-[11px] text-slate-200 focus:outline-none"
                               />
                             </div>
                             <div>
-                              <span className="text-[10px] text-[#565f89]">Expected Output</span>
+                              <span className="text-[10px] text-slate-400">Expected Output</span>
                               <input
                                 type="text"
                                 value={tc.expected}
@@ -2962,7 +3081,7 @@ export default function AdminPage() {
                                   setCodingState({ ...codingState, testCases: next })
                                   setIsCurriculumDirty(true)
                                 }}
-                                className="w-full rounded border border-[#292e42] bg-[#1a1b26] p-1.5 font-mono text-[11px] text-[#9ece6a] focus:outline-none"
+                                className="w-full rounded-lg border border-[#23293b] bg-[#121520] p-1.5 font-mono text-[11px] text-emerald-400 focus:outline-none"
                               />
                             </div>
                           </div>
@@ -2974,16 +3093,16 @@ export default function AdminPage() {
 
                 {/* Right Column (7): Dual-Tab Tokyo Night Code Editor */}
                 <div className="xl:col-span-7 space-y-4">
-                  <div className="rounded-xl border border-[#24283b] bg-[#1a1b26] p-4 space-y-3">
-                    <div className="flex items-center justify-between border-b border-[#24283b] pb-2">
+                  <div className="rounded-xl border border-[#1e2433] bg-[#121520] p-5 space-y-4 shadow-sm">
+                    <div className="flex items-center justify-between border-b border-[#1a1f2c] pb-3">
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
                           onClick={() => setActiveCodingEditorTab("starter")}
                           className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
                             activeCodingEditorTab === "starter"
-                              ? "bg-[#7aa2f7] text-[#16161e] shadow-sm"
-                              : "border border-[#292e42] bg-[#16161e] text-[#565f89] hover:text-[#c0caf5]"
+                              ? "border border-blue-500/40 bg-blue-500/15 text-blue-300 shadow-sm"
+                              : "border border-[#23293b] bg-[#141824] text-slate-400 hover:text-slate-200 hover:border-slate-500"
                           }`}
                         >
                           Starter Code (C++)
@@ -2993,8 +3112,8 @@ export default function AdminPage() {
                           onClick={() => setActiveCodingEditorTab("solution")}
                           className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
                             activeCodingEditorTab === "solution"
-                              ? "bg-[#bb9af7] text-[#16161e] shadow-sm"
-                              : "border border-[#292e42] bg-[#16161e] text-[#565f89] hover:text-[#c0caf5]"
+                              ? "border border-purple-500/40 bg-purple-500/15 text-purple-300 shadow-sm"
+                              : "border border-[#23293b] bg-[#141824] text-slate-400 hover:text-slate-200 hover:border-slate-500"
                           }`}
                         >
                           Reference Solution (C++)
@@ -3010,7 +3129,7 @@ export default function AdminPage() {
                             setEditorCopied(true)
                             setTimeout(() => setEditorCopied(false), 2000)
                           }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-[#292e42] bg-[#16161e] px-2.5 py-1 text-xs font-semibold text-[#c0caf5] hover:bg-[#24283b]"
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#23293b] bg-[#141824] px-2.5 py-1 text-xs font-semibold text-slate-300 hover:border-slate-500 hover:bg-[#1a2030] transition-colors"
                         >
                           {editorCopied ? <Check className="size-3 text-emerald-400" /> : <Copy className="size-3" />}
                           <span>{editorCopied ? "Copied!" : "Copy"}</span>
@@ -3069,7 +3188,7 @@ export default function AdminPage() {
                         <ShieldCheck className="size-4 text-[#7aa2f7]" />
                         <h3 className="text-xs font-bold text-white">Algorithmic Invariants to Enforce</h3>
                       </div>
-                      <span className="text-[10px] text-[#565f89]">{guardrailsState.keyInvariants.length} active</span>
+                      <span className="text-[10px] text-slate-400 font-mono">{guardrailsState.keyInvariants.length} active</span>
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -3088,7 +3207,7 @@ export default function AdminPage() {
                           }
                         }}
                         placeholder="Add new invariant to probe..."
-                        className="flex-1 rounded border border-[#292e42] bg-[#16161e] px-2.5 py-1.5 text-xs text-white focus:outline-none"
+                        className="flex-1 rounded-lg border border-[#23293b] bg-[#0d0f17] px-3 py-1.5 text-xs text-white focus:border-blue-500 focus:outline-none"
                       />
                       <button
                         type="button"
@@ -3102,7 +3221,7 @@ export default function AdminPage() {
                             setIsCurriculumDirty(true)
                           }
                         }}
-                        className="rounded-lg bg-[#7aa2f7] px-3 py-1.5 text-xs font-bold text-[#16161e]"
+                        className="rounded-lg border border-blue-500/40 bg-blue-500/15 px-3 py-1.5 text-xs font-semibold text-blue-300 hover:bg-blue-500/25 transition-all shadow-sm"
                       >
                         Add
                       </button>
@@ -3110,7 +3229,7 @@ export default function AdminPage() {
 
                     <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
                       {guardrailsState.keyInvariants.map((inv, idx) => (
-                        <div key={idx} className="flex items-center justify-between gap-2 rounded-lg border border-[#292e42] bg-[#16161e] p-2 text-xs text-[#c0caf5]">
+                        <div key={idx} className="flex items-center justify-between gap-2 rounded-lg border border-[#1e2433] bg-[#0d0f17] p-2.5 text-xs text-slate-200">
                           <span>{inv}</span>
                           <button
                             type="button"
@@ -3119,7 +3238,7 @@ export default function AdminPage() {
                               setGuardrailsState({ ...guardrailsState, keyInvariants: next })
                               setIsCurriculumDirty(true)
                             }}
-                            className="text-[#565f89] hover:text-red-400"
+                            className="text-slate-400 hover:text-rose-400 transition-colors"
                           >
                             <Trash2 className="size-3.5" />
                           </button>
@@ -3129,13 +3248,13 @@ export default function AdminPage() {
                   </div>
 
                   {/* Common Misconceptions */}
-                  <div className="rounded-xl border border-[#24283b] bg-[#1a1b26] p-4 space-y-3">
-                    <div className="flex items-center justify-between border-b border-[#24283b] pb-2">
+                  <div className="rounded-xl border border-[#1e2433] bg-[#121520] p-5 space-y-4 shadow-sm">
+                    <div className="flex items-center justify-between border-b border-[#1a1f2c] pb-3">
                       <div className="flex items-center gap-2">
                         <AlertTriangle className="size-4 text-amber-400" />
-                        <h3 className="text-xs font-bold text-white">Common Student Misconceptions</h3>
+                        <h3 className="text-sm font-bold text-slate-200">Common Student Misconceptions</h3>
                       </div>
-                      <span className="text-[10px] text-[#565f89]">{guardrailsState.commonMisconceptions.length} active</span>
+                      <span className="text-[10px] text-slate-400 font-mono">{guardrailsState.commonMisconceptions.length} active</span>
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -3154,7 +3273,7 @@ export default function AdminPage() {
                           }
                         }}
                         placeholder="Add common pitfall or incorrect mental model..."
-                        className="flex-1 rounded border border-[#292e42] bg-[#16161e] px-2.5 py-1.5 text-xs text-white focus:outline-none"
+                        className="flex-1 rounded-lg border border-[#23293b] bg-[#0d0f17] px-3 py-1.5 text-xs text-white focus:border-amber-500 focus:outline-none"
                       />
                       <button
                         type="button"
@@ -3168,7 +3287,7 @@ export default function AdminPage() {
                             setIsCurriculumDirty(true)
                           }
                         }}
-                        className="rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-bold text-[#16161e]"
+                        className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-300 hover:bg-amber-500/25 transition-all shadow-sm"
                       >
                         Add
                       </button>
@@ -3176,7 +3295,7 @@ export default function AdminPage() {
 
                     <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
                       {guardrailsState.commonMisconceptions.map((misc, idx) => (
-                        <div key={idx} className="flex items-center justify-between gap-2 rounded-lg border border-[#292e42] bg-[#16161e] p-2 text-xs text-amber-200">
+                        <div key={idx} className="flex items-center justify-between gap-2 rounded-lg border border-[#1e2433] bg-[#0d0f17] p-2.5 text-xs text-amber-300">
                           <span>{misc}</span>
                           <button
                             type="button"
@@ -3185,7 +3304,7 @@ export default function AdminPage() {
                               setGuardrailsState({ ...guardrailsState, commonMisconceptions: next })
                               setIsCurriculumDirty(true)
                             }}
-                            className="text-[#565f89] hover:text-red-400"
+                            className="text-slate-400 hover:text-rose-400 transition-colors"
                           >
                             <Trash2 className="size-3.5" />
                           </button>
@@ -3197,17 +3316,17 @@ export default function AdminPage() {
 
                 {/* Right Column (6): 3-Tier Progressive Hint Ladder & Zero-Spoiler Mode */}
                 <div className="xl:col-span-6 space-y-4">
-                  <div className="rounded-xl border border-[#24283b] bg-[#1a1b26] p-4 space-y-4">
-                    <div className="flex items-center justify-between border-b border-[#24283b] pb-2">
+                  <div className="rounded-xl border border-[#1e2433] bg-[#121520] p-5 space-y-4 shadow-sm">
+                    <div className="flex items-center justify-between border-b border-[#1a1f2c] pb-3">
                       <div className="flex items-center gap-2">
-                        <Sparkles className="size-4 text-[#bb9af7]" />
-                        <h3 className="text-xs font-bold text-white">3-Tier Progressive Hint Ladder</h3>
+                        <Sparkles className="size-4 text-purple-400" />
+                        <h3 className="text-sm font-bold text-slate-200">3-Tier Progressive Hint Ladder</h3>
                       </div>
-                      <span className="text-[10px] text-[#565f89]">Multi-turn Socratic Scaffolding</span>
+                      <span className="text-[11px] font-mono text-slate-400">Multi-turn Socratic Scaffolding</span>
                     </div>
 
                     <div>
-                      <label className="text-[11px] font-semibold text-[#7aa2f7]">
+                      <label className="text-[11px] font-semibold text-blue-400">
                         Tier 1: Conceptual Probe (Minimal Nudge)
                       </label>
                       <textarea
@@ -3220,12 +3339,12 @@ export default function AdminPage() {
                           })
                           setIsCurriculumDirty(true)
                         }}
-                        className="mt-1 w-full rounded border border-[#292e42] bg-[#16161e] p-2.5 text-xs text-[#c0caf5] leading-relaxed focus:border-[#7aa2f7] focus:outline-none"
+                        className="mt-1 w-full rounded-lg border border-[#23293b] bg-[#0d0f17] p-2.5 text-xs text-slate-200 leading-relaxed focus:border-blue-500 focus:outline-none"
                       />
                     </div>
 
                     <div>
-                      <label className="text-[11px] font-semibold text-[#bb9af7]">
+                      <label className="text-[11px] font-semibold text-purple-400">
                         Tier 2: Targeted Structural Hint (Directed Focus)
                       </label>
                       <textarea
@@ -3238,12 +3357,12 @@ export default function AdminPage() {
                           })
                           setIsCurriculumDirty(true)
                         }}
-                        className="mt-1 w-full rounded border border-[#292e42] bg-[#16161e] p-2.5 text-xs text-[#c0caf5] leading-relaxed focus:border-[#bb9af7] focus:outline-none"
+                        className="mt-1 w-full rounded-lg border border-[#23293b] bg-[#0d0f17] p-2.5 text-xs text-slate-200 leading-relaxed focus:border-purple-500 focus:outline-none"
                       />
                     </div>
 
                     <div>
-                      <label className="text-[11px] font-semibold text-[#7dcfff]">
+                      <label className="text-[11px] font-semibold text-cyan-400">
                         Tier 3: Boundary / Pseudo-logic Nudge (Specific Invariant)
                       </label>
                       <textarea
@@ -3256,14 +3375,14 @@ export default function AdminPage() {
                           })
                           setIsCurriculumDirty(true)
                         }}
-                        className="mt-1 w-full rounded border border-[#292e42] bg-[#16161e] p-2.5 text-xs text-[#c0caf5] leading-relaxed focus:border-[#7dcfff] focus:outline-none"
+                        className="mt-1 w-full rounded-lg border border-[#23293b] bg-[#0d0f17] p-2.5 text-xs text-slate-200 leading-relaxed focus:border-cyan-500 focus:outline-none"
                       />
                     </div>
 
-                    <div className="flex items-center justify-between pt-3 border-t border-[#24283b]">
+                    <div className="flex items-center justify-between pt-3 border-t border-[#1a1f2c]">
                       <div>
                         <div className="text-xs font-bold text-white">Strict Zero-Spoiler Policy</div>
-                        <div className="text-[11px] text-[#565f89]">AI Tutor will never output direct code solutions without proof of invariants.</div>
+                        <div className="text-[11px] text-slate-400">AI Tutor will never output direct code solutions without proof of invariants.</div>
                       </div>
                       <button
                         type="button"
@@ -3276,8 +3395,8 @@ export default function AdminPage() {
                         }}
                         className={`rounded-full px-3 py-1 text-xs font-bold transition-all ${
                           guardrailsState.zeroSpoilerMode
-                            ? "bg-emerald-500 text-[#16161e]"
-                            : "border border-[#292e42] bg-[#16161e] text-[#565f89]"
+                            ? "bg-emerald-500 text-slate-900 shadow-sm"
+                            : "border border-[#23293b] bg-[#0d0f17] text-slate-400"
                         }`}
                       >
                         {guardrailsState.zeroSpoilerMode ? "ON" : "OFF"}
@@ -3291,13 +3410,13 @@ export default function AdminPage() {
             {/* 5. MODAL: CREATE NEW NODE */}
             {isNewNodeModalOpen && (
               <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-                <div className="w-full max-w-md rounded-2xl border border-[#24283b] bg-[#1a1b26] p-6 shadow-2xl space-y-4">
-                  <div className="flex items-center justify-between border-b border-[#24283b] pb-3">
-                    <h3 className="text-sm font-bold text-white">Create New Curriculum Node</h3>
+                <div className="w-full max-w-md rounded-2xl border border-[#1e2433] bg-[#121520] p-6 shadow-2xl space-y-4">
+                  <div className="flex items-center justify-between border-b border-[#1a1f2c] pb-3">
+                    <h3 className="text-sm font-bold text-slate-100">Create New Curriculum Node</h3>
                     <button
                       type="button"
                       onClick={() => setIsNewNodeModalOpen(false)}
-                      className="text-[#565f89] hover:text-white"
+                      className="text-slate-400 hover:text-white"
                     >
                       <X className="size-4" />
                     </button>
@@ -3305,63 +3424,63 @@ export default function AdminPage() {
 
                   <div className="space-y-3">
                     <div>
-                      <label className="text-[11px] font-semibold text-[#565f89]">Node Label</label>
+                      <label className="text-[11px] font-semibold text-slate-400">Node Label</label>
                       <input
                         type="text"
                         value={newNodeData.label}
                         onChange={(e) => setNewNodeData({ ...newNodeData, label: e.target.value })}
                         placeholder="e.g. Red-Black Tree"
-                        className="mt-1 w-full rounded border border-[#292e42] bg-[#16161e] px-3 py-1.5 text-xs text-white focus:outline-none"
+                        className="mt-1 w-full rounded-lg border border-[#23293b] bg-[#0d0f17] px-3 py-1.5 text-xs text-white focus:border-blue-500 focus:outline-none"
                       />
                     </div>
 
                     <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="text-[11px] font-semibold text-[#565f89]">Short Code</label>
+                        <label className="text-[11px] font-semibold text-slate-400">Short Code</label>
                         <input
                           type="text"
                           value={newNodeData.shortCode}
                           onChange={(e) => setNewNodeData({ ...newNodeData, shortCode: e.target.value })}
                           placeholder="09"
-                          className="mt-1 w-full rounded border border-[#292e42] bg-[#16161e] px-3 py-1.5 text-xs text-white focus:outline-none"
+                          className="mt-1 w-full rounded-lg border border-[#23293b] bg-[#0d0f17] px-3 py-1.5 text-xs text-white focus:border-blue-500 focus:outline-none"
                         />
                       </div>
                       <div>
-                        <label className="text-[11px] font-semibold text-[#565f89]">Target Complexity</label>
+                        <label className="text-[11px] font-semibold text-slate-400">Target Complexity</label>
                         <input
                           type="text"
                           value={newNodeData.targetComplexity}
                           onChange={(e) => setNewNodeData({ ...newNodeData, targetComplexity: e.target.value })}
                           placeholder="O(log N)"
-                          className="mt-1 w-full rounded border border-[#292e42] bg-[#16161e] px-3 py-1.5 text-xs font-mono text-[#7aa2f7] focus:outline-none"
+                          className="mt-1 w-full rounded-lg border border-[#23293b] bg-[#0d0f17] px-3 py-1.5 text-xs font-mono text-blue-400 focus:border-blue-500 focus:outline-none"
                         />
                       </div>
                     </div>
 
                     <div>
-                      <label className="text-[11px] font-semibold text-[#565f89]">Description</label>
+                      <label className="text-[11px] font-semibold text-slate-400">Description</label>
                       <textarea
                         rows={2}
                         value={newNodeData.description}
                         onChange={(e) => setNewNodeData({ ...newNodeData, description: e.target.value })}
                         placeholder="Brief summary of the data structure or topic..."
-                        className="mt-1 w-full rounded border border-[#292e42] bg-[#16161e] p-2.5 text-xs text-[#c0caf5] focus:outline-none"
+                        className="mt-1 w-full rounded-lg border border-[#23293b] bg-[#0d0f17] p-2.5 text-xs text-slate-200 focus:border-blue-500 focus:outline-none"
                       />
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#24283b]">
+                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#1a1f2c]">
                     <button
                       type="button"
                       onClick={() => setIsNewNodeModalOpen(false)}
-                      className="rounded-lg border border-[#292e42] bg-[#16161e] px-3 py-1.5 text-xs font-medium text-[#c0caf5] hover:bg-[#24283b]"
+                      className="rounded-lg border border-[#23293b] bg-[#141824] px-3 py-1.5 text-xs font-semibold text-slate-300 hover:border-slate-500 hover:bg-[#1a2030] transition-colors"
                     >
                       Cancel
                     </button>
                     <button
                       type="button"
                       onClick={handleCreateNewNode}
-                      className="rounded-lg bg-[#7aa2f7] px-4 py-1.5 text-xs font-bold text-[#16161e] hover:bg-[#7aa2f7]/90"
+                      className="rounded-lg border border-blue-500/40 bg-blue-500/15 px-4 py-1.5 text-xs font-semibold text-blue-300 hover:bg-blue-500/25 transition-all shadow-sm"
                     >
                       Create Node
                     </button>
@@ -3372,257 +3491,306 @@ export default function AdminPage() {
           </div>
         )}
 
-        {/* ==================== TAB 3: USERS & PROGRESS CONTROL ==================== */}
+        {/* ==================== MODULE 3: USER & ROLE MANAGEMENT ==================== */}
         {activeTab === "users" && (
-          <div className="flex flex-1 flex-col overflow-hidden p-6 space-y-4">
-            {/* 1-Click Demo Scenario Switcher (Full Control Panel) */}
-            <div className="rounded-xl border border-[#292e42] bg-[#1a1b26] p-4 space-y-3">
-              <div className="flex items-center justify-between border-b border-[#292e42]/60 pb-2.5">
-                <div className="flex items-center gap-2">
-                  <Zap className="size-4 text-[#7aa2f7]" />
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-white">
-                    1-Click Demo Scenario Switcher (Live Supabase & Storage Sync)
-                  </h3>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={handleRestoreSeedsAction}
-                    disabled={isApplyingPreset}
-                    className="flex items-center gap-1.5 rounded-lg border border-[#292e42] bg-[#16161e] px-2.5 py-1 text-xs font-medium text-[#c0caf5] hover:border-[#7aa2f7]/50 hover:text-white transition-colors disabled:opacity-50"
-                  >
-                    <RefreshCw className={`size-3 text-[#565f89] ${isApplyingPreset ? "animate-spin" : ""}`} />
-                    <span>Restore CS101 Seed</span>
-                  </button>
-                  <button
-                    onClick={handleResetStudent}
-                    disabled={isResettingProgress}
-                    className="flex items-center gap-1.5 rounded-lg border border-[#bb9af7]/40 bg-[#bb9af7]/10 px-2.5 py-1 text-xs font-medium text-[#bb9af7] hover:bg-[#bb9af7]/20 transition-colors disabled:opacity-50"
-                  >
-                    {isResettingProgress ? <Loader2 className="size-3 animate-spin" /> : <RotateCcw className="size-3" />}
-                    <span>Reset to 0%</span>
-                  </button>
-                </div>
+          <div className="flex flex-1 flex-col overflow-y-auto p-6 space-y-6 bg-[#0b0d14]">
+            {/* Unified Page Header */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#1e2433] pb-4 shrink-0">
+              <div>
+                <h1 className="text-xl font-bold tracking-tight text-slate-100 flex items-center gap-2">
+                  <span>User & Role Management</span>
+                  <span className="rounded-full bg-blue-500/10 px-2 py-0.5 text-[11px] font-semibold text-blue-400 border border-blue-500/20 font-mono">
+                    {usersList.length} Accounts
+                  </span>
+                </h1>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Manage platform accounts, roles, and deterministic demo progress presets.
+                </p>
               </div>
-
-              {/* 3 Preset Cards */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                {/* Preset 1 */}
-                <div
-                  onClick={() => !isApplyingPreset && handleApplyDemoPresetAction("empty")}
-                  className="rounded-lg border border-[#292e42] bg-[#16161e] p-3 hover:border-[#7dcfff]/60 hover:bg-[#24283b]/40 cursor-pointer transition-all flex flex-col justify-between group"
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleRestoreSeedsAction}
+                  disabled={isApplyingPreset}
+                  className="flex items-center gap-1.5 rounded-lg border border-[#23293b] bg-[#141824] px-3 py-1.5 text-xs font-semibold text-slate-300 hover:border-slate-600 hover:bg-[#1a2030] transition-colors shadow-sm disabled:opacity-50"
+                  title="Restore default CS101 syllabus seeds"
                 >
-                  <div>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <span className="font-mono text-[11px] font-bold text-[#7dcfff]">Preset 1</span>
-                      <span className="rounded bg-[#7dcfff]/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#7dcfff] border border-[#7dcfff]/30">0% Empty</span>
-                    </div>
-                    <h4 className="text-xs font-bold text-white group-hover:text-[#7dcfff] transition-colors">Onboarding State</h4>
-                    <p className="mt-1 text-[11px] text-[#565f89] leading-relaxed">
-                      Clears uploaded syllabus and resets user progress to 0% for demoing the upload & AI roadmap generation workflow.
-                    </p>
-                  </div>
-                  <div className="mt-2.5 pt-2 border-t border-[#292e42]/40 flex items-center justify-between">
-                    <span className="text-[10px] text-[#565f89] font-mono">0/10 Nodes</span>
-                    <span className="text-[11px] text-[#7dcfff] font-semibold flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
-                      Activate <ArrowRight className="size-3" />
-                    </span>
-                  </div>
-                </div>
-
-                {/* Preset 2 */}
-                <div
-                  onClick={() => !isApplyingPreset && handleApplyDemoPresetAction("mid_course")}
-                  className="rounded-lg border border-[#7aa2f7]/40 bg-[#7aa2f7]/5 p-3 hover:border-[#7aa2f7] hover:bg-[#7aa2f7]/10 cursor-pointer transition-all flex flex-col justify-between group"
+                  <RefreshCw className={`size-3.5 text-blue-400 ${isApplyingPreset ? "animate-spin" : ""}`} />
+                  <span>Restore CS101 Seed</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetStudent}
+                  disabled={isResettingProgress}
+                  className="flex items-center gap-1.5 rounded-lg border border-purple-500/40 bg-purple-500/15 px-3 py-1.5 text-xs font-semibold text-purple-300 hover:bg-purple-500/25 transition-all shadow-sm disabled:opacity-50"
+                  title="Reset student progress back to 0%"
                 >
-                  <div>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <span className="font-mono text-[11px] font-bold text-[#7aa2f7]">Preset 2</span>
-                      <span className="rounded bg-[#7aa2f7]/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#7aa2f7] border border-[#7aa2f7]/40">67% AVL Bug</span>
-                    </div>
-                    <h4 className="text-xs font-bold text-white group-hover:text-[#7aa2f7] transition-colors">Mid-Course Socratic Demo</h4>
-                    <p className="mt-1 text-[11px] text-[#565f89] leading-relaxed">
-                      Unlocks 8/10 nodes. Active at AVL Tree with draft code waiting for pointer rotation fix and 2/3 hints remaining.
-                    </p>
-                  </div>
-                  <div className="mt-2.5 pt-2 border-t border-[#7aa2f7]/20 flex items-center justify-between">
-                    <span className="text-[10px] text-[#7aa2f7] font-mono">8/10 Nodes (21/30 Tasks)</span>
-                    <span className="text-[11px] text-[#7aa2f7] font-semibold flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
-                      Activate <ArrowRight className="size-3" />
-                    </span>
-                  </div>
-                </div>
-
-                {/* Preset 3 */}
-                <div
-                  onClick={() => !isApplyingPreset && handleApplyDemoPresetAction("mastery")}
-                  className="rounded-lg border border-[#292e42] bg-[#16161e] p-3 hover:border-emerald-500/60 hover:bg-[#24283b]/40 cursor-pointer transition-all flex flex-col justify-between group"
-                >
-                  <div>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <span className="font-mono text-[11px] font-bold text-emerald-400">Preset 3</span>
-                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-400 border border-emerald-500/30">100% Mastered</span>
-                    </div>
-                    <h4 className="text-xs font-bold text-white group-hover:text-emerald-400 transition-colors">Full Mastery Completion</h4>
-                    <p className="mt-1 text-[11px] text-[#565f89] leading-relaxed">
-                      Marks all 10 nodes and 30 tasks as completed with full badges, certificates, and perfect scores.
-                    </p>
-                  </div>
-                  <div className="mt-2.5 pt-2 border-t border-[#292e42]/40 flex items-center justify-between">
-                    <span className="text-[10px] text-emerald-400 font-mono">10/10 Nodes (30/30 Tasks)</span>
-                    <span className="text-[11px] text-emerald-400 font-semibold flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
-                      Activate <ArrowRight className="size-3" />
-                    </span>
-                  </div>
-                </div>
+                  {isResettingProgress ? <Loader2 className="size-3.5 animate-spin" /> : <RotateCcw className="size-3.5" />}
+                  <span>Reset to 0%</span>
+                </button>
               </div>
             </div>
 
-            {/* Users Table */}
-            <div className="flex-1 overflow-auto rounded-xl border border-[#292e42] bg-[#1a1b26]">
-              <table className="w-full text-left text-xs">
-                <thead className="sticky top-0 z-10 border-b border-[#292e42] bg-[#16161e] font-mono text-[11px] font-semibold text-[#7dcfff] uppercase">
-                  <tr>
-                    <th className="px-4 py-3">User Email</th>
-                    <th className="px-4 py-3">Full Name</th>
-                    <th className="px-4 py-3">Role</th>
-                    <th className="px-4 py-3">Completed Tasks</th>
-                    <th className="px-4 py-3">Hints Remaining</th>
-                    <th className="px-4 py-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#292e42]/50">
-                  {usersList.map((user, uIdx) => {
-                    const prog = progressList.find(
-                      (p) =>
-                        String(p.user_id) === String(user.id) ||
-                        String(p.user_id) === String(user.email)
-                    )
+            {/* Demo Presets Controller (Synchronized with Dashboard Design) */}
+            <div className="rounded-xl border border-[#1e2433] bg-[#121520] p-5 shadow-sm space-y-4 shrink-0">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#1a1f2c] pb-3">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-200 flex items-center gap-2">
+                    <Sliders className="size-4 text-purple-400" />
+                    <span>Demo Presets Controller</span>
+                  </h2>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Inject deterministic mastery states directly into target learner account.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] text-slate-500 font-medium">Target User:</span>
+                  <select
+                    value={selectedUserId}
+                    onChange={(e) => setSelectedUserId(e.target.value)}
+                    className="rounded-lg border border-[#23293b] bg-[#0d0f17] px-2.5 py-1 text-xs font-semibold text-slate-200 outline-none focus:border-blue-500 font-mono"
+                  >
+                    {usersList.map((st) => (
+                      <option key={String(st.id)} value={String(st.id)}>
+                        {st.email} ({st.full_name || st.fullName || "User"})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
 
-                    // Safely calculate completed tasks count
-                    let completedCount = 0
-                    if (prog?.completed_tasks) {
-                      if (typeof prog.completed_tasks === "object") {
-                        completedCount = Object.keys(prog.completed_tasks).length
-                      } else if (typeof prog.completed_tasks === "string") {
-                        try {
-                          const parsed = JSON.parse(prog.completed_tasks)
-                          completedCount =
-                            typeof parsed === "object" && parsed !== null
-                              ? Object.keys(parsed).length
-                              : 0
-                        } catch {}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {/* Preset 1 */}
+                <button
+                  type="button"
+                  onClick={() => !isApplyingPreset && handleApplyDemoPresetAction("empty")}
+                  disabled={isApplyingPreset}
+                  className="group flex flex-col items-start gap-1 rounded-xl border border-[#23293b] bg-[#0d0f17] p-3 text-left hover:border-slate-500 hover:bg-[#151926] transition-all disabled:opacity-50"
+                >
+                  <div className="flex items-center justify-between w-full">
+                    <span className="text-xs font-bold text-slate-200 group-hover:text-white">Preset 1</span>
+                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-mono text-slate-400 border border-slate-700">0% Empty</span>
+                  </div>
+                  <span className="text-[11px] font-medium text-slate-400">Onboarding State</span>
+                  <span className="text-[10px] text-slate-500 mt-1 leading-relaxed">
+                    Clears uploaded syllabus and resets user progress to 0% for demoing the upload & AI roadmap generation workflow.
+                  </span>
+                  <div className="mt-2.5 pt-2 border-t border-[#1e2433] w-full flex items-center justify-between">
+                    <span className="text-[10px] text-slate-500 font-mono">0/10 Nodes</span>
+                    <span className="text-[11px] text-slate-300 font-semibold flex items-center gap-1 group-hover:text-white group-hover:translate-x-0.5 transition-all">
+                      Activate <ArrowRight className="size-3" />
+                    </span>
+                  </div>
+                </button>
+
+                {/* Preset 2 */}
+                <button
+                  type="button"
+                  onClick={() => !isApplyingPreset && handleApplyDemoPresetAction("mid_course")}
+                  disabled={isApplyingPreset}
+                  className="group flex flex-col items-start gap-1 rounded-xl border border-blue-500/30 bg-blue-500/5 p-3 text-left hover:border-blue-500 hover:bg-blue-500/10 transition-all disabled:opacity-50"
+                >
+                  <div className="flex items-center justify-between w-full">
+                    <span className="text-xs font-bold text-blue-300 group-hover:text-blue-200">Preset 2</span>
+                    <span className="rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-mono font-bold text-blue-400 border border-blue-500/30">67% AVL Bug</span>
+                  </div>
+                  <span className="text-[11px] font-medium text-blue-300">Mid-Course Socratic Demo</span>
+                  <span className="text-[10px] text-slate-400 mt-1 leading-relaxed">
+                    Unlocks 8/10 nodes. Active at AVL Tree with draft code waiting for pointer rotation fix and 2/3 hints remaining.
+                  </span>
+                  <div className="mt-2.5 pt-2 border-t border-blue-500/20 w-full flex items-center justify-between">
+                    <span className="text-[10px] text-blue-400 font-mono">8/10 Nodes (21/30 Tasks)</span>
+                    <span className="text-[11px] text-blue-300 font-semibold flex items-center gap-1 group-hover:translate-x-0.5 transition-all">
+                      Activate <ArrowRight className="size-3" />
+                    </span>
+                  </div>
+                </button>
+
+                {/* Preset 3 */}
+                <button
+                  type="button"
+                  onClick={() => !isApplyingPreset && handleApplyDemoPresetAction("mastery")}
+                  disabled={isApplyingPreset}
+                  className="group flex flex-col items-start gap-1 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 text-left hover:border-emerald-500 hover:bg-emerald-500/10 transition-all disabled:opacity-50"
+                >
+                  <div className="flex items-center justify-between w-full">
+                    <span className="text-xs font-bold text-emerald-300 group-hover:text-emerald-200">Preset 3</span>
+                    <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-mono font-bold text-emerald-400 border border-emerald-500/30">100% Mastered</span>
+                  </div>
+                  <span className="text-[11px] font-medium text-emerald-300">Full Mastery Completion</span>
+                  <span className="text-[10px] text-slate-400 mt-1 leading-relaxed">
+                    Marks all 10 nodes and 30 tasks as completed with full badges, certificates, and perfect scores.
+                  </span>
+                  <div className="mt-2.5 pt-2 border-t border-emerald-500/20 w-full flex items-center justify-between">
+                    <span className="text-[10px] text-emerald-400 font-mono">10/10 Nodes (30/30 Tasks)</span>
+                    <span className="text-[11px] text-emerald-300 font-semibold flex items-center gap-1 group-hover:translate-x-0.5 transition-all">
+                      Activate <ArrowRight className="size-3" />
+                    </span>
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            {/* Users Table Card */}
+            <div className="rounded-xl border border-[#1e2433] bg-[#121520] overflow-hidden flex-1 flex flex-col min-h-0 shadow-sm">
+              <div className="flex items-center justify-between border-b border-[#1e2433] bg-[#0d0f17] px-4 py-3 shrink-0">
+                <div className="flex items-center gap-2">
+                  <Users className="size-4 text-blue-400" />
+                  <h3 className="text-sm font-bold text-slate-200">Registered Platform Accounts</h3>
+                </div>
+                <span className="text-[11px] font-mono text-slate-500">{usersList.length} Total Users</span>
+              </div>
+
+              <div className="flex-1 overflow-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="sticky top-0 z-10 border-b border-[#1e2433] bg-[#0d0f17] font-mono text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+                    <tr>
+                      <th className="px-4 py-3">User Email</th>
+                      <th className="px-4 py-3">Full Name</th>
+                      <th className="px-4 py-3">Role</th>
+                      <th className="px-4 py-3">Completed Tasks</th>
+                      <th className="px-4 py-3">Hints Remaining</th>
+                      <th className="px-4 py-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#171b26]">
+                    {usersList.map((user, uIdx) => {
+                      const prog = progressList.find(
+                        (p) =>
+                          String(p.user_id) === String(user.id) ||
+                          String(p.user_id) === String(user.email)
+                      )
+
+                      let completedCount = 0
+                      if (prog?.completed_tasks) {
+                        if (typeof prog.completed_tasks === "object") {
+                          completedCount = Object.keys(prog.completed_tasks).length
+                        } else if (typeof prog.completed_tasks === "string") {
+                          try {
+                            const parsed = JSON.parse(prog.completed_tasks)
+                            completedCount =
+                              typeof parsed === "object" && parsed !== null
+                                ? Object.keys(parsed).length
+                                : 0
+                          } catch {}
+                        }
                       }
-                    }
 
-                    // Safely extract scalar number for hints_remaining
-                    let hintsNumber = 3
-                    if (
-                      prog &&
-                      prog.hints_remaining !== undefined &&
-                      prog.hints_remaining !== null
-                    ) {
-                      const hr = prog.hints_remaining
-                      if (typeof hr === "number") {
-                        hintsNumber = hr
-                      } else if (typeof hr === "string" && !isNaN(Number(hr))) {
-                        hintsNumber = Number(hr)
-                      } else if (typeof hr === "object") {
-                        const vals = Object.values(hr)
-                        const firstNum = vals.find((v) => typeof v === "number")
-                        hintsNumber = typeof firstNum === "number" ? (firstNum as number) : 3
+                      let hintsNumber = 3
+                      if (
+                        prog &&
+                        prog.hints_remaining !== undefined &&
+                        prog.hints_remaining !== null
+                      ) {
+                        const hr = prog.hints_remaining
+                        if (typeof hr === "number") {
+                          hintsNumber = hr
+                        } else if (typeof hr === "string" && !isNaN(Number(hr))) {
+                          hintsNumber = Number(hr)
+                        } else if (typeof hr === "object") {
+                          const vals = Object.values(hr)
+                          const firstNum = vals.find((v) => typeof v === "number")
+                          hintsNumber = typeof firstNum === "number" ? (firstNum as number) : 3
+                        }
                       }
-                    }
 
-                    const userEmail =
-                      typeof user?.email === "string" ? user.email : String(user?.email || "")
-                    const userFullName =
-                      typeof user?.full_name === "string"
-                        ? user.full_name
-                        : typeof user?.fullName === "string"
-                        ? user.fullName
-                        : "User"
-                    const userRole =
-                      typeof user?.role === "string" ? user.role : "student"
+                      const userEmail =
+                        typeof user?.email === "string" ? user.email : String(user?.email || "")
+                      const userFullName =
+                        typeof user?.full_name === "string"
+                          ? user.full_name
+                          : typeof user?.fullName === "string"
+                          ? user.fullName
+                          : "User"
+                      const userRole =
+                        typeof user?.role === "string" ? user.role : "student"
 
-                    return (
-                      <tr
-                        key={String(user.id || userEmail || uIdx)}
-                        className="hover:bg-[#24283b]/30"
-                      >
-                        <td className="px-4 py-3 font-mono text-[11px] text-white">
-                          {userEmail}
-                        </td>
-                        <td className="px-4 py-3 font-semibold text-[#c0caf5]">
-                          <div className="flex items-center gap-2">
-                            {userRole === "admin" && (
-                              <div className="flex size-6 shrink-0 items-center justify-center rounded-full bg-gradient-to-tr from-[#6366f1] via-[#8b5cf6] to-[#d946ef] text-white shadow-sm ring-1 ring-purple-400/40">
-                                <ShieldCheck className="size-3.5 text-white" />
-                              </div>
-                            )}
-                            <span>{userFullName}</span>
-                          </div>
-                        </td>
-                        <td className="px-4 py-3">
-                          <select
-                            value={userRole}
-                            onChange={async (e) => {
-                              await updateUserRole(user.id, e.target.value)
-                              showToast(`Updated ${userEmail} role to ${e.target.value}!`)
-                              loadRelationalContext()
-                            }}
-                            className="rounded border border-[#292e42] bg-[#16161e] px-2 py-1 text-xs font-semibold text-[#bb9af7]"
-                          >
-                            <option value="student">student</option>
-                            <option value="tutor">tutor</option>
-                            <option value="admin">admin</option>
-                          </select>
-                        </td>
-                        <td className="px-4 py-3 font-mono text-cyan">
-                          {userRole === "admin" ? (
-                            <span className="text-[#565f89] text-[11px] italic">N/A (Admin)</span>
-                          ) : (
-                            `${completedCount} tasks`
-                          )}
-                        </td>
-                        <td className="px-4 py-3 font-mono text-amber-300">
-                          {userRole === "admin" ? (
-                            <span className="text-[#565f89] text-[11px] italic">—</span>
-                          ) : (
-                            `${hintsNumber} / 10`
-                          )}
-                        </td>
-                        <td className="px-4 py-2 text-right whitespace-nowrap space-x-1.5">
-                          {userRole !== "admin" && (
-                            <button
-                              onClick={async () => {
-                                await updateUserHints(user.id, 5)
-                                showToast(`Refilled hints to 5 for ${userEmail}!`)
+                      return (
+                        <tr
+                          key={String(user.id || userEmail || uIdx)}
+                          className="hover:bg-[#151926]/70 transition-colors"
+                        >
+                          <td className="px-4 py-3.5 font-mono text-[11px] text-slate-200">
+                            {userEmail}
+                          </td>
+                          <td className="px-4 py-3.5 font-semibold text-slate-100">
+                            <div className="flex items-center gap-2">
+                              {userRole === "admin" && (
+                                <div className="flex size-6 shrink-0 items-center justify-center rounded-full bg-gradient-to-tr from-[#6366f1] via-[#8b5cf6] to-[#d946ef] text-white shadow-sm ring-1 ring-purple-400/40">
+                                  <Terminal className="size-3.5 text-white" />
+                                </div>
+                              )}
+                              <span>{userFullName}</span>
+                            </div>
+                          </td>
+                          <td className="px-4 py-3.5">
+                            <select
+                              value={userRole}
+                              onChange={async (e) => {
+                                await updateUserRole(user.id, e.target.value)
+                                showToast(`Updated ${userEmail} role to ${e.target.value}!`)
                                 loadRelationalContext()
                               }}
-                              className="inline-flex items-center gap-1 rounded-md border border-[#7dcfff]/40 bg-[#7dcfff]/10 h-7 px-2.5 text-xs font-medium text-[#7dcfff] hover:bg-[#7dcfff]/20 transition-colors"
+                              className={`rounded-lg border px-2.5 py-1 text-xs font-semibold outline-none transition-colors ${
+                                userRole === "admin"
+                                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
+                                  : userRole === "tutor"
+                                  ? "border-purple-500/30 bg-purple-500/10 text-purple-300"
+                                  : "border-blue-500/30 bg-blue-500/10 text-blue-400"
+                              }`}
                             >
-                              <span>Refill 5 Hints</span>
-                            </button>
-                          )}
+                              <option value="student" className="bg-[#0d0f17] text-slate-200">student</option>
+                              <option value="tutor" className="bg-[#0d0f17] text-slate-200">tutor</option>
+                              <option value="admin" className="bg-[#0d0f17] text-slate-200">admin</option>
+                            </select>
+                          </td>
+                          <td className="px-4 py-3.5 font-mono text-xs text-slate-300">
+                            {userRole === "admin" ? (
+                              <span className="text-slate-500 text-[11px] italic">N/A (Admin)</span>
+                            ) : (
+                              <span className="font-semibold text-blue-400">{completedCount} tasks</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3.5 font-mono text-xs">
+                            {userRole === "admin" ? (
+                              <span className="text-slate-500 text-[11px] italic">—</span>
+                            ) : (
+                              <span className="font-semibold text-amber-300">{hintsNumber} / 10</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3.5 text-right whitespace-nowrap space-x-2">
+                            {userRole !== "admin" && (
+                              <button
+                                onClick={async () => {
+                                  await updateUserHints(user.id, 5)
+                                  showToast(`Refilled hints to 5 for ${userEmail}!`)
+                                  loadRelationalContext()
+                                }}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-xs font-semibold text-cyan-300 hover:bg-cyan-500/20 transition-all shadow-sm"
+                              >
+                                <span>Refill 5 Hints</span>
+                              </button>
+                            )}
 
-                          <button
-                            onClick={() => {
-                              setSelectedUserId(user.id)
-                              setActiveTab("database")
-                              setSelectedTable("knowledge_documents")
-                              showToast(`Viewing documents of ${userEmail}`)
-                            }}
-                            className="inline-flex items-center gap-1 rounded-md border border-[#bb9af7]/40 bg-[#bb9af7]/10 h-7 px-2.5 text-xs font-medium text-[#bb9af7] hover:bg-[#bb9af7]/20 transition-colors"
-                          >
-                            <span>Scope User</span>
-                            <ArrowRight className="size-3" />
-                          </button>
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
+                            <button
+                              onClick={() => {
+                                setSelectedUserId(user.id)
+                                setActiveTab("database")
+                                setSelectedTable("knowledge_documents")
+                                showToast(`Viewing documents of ${userEmail}`)
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-[#23293b] bg-[#141824] px-2.5 py-1 text-xs font-semibold text-slate-300 hover:border-slate-500 hover:bg-[#1a2030] transition-colors shadow-sm"
+                            >
+                              <span>Scope User</span>
+                              <ArrowRight className="size-3 text-slate-400" />
+                            </button>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         )}
@@ -4675,5 +4843,19 @@ export default function AdminPage() {
         </div>
       )}
     </div>
+  )
+}
+
+export default function AdminPage() {
+  return (
+    <React.Suspense
+      fallback={
+        <div className="min-h-screen bg-[#16161e] flex items-center justify-center text-zinc-400 text-sm">
+          Loading Admin Console...
+        </div>
+      }
+    >
+      <AdminContent />
+    </React.Suspense>
   )
 }

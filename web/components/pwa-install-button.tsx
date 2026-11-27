@@ -12,7 +12,7 @@ import {
   Smartphone,
   X,
 } from "lucide-react"
-import { usePwaInstall } from "@/hooks/usePwaInstall"
+import { usePwaInstall } from "@/hooks"
 import { cn } from "@/lib/utils"
 
 export interface PwaInstallButtonProps

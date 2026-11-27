@@ -129,29 +129,29 @@
 
 [data-theme="light"],
 .light {
-  /* Crisp Developer Slate - Light Theme Defaults */
-  --bg-app: #F8FAFC;          /* Nền xám sứ lạnh dịu mắt, không dùng trắng tinh */
-  --bg-canvas: #F1F5F9;       /* Nền vùng đồ thị DAG & khung phụ */
-  --bg-surface: #FFFFFF;      /* Nền Card, Modal, Sidebar trắng sắc nét */
-  --bg-elevated: #F8FAFC;     /* Nền các thẻ con bên trong Card */
-  --bg-code: #F8FAFC;         /* Nền Code Editor kiểu GitHub Light */
-  --border-subtle: #E2E8F0;   /* Viền Slate 200 sắc nét */
-  --border-strong: #CBD5E1;   /* Viền khi hover hoặc active */
-  --text-primary: #0F172A;     /* Chữ chính Slate 900 */
-  --text-secondary: #475569;   /* Chữ mô tả Slate 600 */
-  --text-muted: #64748B;       /* Chữ phụ Slate 500 */
-  --accent-indigo: #4F46E5;   /* Indigo 600 đậm rõ trên nền sáng */
-  --accent-cyan: #0284C7;     /* Sky 600 cho trạng thái Active/Current */
-  --accent-amber: #D97706;    /* Amber 600 cho điểm nhấn cam */
-  --accent-emerald: #059669;  /* Emerald 600 cho trạng thái Completed */
-  --accent-purple: #7C3AED;   /* Violet 600 cho Socratic AI Hint */
-  --dot-grid-color: #CBD5E1;  /* Chấm lưới trên bản đồ Skill Tree */
-  --card-shadow: 0 4px 20px -2px rgba(15, 23, 42, 0.06), 0 1px 3px 0 rgba(15, 23, 42, 0.04);
+  /* Linear Cool Slate / Tokyo Night Day Light Theme */
+  --bg-app: #EEF1F6;          /* Xám khói lạnh làm nền chính canvas */
+  --bg-canvas: #EEF1F6;       /* Nền vùng đồ thị DAG & canvas */
+  --bg-surface: #F8FAFC;      /* Nền Card, Panel dịu mắt */
+  --bg-elevated: #FFFFFF;     /* Thẻ nổi bật, modal */
+  --bg-code: #F8FAFC;         /* Nền Code Editor sáng dịu */
+  --border-subtle: #E2E8F0;   /* Viền xám dịu */
+  --border-strong: #D1D8E3;   /* Viền sắc nét */
+  --text-primary: #111827;    /* Than chì đậm */
+  --text-secondary: #4B5563;  /* Xám lạnh */
+  --text-muted: #6B7280;      /* Xám phụ */
+  --accent-indigo: #4F46E5;   /* Chàm sâu Tokyo Night Day */
+  --accent-cyan: #0284C7;     /* Sky 600 */
+  --accent-amber: #D97706;    /* Amber */
+  --accent-emerald: #059669;  /* Xanh ngọc trầm */
+  --accent-purple: #4F46E5;   /* Indigo Accent */
+  --dot-grid-color: #B4C0D0;  /* Lưới chấm rõ nét kỹ thuật */
+  --card-shadow: 0 4px 20px -2px rgba(17, 24, 39, 0.05), 0 1px 3px 0 rgba(17, 24, 39, 0.04);
 
   /* Semantic Token Mapping for OffByOne Components */
   --color-background: var(--bg-app);
   --color-surface: var(--bg-surface);
-  --color-surface-secondary: var(--bg-canvas);
+  --color-surface-secondary: #E4E9F2;
   --color-surface-elevated: var(--bg-elevated);
   --color-text-primary: var(--text-primary);
   --color-text-secondary: var(--text-secondary);
@@ -165,7 +165,7 @@
   --color-success: var(--accent-emerald);
   --color-warning: var(--accent-amber);
   --color-danger: #DC2626;
-  --color-overlay: rgba(15, 23, 42, 0.45);
+  --color-overlay: rgba(17, 24, 39, 0.45);
   --color-shadow: var(--card-shadow);
   --color-primary-glow: rgba(79, 70, 229, 0.22);
 
@@ -173,16 +173,16 @@
   --foreground: var(--text-primary);
   --card: var(--bg-surface);
   --card-foreground: var(--text-primary);
-  --popover: var(--bg-surface);
+  --popover: var(--bg-elevated);
   --popover-foreground: var(--text-primary);
   --primary: var(--accent-indigo);
   --primary-foreground: #FFFFFF;
-  --secondary: var(--bg-canvas);
+  --secondary: #E4E9F2;
   --secondary-foreground: var(--text-primary);
-  --muted: var(--bg-elevated);
+  --muted: #E4E9F2;
   --muted-foreground: var(--text-muted);
-  --accent: var(--bg-elevated);
-  --accent-foreground: var(--text-primary);
+  --accent: #E0E7FF;
+  --accent-foreground: #3730A3;
   --destructive: #DC2626;
   --border: var(--border-strong);
   --input: var(--border-subtle);
@@ -318,4 +318,38 @@ nextjs-portal,
   letter-spacing: 0.01em;
   opacity: 0.92;
   pointer-events: none;
+}
+
+/* Monaco Editor Visualizer Active Execution Line Highlight */
+.monaco-editor .algopath-viz-active-line-bg {
+  background-color: rgba(79, 70, 229, 0.16) !important;
+  border-left: 3px solid #4F46E5 !important;
+}
+
+[data-theme="dark"] .monaco-editor .algopath-viz-active-line-bg,
+.dark .monaco-editor .algopath-viz-active-line-bg {
+  background-color: rgba(99, 102, 241, 0.22) !important;
+  border-left: 3px solid #818CF8 !important;
+}
+
+.monaco-editor .algopath-viz-active-line-gutter {
+  background-color: rgba(79, 70, 229, 0.28) !important;
+  border-radius: 2px;
+}
+
+.monaco-editor .algopath-viz-active-line-glyph::before {
+  content: "▶";
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  color: #4F46E5;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+[data-theme="dark"] .monaco-editor .algopath-viz-active-line-glyph::before,
+.dark .monaco-editor .algopath-viz-active-line-glyph::before {
+  color: #818CF8;
 }

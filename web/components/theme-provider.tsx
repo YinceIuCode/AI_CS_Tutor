@@ -1,7 +1,6 @@
 "use client"
 
 import * as React from "react"
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { ThemeProvider as NextThemesProvider, useTheme } from "next-themes"
 import { AuthProvider } from "@/contexts/AuthContext"
 import themeConfig from "@/config/theme.config.json"
@@ -94,35 +93,21 @@ function ThemeProvider({
   children,
   ...props
 }: React.ComponentProps<typeof NextThemesProvider>) {
-  const [queryClient] = React.useState(
-    () =>
-      new QueryClient({
-        defaultOptions: {
-          queries: {
-            staleTime: 1000 * 60 * 5,
-            refetchOnWindowFocus: false,
-          },
-        },
-      })
-  )
-
   return (
-    <QueryClientProvider client={queryClient}>
-      <AuthProvider>
-        <NextThemesProvider
-          attribute="data-theme"
-          defaultTheme="dark"
-          enableSystem={false}
-          storageKey="offbyone_theme"
-          disableTransitionOnChange
-          {...props}
-        >
-          <ThemeSync />
-          <ThemeHotkey />
-          {children}
-        </NextThemesProvider>
-      </AuthProvider>
-    </QueryClientProvider>
+    <AuthProvider>
+      <NextThemesProvider
+        attribute="data-theme"
+        defaultTheme="dark"
+        enableSystem={false}
+        storageKey="offbyone_theme"
+        disableTransitionOnChange
+        {...props}
+      >
+        <ThemeSync />
+        <ThemeHotkey />
+        {children}
+      </NextThemesProvider>
+    </AuthProvider>
   )
 }
 

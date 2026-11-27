@@ -3,7 +3,7 @@ from typing import Optional
 from fastapi import APIRouter, Request, Response, Depends, status
 from pydantic import BaseModel
 from modules.common.request import LoginRequest
-from modules.common.response import success_response, error_response
+from modules.common.response import PublicUserDTO, success_response, error_response
 from modules.authenticate.security import (
     verify_password_with_timing_mitigation,
     hash_password,
@@ -92,14 +92,13 @@ def login(request_data: LoginRequest, request: Request, response: Response):
         path="/"
     )
 
-    public_user = {
-        "id": user_id,
-        "email": normalized_email,
-        "fullName": user.get("full_name") or "User",
-        "role": role,
-        "accountType": account_type,
-        "token": access_token
-    }
+    public_user = PublicUserDTO(
+        id=user_id,
+        email=normalized_email,
+        fullName=user.get("full_name") or "User",
+        role=role,
+        accountType=account_type,
+    ).model_dump()
 
     return success_response(
         {
@@ -146,14 +145,13 @@ def refresh_token_endpoint(request: Request, response: Response, body: Optional[
         path="/"
     )
 
-    public_user = {
-        "id": user_id,
-        "email": email,
-        "fullName": user.get("full_name") or "User",
-        "role": role,
-        "accountType": account_type,
-        "token": new_access_token
-    }
+    public_user = PublicUserDTO(
+        id=user_id,
+        email=email,
+        fullName=user.get("full_name") or "User",
+        role=role,
+        accountType=account_type,
+    ).model_dump()
 
     return success_response(
         {
@@ -202,14 +200,13 @@ def login_as_guest(response: Response):
         path="/"
     )
 
-    public_user = {
-        "id": guest_id,
-        "email": email,
-        "fullName": "Guest Student",
-        "role": role,
-        "accountType": account_type,
-        "token": access_token
-    }
+    public_user = PublicUserDTO(
+        id=guest_id,
+        email=email,
+        fullName="Guest Student",
+        role=role,
+        accountType=account_type,
+    ).model_dump()
 
     return success_response({
         "user": public_user,

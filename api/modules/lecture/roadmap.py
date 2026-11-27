@@ -1,11 +1,97 @@
 import copy
-from typing import Dict, Any, Optional
-from fastapi import APIRouter, status
+from typing import Dict, Any, List, Optional
+from fastapi import APIRouter, Depends, status
+from pydantic import BaseModel
+from modules.authenticate.dependencies import get_current_user
 from modules.common.request import QuizEvaluateRequest
-from modules.common.response import success_response, error_response
+from modules.common.response import TaskDetailDTO, UserProgressDTO, success_response, error_response
+from modules.lecture.roadmap_generator import (
+    generate_module_tasks,
+    generate_roadmap_skeleton,
+)
 from services.database.database import DatabaseService
 
 router = APIRouter(prefix="/api", tags=["Roadmap & Lectures"])
+
+
+class RoadmapGenerateRequest(BaseModel):
+    topic: str = "Cấu trúc dữ liệu & Giải thuật bằng C++"
+    language: str = "C++"
+    moduleCount: int = 3
+    targetModules: Optional[List[str]] = None
+
+
+class ModuleDetailGenerateRequest(BaseModel):
+    courseTitle: str = "Cấu trúc dữ liệu & Giải thuật bằng C++"
+    language: str = "C++"
+    module: Dict[str, Any]
+    forceRegenerate: bool = False
+
+
+@router.post("/roadmap/generate")
+def generate_roadmap_tier1(request: RoadmapGenerateRequest):
+    try:
+        skeleton = generate_roadmap_skeleton(
+            topic=request.topic,
+            language=request.language,
+            module_count=request.moduleCount,
+            target_modules=request.targetModules,
+        )
+        return success_response(skeleton)
+    except Exception as exc:
+        return error_response(
+            f"Không thể sinh khung Roadmap: {exc}",
+            status_code=status.HTTP_502_BAD_GATEWAY,
+        )
+
+
+@router.post("/roadmap/modules/{module_id}/generate")
+def generate_module_detail_tier2(module_id: str, request: ModuleDetailGenerateRequest):
+    if not request.forceRegenerate:
+        existing_rows = DatabaseService.get_tasks_by_node_id(module_id)
+        by_type = {row.get("task_type"): row for row in existing_rows if row.get("task_type")}
+        if {"theory", "quiz", "coding"}.issubset(by_type.keys()):
+            cached_tasks = {
+                t_type: {
+                    "id": by_type[t_type]["id"],
+                    "type": t_type,
+                    "title": by_type[t_type].get("title", ""),
+                    **(by_type[t_type].get("content") or {}),
+                }
+                for t_type in ("theory", "quiz", "coding")
+            }
+            return success_response(
+                {
+                    "moduleId": module_id,
+                    "isGenerated": True,
+                    "source": "database",
+                    "retriesUsed": 0,
+                    "tasks": cached_tasks,
+                }
+            )
+
+    module_meta = {**request.module, "id": request.module.get("id") or module_id}
+    try:
+        tasks, retries_used, validation_errors = generate_module_tasks(
+            course_title=request.courseTitle,
+            module_meta=module_meta,
+            language=request.language,
+        )
+        return success_response(
+            {
+                "moduleId": module_id,
+                "isGenerated": True,
+                "source": "llm",
+                "retriesUsed": retries_used,
+                "validationErrors": validation_errors,
+                "tasks": tasks,
+            }
+        )
+    except Exception as exc:
+        return error_response(
+            f"Không thể sinh chi tiết module '{module_id}': {exc}",
+            status_code=status.HTTP_502_BAD_GATEWAY,
+        )
 
 @router.get("/roadmap")
 def get_roadmap(document_id: Optional[str] = None):
@@ -75,13 +161,22 @@ def get_task_detail(task_id: str):
     content = copy.deepcopy(task.get("content", {}))
 
     # CRUCIAL SECURITY FILTERING:
-    # 1. If Quiz: Strip 'isCorrect' so client cannot inspect element to cheat!
+    # 1. If Quiz: Strip 'isCorrect' and 'explanation' from both single & multi-question quizzes
     if task.get("task_type") == "quiz":
         if "options" in content and isinstance(content["options"], list):
             for opt in content["options"]:
                 if isinstance(opt, dict):
                     opt.pop("isCorrect", None)
-        content.pop("explanation", None)  # Hide answer explanation until submitted
+        if "questions" in content and isinstance(content["questions"], list):
+            for q in content["questions"]:
+                if isinstance(q, dict):
+                    q.pop("correctOption", None)
+                    q.pop("explanation", None)
+                    if isinstance(q.get("options"), list):
+                        for opt in q["options"]:
+                            if isinstance(opt, dict):
+                                opt.pop("isCorrect", None)
+        content.pop("explanation", None)
 
     # 2. If Coding: Hide hidden test cases from public endpoint
     elif task.get("task_type") == "coding":
@@ -91,14 +186,15 @@ def get_task_detail(task_id: str):
                 if tc.get("isPublic", True)
             ]
 
-    result = {
-        "id": task["id"],
-        "nodeId": task.get("node_id"),
-        "title": task.get("title"),
-        "type": task.get("task_type"),
-        **content
-    }
-    return success_response(result)
+    dto = TaskDetailDTO(
+        id=task["id"],
+        nodeId=task.get("node_id"),
+        title=task.get("title") or "",
+        type=task.get("task_type") or "theory",
+        description=task.get("description") or content.get("description"),
+        **content,
+    )
+    return success_response(dto)
 
 @router.post("/quiz/evaluate")
 def evaluate_quiz(request: QuizEvaluateRequest):
@@ -127,33 +223,50 @@ def evaluate_quiz(request: QuizEvaluateRequest):
     return success_response(result)
 
 @router.get("/progress/{user_id}")
-def get_user_progress(user_id: str):
+def get_user_progress(user_id: str, current_user: dict = Depends(get_current_user)):
+    if current_user["id"] != user_id and current_user.get("role") not in ("admin", "tutor"):
+        return error_response("Access denied. You can only view your own progress.", status_code=status.HTTP_403_FORBIDDEN)
+
     progress = DatabaseService.get_user_progress(user_id)
     if not progress:
-        return success_response({
-            "userId": user_id,
-            "completedTasks": {},
-            "quizAnswers": {},
-            "codeDrafts": {},
-            "hintsRemaining": {}
-        })
-    return success_response({
-        "userId": progress.get("user_id"),
-        "completedTasks": progress.get("completed_tasks") or {},
-        "quizAnswers": progress.get("quiz_answers") or {},
-        "codeDrafts": progress.get("code_drafts") or {},
-        "hintsRemaining": progress.get("hints_remaining") or {},
-        "updatedAt": progress.get("updated_at")
-    })
+        return success_response(UserProgressDTO(userId=user_id))
+
+    hints = progress.get("hints_remaining")
+    if isinstance(hints, int):
+        hints = {"default": hints}
+    elif not isinstance(hints, dict):
+        hints = {}
+
+    return success_response(
+        UserProgressDTO(
+            userId=str(progress.get("user_id") or user_id),
+            completedTasks=progress.get("completed_tasks") or {},
+            quizAnswers=progress.get("quiz_answers") or {},
+            codeDrafts=progress.get("code_drafts") or {},
+            hintsRemaining=hints,
+            roadmapFlowState=progress.get("roadmap_flow_state"),
+            updatedAt=progress.get("updated_at"),
+        )
+    )
 
 @router.put("/progress/{user_id}")
-def update_user_progress(user_id: str, payload: Dict[str, Any]):
+def update_user_progress(user_id: str, payload: Dict[str, Any], current_user: dict = Depends(get_current_user)):
+    if current_user["id"] != user_id and current_user.get("role") not in ("admin", "tutor"):
+        return error_response("Access denied. You can only modify your own progress.", status_code=status.HTTP_403_FORBIDDEN)
+
+    hints = payload.get("hintsRemaining", {})
+    if isinstance(hints, int):
+        hints = {"default": hints}
+    elif not isinstance(hints, dict):
+        hints = {}
+
     progress_data = {
         "user_id": user_id,
         "completed_tasks": payload.get("completedTasks", {}),
         "quiz_answers": payload.get("quizAnswers", {}),
         "code_drafts": payload.get("codeDrafts", {}),
-        "hints_remaining": payload.get("hintsRemaining", {}),
+        "hints_remaining": hints,
+        "roadmap_flow_state": payload.get("roadmapFlowState"),
     }
-    DatabaseService.upsert_user_progress(progress_data)
-    return success_response({"status": "synced", "userId": user_id})
+    synced = DatabaseService.upsert_user_progress(progress_data)
+    return success_response({"status": "synced" if synced else "skipped", "userId": user_id})

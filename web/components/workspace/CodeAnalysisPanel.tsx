@@ -19,7 +19,7 @@ import {
   XCircle,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
-import type { ExecutionResult } from "@/services/executionService"
+import type { ExecutionResult } from "@/services"
 
 export interface CodeAnalysisPanelProps {
   status: "idle" | "running" | "success" | "failed"
@@ -71,7 +71,7 @@ export function CodeAnalysisPanel({
     <div
       aria-label="Code Analysis & Test Results"
       className={cn(
-        "shrink-0 rounded-lg border border-border-subtle bg-surface p-3 transition-colors select-text shadow-sm",
+        "flex flex-col h-full w-full overflow-hidden rounded-lg border border-border-subtle bg-surface p-3 transition-colors select-text shadow-sm",
         className
       )}
     >
@@ -89,23 +89,23 @@ export function CodeAnalysisPanel({
 
           {/* Unified Tab Bar - ALWAYS Visible regardless of run status */}
           {!isDrawerCollapsed && (
-            <div className="flex items-center gap-1 rounded-md border border-border-subtle bg-surface-secondary/70 p-0.5">
+            <div className="flex items-center gap-1 rounded-md border border-[#D1D8E3] dark:border-border-subtle bg-[#E4E9F2] dark:bg-surface-secondary/70 p-0.5">
               <button
                 type="button"
                 onClick={() => setActiveTab("sample1")}
                 className={cn(
                   "flex items-center gap-1 rounded px-2 py-0.5 font-mono text-[10.5px] font-semibold transition-colors",
                   activeTab === "sample1"
-                    ? "bg-[#7aa2f7]/20 text-[#7aa2f7] border border-[#7aa2f7]/40 shadow-xs"
-                    : "text-text-muted hover:text-text-primary"
+                    ? "bg-[#FFFFFF] text-[#4F46E5] border border-[#C7D2FE] shadow-xs dark:bg-[#7aa2f7]/20 dark:text-[#7aa2f7] dark:border-[#7aa2f7]/40"
+                    : "text-[#6B7280] hover:text-[#111827] dark:text-text-muted dark:hover:text-text-primary"
                 )}
               >
                 <span>Sample 1</span>
                 {executionResult && (
                   executionResult.status === "success" ? (
-                    <span className="size-1.5 rounded-full bg-emerald-400" />
+                    <span className="size-1.5 rounded-full bg-[#059669] dark:bg-emerald-400" />
                   ) : (
-                    <span className="size-1.5 rounded-full bg-rose-400" />
+                    <span className="size-1.5 rounded-full bg-rose-500 dark:bg-rose-400" />
                   )
                 )}
               </button>
@@ -116,16 +116,16 @@ export function CodeAnalysisPanel({
                 className={cn(
                   "flex items-center gap-1 rounded px-2 py-0.5 font-mono text-[10.5px] font-semibold transition-colors",
                   activeTab === "sample2"
-                    ? "bg-[#7aa2f7]/20 text-[#7aa2f7] border border-[#7aa2f7]/40 shadow-xs"
-                    : "text-text-muted hover:text-text-primary"
+                    ? "bg-[#FFFFFF] text-[#4F46E5] border border-[#C7D2FE] shadow-xs dark:bg-[#7aa2f7]/20 dark:text-[#7aa2f7] dark:border-[#7aa2f7]/40"
+                    : "text-[#6B7280] hover:text-[#111827] dark:text-text-muted dark:hover:text-text-primary"
                 )}
               >
                 <span>Sample 2</span>
                 {executionResult && (
                   executionResult.status === "success" ? (
-                    <span className="size-1.5 rounded-full bg-emerald-400" />
+                    <span className="size-1.5 rounded-full bg-[#059669] dark:bg-emerald-400" />
                   ) : (
-                    <span className="size-1.5 rounded-full bg-rose-400" />
+                    <span className="size-1.5 rounded-full bg-rose-500 dark:bg-rose-400" />
                   )
                 )}
               </button>
@@ -136,12 +136,12 @@ export function CodeAnalysisPanel({
                 className={cn(
                   "flex items-center gap-1.5 rounded px-2 py-0.5 font-mono text-[10.5px] font-semibold transition-colors",
                   activeTab === "execution"
-                    ? "bg-[#7aa2f7]/20 text-[#7aa2f7] border border-[#7aa2f7]/40 shadow-xs"
-                    : "text-text-muted hover:text-text-primary"
+                    ? "bg-[#FFFFFF] text-[#4F46E5] border border-[#C7D2FE] shadow-xs dark:bg-[#7aa2f7]/20 dark:text-[#7aa2f7] dark:border-[#7aa2f7]/40"
+                    : "text-[#6B7280] hover:text-[#111827] dark:text-text-muted dark:hover:text-text-primary"
                 )}
               >
                 <span>Execution &amp; Complexity</span>
-                {isRunning && <Loader2 className="size-2.5 animate-spin text-[#7aa2f7]" />}
+                {isRunning && <Loader2 className="size-2.5 animate-spin text-[#4F46E5] dark:text-[#7aa2f7]" />}
               </button>
             </div>
           )}
@@ -190,8 +190,8 @@ export function CodeAnalysisPanel({
               )}
             </div>
           ) : (
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-[#16161e] px-2 py-0.5 font-mono text-[10px] text-text-muted">
-              <span className="size-1.5 rounded-full bg-[#7aa2f7]" />
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-[#CBD5E1] dark:border-border-subtle bg-[#E4E9F2] dark:bg-[#16161e] px-2 py-0.5 font-mono text-[10px] text-[#334155] dark:text-text-muted">
+              <span className="size-1.5 rounded-full bg-[#4F46E5] dark:bg-[#7aa2f7]" />
               Ready to execute
             </span>
           )}
@@ -234,23 +234,23 @@ export function CodeAnalysisPanel({
 
       {/* 3. Tab Content Area */}
       {!isDrawerCollapsed && (
-        <div className="mt-2.5">
+        <div className="mt-2.5 flex-1 min-h-0 overflow-y-auto custom-description-scrollbar space-y-2">
           {/* ==================== TAB 1: SAMPLE 1 ==================== */}
           {activeTab === "sample1" && (
-            <div className="rounded-lg border border-border-subtle bg-surface-secondary/50 p-2.5">
+            <div className="rounded-lg border border-[#D1D8E3] dark:border-border-subtle bg-[#F8FAFC] dark:bg-surface-secondary/50 p-2.5">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                 {/* Input */}
                 <div className="space-y-1">
-                  <span className="font-mono text-[10px] font-bold text-text-muted uppercase">Input:</span>
-                  <div className="rounded border border-border-subtle bg-[#16161e] p-2 font-mono text-[11px] text-[#c0caf5] min-h-[36px] flex items-center">
+                  <span className="font-mono text-[10px] font-bold text-[#4B5563] dark:text-text-muted uppercase">Input:</span>
+                  <div className="rounded border border-[#D1D8E3] dark:border-border-subtle bg-[#F1F5F9] dark:bg-[#16161e] p-2 font-mono text-[11px] text-[#111827] dark:text-[#c0caf5] min-h-[36px] flex items-center">
                     {samples[0]?.input || "[10, 20, 30]"}
                   </div>
                 </div>
 
                 {/* Expected Output */}
                 <div className="space-y-1">
-                  <span className="font-mono text-[10px] font-bold text-text-muted uppercase">Expected Output:</span>
-                  <div className="rounded border border-border-subtle bg-[#16161e] p-2 font-mono text-[11px] text-[#9ece6a] min-h-[36px] flex items-center">
+                  <span className="font-mono text-[10px] font-bold text-[#4B5563] dark:text-text-muted uppercase">Expected Output:</span>
+                  <div className="rounded border border-[#D1D8E3] dark:border-border-subtle bg-[#F1F5F9] dark:bg-[#16161e] p-2 font-mono text-[11px] text-[#059669] dark:text-[#9ece6a] font-bold min-h-[36px] flex items-center">
                     {samples[0]?.expected || samples[0]?.output || "Rotated Left, Root is 20"}
                   </div>
                 </div>
@@ -258,14 +258,14 @@ export function CodeAnalysisPanel({
                 {/* Actual Output (Dynamic based on Run Code) */}
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">
-                    <span className="font-mono text-[10px] font-bold text-text-muted uppercase">Actual Output:</span>
+                    <span className="font-mono text-[10px] font-bold text-[#4B5563] dark:text-text-muted uppercase">Actual Output:</span>
                     {executionResult && (
                       executionResult.status === "success" ? (
-                        <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.2 font-mono text-[9px] font-bold text-emerald-400">
+                        <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.2 font-mono text-[9px] font-bold text-[#059669] dark:text-emerald-400">
                           Passed ✓
                         </span>
                       ) : (
-                        <span className="rounded bg-rose-500/15 border border-rose-500/30 px-1.5 py-0.2 font-mono text-[9px] font-bold text-rose-400">
+                        <span className="rounded bg-rose-500/15 border border-rose-500/30 px-1.5 py-0.2 font-mono text-[9px] font-bold text-rose-600 dark:text-rose-400">
                           Failed ✗
                         </span>
                       )
@@ -276,9 +276,9 @@ export function CodeAnalysisPanel({
                       "rounded border p-2 font-mono text-[11px] min-h-[36px] flex items-center",
                       executionResult
                         ? executionResult.status === "success"
-                          ? "border-emerald-500/30 bg-[#16161e] text-emerald-300"
-                          : "border-rose-500/30 bg-rose-500/10 text-rose-300 font-semibold"
-                        : "border-border-subtle bg-[#16161e] text-[#565f89] italic"
+                          ? "border-[#A7F3D0] dark:border-emerald-500/30 bg-[#F1F5F9] dark:bg-[#16161e] text-[#059669] dark:text-emerald-300 font-bold"
+                          : "border-rose-300 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 font-semibold"
+                        : "border-[#D1D8E3] dark:border-border-subtle bg-[#F1F5F9] dark:bg-[#16161e] text-[#6B7280] dark:text-[#565f89] italic"
                     )}
                   >
                     {executionResult
@@ -294,20 +294,20 @@ export function CodeAnalysisPanel({
 
           {/* ==================== TAB 2: SAMPLE 2 ==================== */}
           {activeTab === "sample2" && (
-            <div className="rounded-lg border border-border-subtle bg-surface-secondary/50 p-2.5">
+            <div className="rounded-lg border border-[#D1D8E3] dark:border-border-subtle bg-[#F8FAFC] dark:bg-surface-secondary/50 p-2.5">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                 {/* Input */}
                 <div className="space-y-1">
-                  <span className="font-mono text-[10px] font-bold text-text-muted uppercase">Input:</span>
-                  <div className="rounded border border-border-subtle bg-[#16161e] p-2 font-mono text-[11px] text-[#c0caf5] min-h-[36px] flex items-center">
+                  <span className="font-mono text-[10px] font-bold text-[#4B5563] dark:text-text-muted uppercase">Input:</span>
+                  <div className="rounded border border-[#D1D8E3] dark:border-border-subtle bg-[#F1F5F9] dark:bg-[#16161e] p-2 font-mono text-[11px] text-[#111827] dark:text-[#c0caf5] min-h-[36px] flex items-center">
                     {samples[1]?.input || "[5, 4, 3]"}
                   </div>
                 </div>
 
                 {/* Expected Output */}
                 <div className="space-y-1">
-                  <span className="font-mono text-[10px] font-bold text-text-muted uppercase">Expected Output:</span>
-                  <div className="rounded border border-border-subtle bg-[#16161e] p-2 font-mono text-[11px] text-[#9ece6a] min-h-[36px] flex items-center">
+                  <span className="font-mono text-[10px] font-bold text-[#4B5563] dark:text-text-muted uppercase">Expected Output:</span>
+                  <div className="rounded border border-[#D1D8E3] dark:border-border-subtle bg-[#F1F5F9] dark:bg-[#16161e] p-2 font-mono text-[11px] text-[#059669] dark:text-[#9ece6a] font-bold min-h-[36px] flex items-center">
                     {samples[1]?.expected || samples[1]?.output || "Rotated Right, Root is 4"}
                   </div>
                 </div>
@@ -315,14 +315,14 @@ export function CodeAnalysisPanel({
                 {/* Actual Output (Dynamic based on Run Code) */}
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">
-                    <span className="font-mono text-[10px] font-bold text-text-muted uppercase">Actual Output:</span>
+                    <span className="font-mono text-[10px] font-bold text-[#4B5563] dark:text-text-muted uppercase">Actual Output:</span>
                     {executionResult && (
                       executionResult.status === "success" ? (
-                        <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.2 font-mono text-[9px] font-bold text-emerald-400">
+                        <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.2 font-mono text-[9px] font-bold text-[#059669] dark:text-emerald-400">
                           Passed ✓
                         </span>
                       ) : (
-                        <span className="rounded bg-rose-500/15 border border-rose-500/30 px-1.5 py-0.2 font-mono text-[9px] font-bold text-rose-400">
+                        <span className="rounded bg-rose-500/15 border border-rose-500/30 px-1.5 py-0.2 font-mono text-[9px] font-bold text-rose-600 dark:text-rose-400">
                           Failed ✗
                         </span>
                       )
@@ -333,9 +333,9 @@ export function CodeAnalysisPanel({
                       "rounded border p-2 font-mono text-[11px] min-h-[36px] flex items-center",
                       executionResult
                         ? executionResult.status === "success"
-                          ? "border-emerald-500/30 bg-[#16161e] text-emerald-300"
-                          : "border-rose-500/30 bg-rose-500/10 text-rose-300 font-semibold"
-                        : "border-border-subtle bg-[#16161e] text-[#565f89] italic"
+                          ? "border-[#A7F3D0] dark:border-emerald-500/30 bg-[#F1F5F9] dark:bg-[#16161e] text-[#059669] dark:text-emerald-300 font-bold"
+                          : "border-rose-300 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 font-semibold"
+                        : "border-[#D1D8E3] dark:border-border-subtle bg-[#F1F5F9] dark:bg-[#16161e] text-[#6B7280] dark:text-[#565f89] italic"
                     )}
                   >
                     {executionResult
@@ -495,7 +495,7 @@ export function CodeAnalysisPanel({
                         )}
                       </button>
                       {showStdout && (
-                        <pre className="p-3 font-mono text-[11px] text-[#c0caf5] bg-[#16161e] max-h-48 overflow-y-auto overflow-x-auto whitespace-pre-wrap border-t border-border-subtle custom-scrollbar">
+                        <pre className="p-3 font-mono text-[11px] text-[#111827] dark:text-[#c0caf5] bg-[#F1F5F9] dark:bg-[#16161e] max-h-48 overflow-y-auto overflow-x-auto whitespace-pre-wrap border-t border-[#D1D8E3] dark:border-border-subtle custom-scrollbar">
                           {executionResult.stdout}
                         </pre>
                       )}
@@ -557,11 +557,11 @@ export function CodeAnalysisPanel({
                         <div className="mt-2 space-y-1 text-[10.5px]">
                           {executionResult.testCases?.slice(0, 1).map((tc, idx) => (
                             <div key={idx} className="space-y-1">
-                              <div className="rounded bg-[#16161e] p-1.5 text-[#c0caf5] truncate">
-                                <span className="text-[#565f89]">Input: </span>{tc.input}
+                              <div className="rounded border border-[#D1D8E3] dark:border-transparent bg-[#F1F5F9] dark:bg-[#16161e] p-1.5 text-[#111827] dark:text-[#c0caf5] truncate">
+                                <span className="text-[#64748B] dark:text-[#565f89]">Input: </span>{tc.input}
                               </div>
-                              <div className="rounded bg-[#16161e] p-1.5 text-rose-300 border border-rose-500/25 truncate">
-                                <span className="text-rose-400/70">Actual: </span>{tc.actual}
+                              <div className="rounded border border-rose-300 dark:border-rose-500/25 bg-[#F1F5F9] dark:bg-[#16161e] p-1.5 text-rose-700 dark:text-rose-300 truncate font-semibold">
+                                <span className="text-rose-600/80 dark:text-rose-400/70">Actual: </span>{tc.actual}
                               </div>
                             </div>
                           ))}
@@ -588,7 +588,7 @@ export function CodeAnalysisPanel({
                         {showStdout ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
                       </button>
                       {showStdout && (
-                        <pre className="p-3 font-mono text-[11px] text-rose-300 bg-[#16161e] max-h-48 overflow-y-auto overflow-x-auto whitespace-pre-wrap border-t border-border-subtle custom-scrollbar">
+                        <pre className="p-3 font-mono text-[11px] text-rose-700 dark:text-rose-300 bg-[#F1F5F9] dark:bg-[#16161e] max-h-48 overflow-y-auto overflow-x-auto whitespace-pre-wrap border-t border-[#D1D8E3] dark:border-border-subtle custom-scrollbar">
                           {executionResult.stdout}
                         </pre>
                       )}
@@ -641,3 +641,6 @@ export function CodeAnalysisPanel({
     </div>
   )
 }
+
+export default CodeAnalysisPanel
+

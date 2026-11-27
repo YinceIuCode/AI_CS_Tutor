@@ -1,0 +1,563 @@
+import { apiClient } from "./apiClient"
+import { DEMO_ADMIN_IDS, LEGACY_TASK_ALIASES, getInitialSeedForTable } from "@/mocks/adminSeeds"
+
+export interface QuizProgressItem {
+  selectedOption?: string | null
+  isSubmitted?: boolean
+  questionsMap?: Record<string, { selected: string | null; checked: boolean; isCorrect: boolean }>
+}
+
+export interface CodeProgressItem {
+  code: string
+  language?: string
+  isSubmitted?: boolean
+}
+
+export interface UserProgressData {
+  userId: string
+  accountType: "registered" | "guest"
+  roadmapFlowState: "empty" | "ready"
+  fileName: string
+  fileSize: string
+  completedTasks: Record<string, boolean>
+  quizAnswers: Record<string, QuizProgressItem>
+  codeDrafts: Record<string, CodeProgressItem>
+  hintsRemaining: Record<string, number>
+  updatedAt: string
+}
+
+export interface ProgressUserLike {
+  id?: string
+  role?: string
+  accountType?: "registered" | "guest" | string
+}
+
+const REGISTERED_PROGRESS_PREFIX = "algopath_progress_v2_"
+const GUEST_PROGRESS_PREFIX = "algopath_guest_progress_v2_"
+const PROGRESS_BROADCAST_CHANNEL = "algopath_progress_sync"
+const ADMIN_CACHE_PREFIX = "offbyone_admin_db_v3_"
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const ADMIN_ID_SET = new Set<string>(DEMO_ADMIN_IDS)
+
+function isValidUuid(val: unknown): val is string {
+  return typeof val === "string" && UUID_REGEX.test(val)
+}
+
+function getCachedProgressRows(): any[] {
+  if (typeof window === "undefined") return getInitialSeedForTable("user_progress")
+  try {
+    const raw = window.localStorage.getItem(ADMIN_CACHE_PREFIX + "user_progress")
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed
+    }
+  } catch {}
+  return getInitialSeedForTable("user_progress")
+}
+
+function setCachedProgressRows(rows: any[]): void {
+  if (typeof window === "undefined") return
+  try {
+    window.localStorage.setItem(ADMIN_CACHE_PREFIX + "user_progress", JSON.stringify(rows))
+  } catch {}
+}
+
+export function createDefaultProgress(
+  userId?: string,
+  accountType: "registered" | "guest" = "registered",
+  fileMeta: { fileName?: string; fileSize?: string } = {}
+): UserProgressData {
+  return {
+    userId: userId || "anonymous",
+    accountType,
+    roadmapFlowState: "empty",
+    fileName: fileMeta?.fileName ?? "",
+    fileSize: fileMeta?.fileSize ?? "",
+    completedTasks: {},
+    quizAnswers: {},
+    codeDrafts: {},
+    hintsRemaining: {},
+    updatedAt: new Date().toISOString(),
+  }
+}
+
+function getStorageTarget(user: ProgressUserLike | null | undefined) {
+  if (typeof window === "undefined" || !user?.id || user?.role === "admin") {
+    return null
+  }
+  const isGuest = user.accountType === "guest"
+  const targetStorage = isGuest ? window.sessionStorage : window.localStorage
+  const key = isGuest
+    ? `${GUEST_PROGRESS_PREFIX}${user.id}`
+    : `${REGISTERED_PROGRESS_PREFIX}${user.id}`
+
+  return { storage: targetStorage, key, isGuest }
+}
+
+export function getUserProgress(user: ProgressUserLike | null | undefined): UserProgressData {
+  const accountType = user?.accountType === "guest" ? "guest" : "registered"
+  const fallback = createDefaultProgress(user?.id || "anonymous", accountType)
+  const target = getStorageTarget(user)
+  if (!target) return fallback
+
+  try {
+    const raw = target.storage.getItem(target.key)
+    if (!raw) return fallback
+    const parsed = JSON.parse(raw)
+    return {
+      ...fallback,
+      ...parsed,
+      completedTasks: parsed.completedTasks || {},
+      quizAnswers: parsed.quizAnswers || {},
+      codeDrafts: parsed.codeDrafts || {},
+      hintsRemaining: parsed.hintsRemaining || {},
+    }
+  } catch {
+    return fallback
+  }
+}
+
+export function updateUserProgress(
+  user: ProgressUserLike | null | undefined,
+  updater: (prev: UserProgressData) => UserProgressData
+): UserProgressData {
+  const current = getUserProgress(user)
+  const next: UserProgressData = {
+    ...updater(current),
+    updatedAt: new Date().toISOString(),
+  }
+
+  const target = getStorageTarget(user)
+  if (target) {
+    try {
+      target.storage.setItem(target.key, JSON.stringify(next))
+      window.dispatchEvent(new CustomEvent("algopath:progress-updated"))
+
+      if (typeof BroadcastChannel !== "undefined" && !target.isGuest) {
+        const channel = new BroadcastChannel(PROGRESS_BROADCAST_CHANNEL)
+        channel.postMessage({ userId: user?.id, updatedAt: next.updatedAt })
+        channel.close()
+      }
+    } catch {}
+  }
+
+  return next
+}
+
+export async function syncTaskProgressToSupabase(
+  userId: string | undefined,
+  taskId?: string,
+  isCompleted?: boolean,
+  quizState?: QuizProgressItem | null
+): Promise<{ success: boolean; updatedProg: any } | null> {
+  if (!userId || ADMIN_ID_SET.has(userId)) {
+    return null
+  }
+
+  let clientCompletedTasks: Record<string, boolean> = {}
+  let clientQuizAnswers: Record<string, any> = {}
+  let clientCodeDrafts: Record<string, any> = {}
+  const regKey = `${REGISTERED_PROGRESS_PREFIX}${userId}`
+  const guestKey = `${GUEST_PROGRESS_PREFIX}${userId}`
+
+  if (typeof window !== "undefined") {
+    try {
+      const raw = window.localStorage.getItem(regKey) || window.sessionStorage.getItem(guestKey)
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        clientCompletedTasks = parsed.completedTasks || {}
+        clientQuizAnswers = parsed.quizAnswers || {}
+        clientCodeDrafts = parsed.codeDrafts || {}
+      }
+    } catch {}
+  }
+
+  const progs = getCachedProgressRows()
+  let prog = progs.find((p) => String(p.user_id) === String(userId))
+  if (!prog) {
+    prog = {
+      id: `prog-${userId}`,
+      user_id: userId,
+      completed_tasks: {},
+      quiz_answers: {},
+      code_drafts: {},
+      hints_remaining: 3,
+      updated_at: new Date().toISOString(),
+    }
+  }
+
+  const completedMap: Record<string, boolean> = {
+    ...(prog.completed_tasks || {}),
+    ...clientCompletedTasks,
+  }
+
+  if (taskId && isCompleted !== undefined) {
+    if (isCompleted) {
+      completedMap[taskId] = true
+    } else {
+      delete completedMap[taskId]
+    }
+  }
+
+  const quizMap: Record<string, any> = {
+    ...(prog.quiz_answers || {}),
+    ...clientQuizAnswers,
+  }
+
+  if (taskId && quizState) {
+    quizMap[taskId] = {
+      ...(quizMap[taskId] || {}),
+      ...quizState,
+    }
+  }
+
+  const updatedProg = {
+    ...prog,
+    completed_tasks: completedMap,
+    quiz_answers: quizMap,
+    code_drafts: {
+      ...(prog.code_drafts || {}),
+      ...clientCodeDrafts,
+    },
+    updated_at: new Date().toISOString(),
+  }
+
+  if (isValidUuid(updatedProg.user_id)) {
+    try {
+      await apiClient.put(`/api/progress/${encodeURIComponent(updatedProg.user_id)}`, {
+        completedTasks: updatedProg.completed_tasks,
+        quizAnswers: updatedProg.quiz_answers,
+        codeDrafts: updatedProg.code_drafts,
+        hintsRemaining:
+          typeof updatedProg.hints_remaining === "object" && updatedProg.hints_remaining !== null
+            ? updatedProg.hints_remaining
+            : { default: Number(updatedProg.hints_remaining) || 3 },
+      })
+    } catch {}
+  }
+
+  const existingCacheIdx = progs.findIndex((r) => r.user_id === updatedProg.user_id)
+  if (existingCacheIdx >= 0) {
+    progs[existingCacheIdx] = { ...progs[existingCacheIdx], ...updatedProg }
+  } else {
+    progs.push(updatedProg)
+  }
+  setCachedProgressRows(progs)
+
+  if (typeof window !== "undefined") {
+    try {
+      ;[regKey, guestKey].forEach((key) => {
+        const raw = window.localStorage.getItem(key) || window.sessionStorage.getItem(key)
+        if (raw) {
+          const cur = JSON.parse(raw)
+          cur.completedTasks = { ...(cur.completedTasks || {}), ...completedMap }
+          cur.quizAnswers = { ...(cur.quizAnswers || {}), ...quizMap }
+          if (window.localStorage.getItem(key)) {
+            window.localStorage.setItem(key, JSON.stringify(cur))
+          }
+          if (window.sessionStorage.getItem(key)) {
+            window.sessionStorage.setItem(key, JSON.stringify(cur))
+          }
+        }
+      })
+    } catch {}
+  }
+
+  return { success: true, updatedProg }
+}
+
+export function saveRoadmapFlowState(
+  user: ProgressUserLike | null | undefined,
+  payload: { roadmapFlowState: "empty" | "ready"; fileName?: string; fileSize?: string }
+): UserProgressData {
+  return updateUserProgress(user, (prev) => {
+    if (payload.roadmapFlowState === "empty") {
+      return {
+        ...prev,
+        roadmapFlowState: "empty",
+        completedTasks: {},
+        quizAnswers: {},
+        codeDrafts: {},
+        hintsRemaining: {},
+      }
+    }
+    return {
+      ...prev,
+      roadmapFlowState: payload.roadmapFlowState,
+      fileName: payload.fileName ?? prev.fileName,
+      fileSize: payload.fileSize ?? prev.fileSize,
+    }
+  })
+}
+
+export function saveQuizProgress(
+  user: ProgressUserLike | null | undefined,
+  taskId: string,
+  quizState: QuizProgressItem
+): UserProgressData {
+  if (!taskId) return getUserProgress(user)
+  const next = updateUserProgress(user, (prev) => ({
+    ...prev,
+    quizAnswers: {
+      ...prev.quizAnswers,
+      [taskId]: {
+        ...(prev.quizAnswers[taskId] || {}),
+        ...quizState,
+      },
+    },
+  }))
+
+  if (user?.id) {
+    syncTaskProgressToSupabase(user.id, taskId, undefined, quizState).catch(() => {})
+  }
+
+  return next
+}
+
+export function saveCodeProgress(
+  user: ProgressUserLike | null | undefined,
+  taskId: string,
+  codeState: Partial<CodeProgressItem>
+): UserProgressData {
+  if (!taskId) return getUserProgress(user)
+
+  return updateUserProgress(user, (prev) => {
+    const existing = prev.codeDrafts[taskId]
+    const baseDraft =
+      typeof existing === "object" && existing !== null
+        ? existing
+        : typeof existing === "string"
+        ? { code: existing }
+        : { code: "" }
+
+    return {
+      ...prev,
+      codeDrafts: {
+        ...prev.codeDrafts,
+        [taskId]: {
+          ...baseDraft,
+          ...codeState,
+        },
+      },
+    }
+  })
+}
+
+export function saveHintsProgress(
+  user: ProgressUserLike | null | undefined,
+  taskId: string,
+  remaining: number
+): UserProgressData {
+  if (!taskId) return getUserProgress(user)
+  return updateUserProgress(user, (prev) => ({
+    ...prev,
+    hintsRemaining: {
+      ...prev.hintsRemaining,
+      [taskId]: remaining,
+    },
+  }))
+}
+
+export function markTaskAsCompleted(
+  user: ProgressUserLike | null | undefined,
+  taskId: string
+): UserProgressData {
+  if (!taskId) return getUserProgress(user)
+
+  const next = updateUserProgress(user, (prev) => ({
+    ...prev,
+    completedTasks: {
+      ...prev.completedTasks,
+      [taskId]: true,
+    },
+  }))
+
+  if (user?.id) {
+    syncTaskProgressToSupabase(user.id, taskId, true, null).catch(() => {})
+  }
+
+  return next
+}
+
+export function clearGuestProgress(guestId?: string): void {
+  if (typeof window === "undefined") return
+  try {
+    if (guestId) {
+      window.sessionStorage.removeItem(`${GUEST_PROGRESS_PREFIX}${guestId}`)
+    }
+    const keysToRemove: string[] = []
+    for (let i = 0; i < window.sessionStorage.length; i += 1) {
+      const k = window.sessionStorage.key(i)
+      if (k && k.startsWith(GUEST_PROGRESS_PREFIX)) {
+        keysToRemove.push(k)
+      }
+    }
+    keysToRemove.forEach((k) => window.sessionStorage.removeItem(k))
+  } catch {}
+}
+
+export function sanitizeUserProgress(
+  baseNodes: any[] = [],
+  rawCompletedTasks: Record<string, boolean> = {}
+): Record<string, boolean> {
+  if (!rawCompletedTasks || typeof rawCompletedTasks !== "object") {
+    return {}
+  }
+
+  const completedMap: Record<string, boolean> = { ...rawCompletedTasks }
+  const completedNodeIds = new Set<string>()
+  const unlockedNodeIds = new Set<string>()
+
+  let changed = true
+  let iterations = 0
+  const maxIterations = Math.max(10, baseNodes.length * 2)
+
+  while (changed && iterations < maxIterations) {
+    changed = false
+    iterations++
+
+    for (const node of baseNodes) {
+      if (completedNodeIds.has(node.id)) continue
+
+      const prereqs: string[] = Array.isArray(node.prerequisites) ? node.prerequisites : []
+      const allPrereqsDone =
+        prereqs.length === 0 || prereqs.every((pId) => completedNodeIds.has(pId))
+
+      if (allPrereqsDone) {
+        if (!unlockedNodeIds.has(node.id)) {
+          unlockedNodeIds.add(node.id)
+          changed = true
+        }
+
+        const nodeTasks: any[] = Array.isArray(node.tasks) ? node.tasks : []
+        const totalTasks = nodeTasks.length || node.totalTasks || 3
+        const doneTasks = nodeTasks.filter((t) => Boolean(completedMap[t.id]))
+
+        if (doneTasks.length >= totalTasks && totalTasks > 0) {
+          completedNodeIds.add(node.id)
+          changed = true
+        }
+      }
+    }
+  }
+
+  const aliasMap = LEGACY_TASK_ALIASES as Record<string, string[]>
+
+  for (const node of baseNodes) {
+    if (!unlockedNodeIds.has(node.id)) {
+      const nodeTasks: any[] = Array.isArray(node.tasks) ? node.tasks : []
+      nodeTasks.forEach((t) => {
+        delete completedMap[t.id]
+      })
+      delete completedMap[`${node.id}-task-1`]
+      delete completedMap[`${node.id}-task-2`]
+      delete completedMap[`${node.id}-task-3`]
+      const aliases = aliasMap[node.id]
+      if (Array.isArray(aliases)) {
+        aliases.forEach((aliasId) => delete completedMap[aliasId])
+      }
+    }
+  }
+
+  return completedMap
+}
+
+export function applyUserProgressToNodes<T extends Record<string, any>>(
+  baseNodes: T[] = [],
+  userProgress: UserProgressData | null = null
+): T[] {
+  if (!Array.isArray(baseNodes) || baseNodes.length === 0) {
+    return []
+  }
+
+  const rawCompletedMap = userProgress?.completedTasks || {}
+  const sanitizedCompletedMap = sanitizeUserProgress(baseNodes, rawCompletedMap)
+
+  const completedNodeIds = new Set<string>()
+  const unlockedNodeIds = new Set<string>()
+
+  let changed = true
+  let iterations = 0
+  const maxIterations = Math.max(10, baseNodes.length * 2)
+
+  while (changed && iterations < maxIterations) {
+    changed = false
+    iterations++
+
+    for (const node of baseNodes) {
+      if (completedNodeIds.has(node.id)) continue
+
+      const prereqs: string[] = Array.isArray(node.prerequisites) ? node.prerequisites : []
+      const allPrereqsDone =
+        prereqs.length === 0 || prereqs.every((pId) => completedNodeIds.has(pId))
+
+      if (allPrereqsDone) {
+        if (!unlockedNodeIds.has(node.id)) {
+          unlockedNodeIds.add(node.id)
+          changed = true
+        }
+
+        const nodeTasks: any[] = Array.isArray(node.tasks) ? node.tasks : []
+        const totalTasks = nodeTasks.length || node.totalTasks || 3
+        const doneTasks = nodeTasks.filter((t) => Boolean(sanitizedCompletedMap[t.id]))
+
+        if (doneTasks.length >= totalTasks && totalTasks > 0) {
+          completedNodeIds.add(node.id)
+          changed = true
+        }
+      }
+    }
+  }
+
+  return baseNodes.map((node) => {
+    const isUnlocked = unlockedNodeIds.has(node.id)
+    const nodeTasks: any[] = Array.isArray(node.tasks) ? node.tasks : []
+    const totalTasks = nodeTasks.length || node.totalTasks || 3
+
+    if (!isUnlocked) {
+      return {
+        ...node,
+        status: "locked",
+        completedTasks: 0,
+        totalTasks,
+        progress: 0,
+        tasks: nodeTasks.map((t) => ({ ...t, status: "locked" })),
+      }
+    }
+
+    const doneTasksCount = nodeTasks.filter((t) => Boolean(sanitizedCompletedMap[t.id])).length
+    const isAllDone = doneTasksCount >= totalTasks && totalTasks > 0
+
+    if (isAllDone) {
+      return {
+        ...node,
+        status: "completed",
+        completedTasks: totalTasks,
+        totalTasks,
+        progress: 100,
+        tasks: nodeTasks.map((t) => ({ ...t, status: "completed" })),
+      }
+    }
+
+    let assignedCurrent = false
+    const currentTasks = nodeTasks.map((t) => {
+      if (Boolean(sanitizedCompletedMap[t.id])) {
+        return { ...t, status: "completed" }
+      }
+      if (!assignedCurrent) {
+        assignedCurrent = true
+        return { ...t, status: "current" }
+      }
+      return { ...t, status: "locked" }
+    })
+
+    return {
+      ...node,
+      status: "current",
+      completedTasks: doneTasksCount,
+      totalTasks,
+      progress: totalTasks > 0 ? Math.round((doneTasksCount / totalTasks) * 100) : 0,
+      tasks: currentTasks,
+    }
+  })
+}
