@@ -1,7 +1,8 @@
 import { clearGuestProgress } from "./progressService"
-import { ApiError, apiClient, refreshAccessToken, setApiTokenGetter } from "./apiClient"
+import { ApiError, apiClient, refreshAccessToken } from "./apiClient"
 import { verifyMockCredentials } from "@/mocks/mockUsers"
 import { storage } from "@/lib/storage"
+import { clearAllRoadmapCache } from "@/lib/roadmapCache"
 
 export interface AuthUser {
   id: string
@@ -22,10 +23,6 @@ export interface AuthError extends Error {
   status?: number
   retryAfter?: number
 }
-
-let inMemoryAccessToken: string | null = null
-
-setApiTokenGetter(() => getAccessToken())
 
 function generateUniqueId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -75,13 +72,10 @@ function resetClientFailure(email: string): void {
 }
 
 export function getAccessToken(): string | null {
-  if (inMemoryAccessToken) return inMemoryAccessToken
-  inMemoryAccessToken = storage.auth.getAccessToken()
-  return inMemoryAccessToken
+  return storage.auth.getAccessToken()
 }
 
 export function setAccessToken(token: string | null): void {
-  inMemoryAccessToken = token || null
   if (token) {
     storage.auth.setAccessToken(token)
   } else {
@@ -90,7 +84,6 @@ export function setAccessToken(token: string | null): void {
 }
 
 export function clearAccessToken(): void {
-  inMemoryAccessToken = null
   storage.auth.clearAccessToken()
 }
 
@@ -282,11 +275,7 @@ export async function loginAsGuest(): Promise<AuthUser | null> {
 }
 
 export async function refreshSession(): Promise<string | null> {
-  const token = await refreshAccessToken()
-  if (token) {
-    inMemoryAccessToken = token
-  }
-  return token
+  return refreshAccessToken()
 }
 
 export function logout(): void {
@@ -296,6 +285,7 @@ export function logout(): void {
   }
   storage.auth.clearUser()
   clearAccessToken()
+  clearAllRoadmapCache(current?.id)
 
   apiClient.post("/api/auth/logout", undefined, { skipAuthRefresh: true }).catch(() => {})
 }

@@ -1,0 +1,749 @@
+import json
+import logging
+import queue
+import threading
+from typing import Any, Literal, Optional
+
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, UploadFile, status
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+
+from modules.authenticate.dependencies import get_current_user
+from modules.common.response import error_response, success_response
+from services.database import DatabaseError, DatabaseService, DatabaseUnavailableError
+from services.rag.ingestion import (
+    cache_document_text,
+    clear_ingestion_progress,
+    compute_file_hash,
+    extract_pdf_pages,
+    get_ingestion_progress,
+    process_uploaded_pdf_background,
+    set_ingestion_progress,
+)
+from services.rag.roadmap_pipeline import (
+    bump_group_generation_epoch,
+    evaluate_group_grounding,
+    generate_group_skeleton,
+    generate_node_tasks,
+    is_node_prefetching,
+    refresh_ungrounded_nodes_for_group,
+)
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/groups", tags=["Course Groups & RAG"])
+
+MAX_GROUPS_PER_USER = 5
+MAX_PDF_BYTES = 25 * 1024 * 1024
+
+
+class CreateGroupRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+
+
+class PinNodesRequest(BaseModel):
+    pinned_node_ids: list[str] = Field(default_factory=list)
+
+
+class UpdateDocumentRequest(BaseModel):
+    role: Optional[Literal["syllabus", "lecture"]] = None
+    pinned_node_ids: Optional[list[str]] = None
+
+
+class GenerateNodeTasksRequest(BaseModel):
+    force: bool = False
+
+
+def _format_file_size(num_bytes: int) -> str:
+    mb = num_bytes / (1024 * 1024)
+    if mb >= 0.1:
+        return f"{mb:.1f} MB"
+    return f"{max(1, round(num_bytes / 1024))} KB"
+
+
+def _handle_db_error(exc: DatabaseError, action: str):
+    if isinstance(exc, DatabaseUnavailableError):
+        return error_response(
+            "Database service is currently unavailable.",
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+    logger.exception("Database error during %s", action)
+    return error_response(
+        "Internal database error.",
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+    )
+
+
+def _require_owned_group(group_id: str, user_id: str) -> tuple[dict[str, Any] | None, Any]:
+    try:
+        group = DatabaseService.get_group_by_id(group_id)
+    except DatabaseError as exc:
+        return None, _handle_db_error(exc, "get_group_by_id")
+
+    if not group:
+        return None, error_response(
+            "Course group not found.",
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+
+    if str(group.get("user_id")) != str(user_id):
+        return None, error_response(
+            "Access denied. You do not own this course group.",
+            status_code=status.HTTP_403_FORBIDDEN,
+        )
+
+    return group, None
+
+
+@router.get("")
+def list_groups(current_user: dict = Depends(get_current_user)):
+    try:
+        groups = DatabaseService.list_groups_by_user(current_user["id"])
+        return success_response({"groups": groups})
+    except DatabaseError as exc:
+        return _handle_db_error(exc, "list_groups")
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+def create_group(
+    request: CreateGroupRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    name = request.name.strip()
+    if not name:
+        return error_response(
+            "Group name cannot be empty.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+
+    try:
+        current_count = DatabaseService.count_groups_by_user(current_user["id"])
+        if current_count >= MAX_GROUPS_PER_USER:
+            return error_response(
+                f"Maximum limit of {MAX_GROUPS_PER_USER} course groups per user reached.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        created = DatabaseService.create_group(current_user["id"], name)
+        if not created:
+            return error_response(
+                "Failed to create course group.",
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+        return success_response(
+            {"group": {**created, "documents": []}},
+            status_code=status.HTTP_201_CREATED,
+        )
+    except DatabaseError as exc:
+        return _handle_db_error(exc, "create_group")
+
+
+@router.delete("/{group_id}")
+def delete_group(
+    group_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    _, err = _require_owned_group(group_id, current_user["id"])
+    if err:
+        return err
+
+    try:
+        bump_group_generation_epoch(group_id)
+        try:
+            DatabaseService.clear_user_progress_for_group(current_user["id"], group_id)
+        except Exception:
+            pass
+        deleted = DatabaseService.delete_group(group_id, current_user["id"])
+        if not deleted:
+            return error_response(
+                "Course group not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+        return success_response({"deleted": True, "id": group_id})
+    except DatabaseError as exc:
+        return _handle_db_error(exc, "delete_group")
+
+
+@router.post("/{group_id}/documents", status_code=status.HTTP_201_CREATED)
+async def upload_group_document(
+    group_id: str,
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+    role: Literal["syllabus", "lecture"] = Form("lecture"),
+    pinned_node_ids: Optional[str] = Form(None),
+    current_user: dict = Depends(get_current_user),
+):
+    _, err = _require_owned_group(group_id, current_user["id"])
+    if err:
+        return err
+
+    filename = (file.filename or "").strip()
+    if not filename.lower().endswith(".pdf"):
+        return error_response(
+            "Only PDF files (.pdf) are supported.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+
+    file_bytes = await file.read()
+    if not file_bytes:
+        return error_response(
+            "Uploaded PDF file is empty.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+    if len(file_bytes) > MAX_PDF_BYTES:
+        return error_response(
+            "PDF file exceeds maximum size of 25 MB.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+
+    parsed_pins: list[str] = []
+    if pinned_node_ids:
+        try:
+            raw_pins = json.loads(pinned_node_ids)
+            if isinstance(raw_pins, list):
+                parsed_pins = [str(x) for x in raw_pins if x]
+        except Exception:
+            parsed_pins = []
+
+    file_hash = compute_file_hash(file_bytes)
+    size_label = _format_file_size(len(file_bytes))
+
+    try:
+        cached_chunks = DatabaseService.has_chunks_for_hash(file_hash)
+    except DatabaseError as exc:
+        return _handle_db_error(exc, "upload_group_document.has_chunks_for_hash")
+
+    if cached_chunks > 0:
+        page_count = 0
+        try:
+            pages, page_count = extract_pdf_pages(file_bytes)
+            full_text = "\n".join(f"(Page {p}) {txt}" for p, txt in pages)
+            if full_text:
+                cache_document_text(file_hash, full_text)
+        except Exception:
+            page_count = 0
+
+        try:
+            created_doc = DatabaseService.create_document(
+                {
+                    "group_id": group_id,
+                    "user_id": current_user["id"],
+                    "name": filename,
+                    "role": role,
+                    "pinned_node_ids": parsed_pins,
+                    "file_hash": file_hash,
+                    "file_size": size_label,
+                    "page_count": page_count,
+                    "chunks_count": cached_chunks,
+                    "status": "cached",
+                }
+            )
+        except DatabaseError as exc:
+            return _handle_db_error(exc, "upload_group_document.create_cached")
+
+        if role == "lecture":
+            background_tasks.add_task(refresh_ungrounded_nodes_for_group, group_id)
+
+        return success_response(
+            {"document": created_doc},
+            status_code=status.HTTP_201_CREATED,
+        )
+
+    try:
+        created_doc = DatabaseService.create_document(
+            {
+                "group_id": group_id,
+                "user_id": current_user["id"],
+                "name": filename,
+                "role": role,
+                "pinned_node_ids": parsed_pins,
+                "file_hash": file_hash,
+                "file_size": size_label,
+                "page_count": 0,
+                "chunks_count": 0,
+                "status": "indexing",
+            }
+        )
+    except DatabaseError as exc:
+        return _handle_db_error(exc, "upload_group_document.create_indexing")
+
+    if not created_doc or not created_doc.get("id"):
+        return error_response(
+            "Failed to create document record.",
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        )
+
+    set_ingestion_progress(str(created_doc["id"]), stage="queued", processed_chunks=0, total_chunks=0)
+    background_tasks.add_task(
+        process_uploaded_pdf_background,
+        str(created_doc["id"]),
+        file_bytes,
+        file_hash,
+        role,
+        group_id,
+    )
+
+    return success_response(
+        {"document": created_doc},
+        status_code=status.HTTP_201_CREATED,
+    )
+
+
+@router.get("/{group_id}/documents/{doc_id}/status")
+def get_document_status(
+    group_id: str,
+    doc_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    _, err = _require_owned_group(group_id, current_user["id"])
+    if err:
+        return err
+
+    try:
+        doc = DatabaseService.get_document_by_id(doc_id)
+    except DatabaseError as exc:
+        return _handle_db_error(exc, "get_document_status")
+
+    if not doc or str(doc.get("group_id")) != str(group_id):
+        return error_response(
+            "Document not found in this course group.",
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+
+    doc_status = doc.get("status")
+    chunks_count = doc.get("chunks_count", 0)
+    progress = get_ingestion_progress(doc_id)
+
+    if doc_status in ("indexed", "cached"):
+        stage = "done"
+        processed_chunks = chunks_count
+        total_chunks = chunks_count
+        error_message = None
+    elif doc_status == "error":
+        stage = "error"
+        processed_chunks = progress.get("processed_chunks", 0) if progress else 0
+        total_chunks = progress.get("total_chunks", 0) if progress else 0
+        error_message = progress.get("error_message") if progress else "Indexing failed."
+    elif progress:
+        stage = progress.get("stage", "queued")
+        processed_chunks = progress.get("processed_chunks", 0)
+        total_chunks = progress.get("total_chunks", 0)
+        error_message = progress.get("error_message")
+    else:
+        stage = "queued"
+        processed_chunks = 0
+        total_chunks = 0
+        error_message = None
+
+    return success_response(
+        {
+            "id": doc.get("id"),
+            "status": doc_status,
+            "chunks_count": chunks_count,
+            "page_count": doc.get("page_count", 0),
+            "stage": stage,
+            "processed_chunks": processed_chunks,
+            "total_chunks": total_chunks,
+            "error_message": error_message,
+        }
+    )
+
+
+@router.patch("/{group_id}/documents/{doc_id}")
+def update_group_document(
+    group_id: str,
+    doc_id: str,
+    request: UpdateDocumentRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    _, err = _require_owned_group(group_id, current_user["id"])
+    if err:
+        return err
+
+    try:
+        doc = DatabaseService.get_document_by_id(doc_id)
+    except DatabaseError as exc:
+        return _handle_db_error(exc, "update_group_document.get")
+
+    if not doc or str(doc.get("group_id")) != str(group_id):
+        return error_response(
+            "Document not found in this course group.",
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+
+    update_payload: dict[str, Any] = {}
+    if request.role is not None:
+        update_payload["role"] = request.role
+    if request.pinned_node_ids is not None:
+        update_payload["pinned_node_ids"] = list(
+            dict.fromkeys(str(nid) for nid in request.pinned_node_ids if nid)
+        )
+
+    try:
+        updated = DatabaseService.update_document(doc_id, update_payload)
+    except DatabaseError as exc:
+        return _handle_db_error(exc, "update_group_document.update")
+
+    if not updated:
+        return error_response(
+            "Document not found in this course group.",
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+
+    return success_response({"document": updated})
+
+
+@router.patch("/{group_id}/documents/{doc_id}/pin")
+def pin_document_nodes(
+    group_id: str,
+    doc_id: str,
+    request: PinNodesRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    _, err = _require_owned_group(group_id, current_user["id"])
+    if err:
+        return err
+
+    try:
+        updated = DatabaseService.update_document_pins(
+            doc_id=doc_id,
+            group_id=group_id,
+            pinned_node_ids=request.pinned_node_ids,
+        )
+    except DatabaseError as exc:
+        return _handle_db_error(exc, "pin_document_nodes")
+
+    if not updated:
+        return error_response(
+            "Document not found in this course group.",
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+
+    return success_response({"document": updated})
+
+
+@router.delete("/{group_id}/documents/{doc_id}")
+def delete_group_document(
+    group_id: str,
+    doc_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    _, err = _require_owned_group(group_id, current_user["id"])
+    if err:
+        return err
+
+    try:
+        deleted = DatabaseService.delete_document_in_group(doc_id, group_id)
+    except DatabaseError as exc:
+        return _handle_db_error(exc, "delete_group_document")
+
+    if not deleted:
+        return error_response(
+            "Document not found in this course group.",
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+
+    clear_ingestion_progress(doc_id)
+    return success_response({"deleted": True, "id": doc_id})
+
+
+def _format_roadmap_node(node: dict[str, Any]) -> dict[str, Any]:
+    raw_tasks = node.get("tasks") if isinstance(node.get("tasks"), list) else []
+    formatted_tasks = [
+        {
+            "id": t.get("id"),
+            "title": t.get("title") or "Task",
+            "description": t.get("description") or "",
+            "type": t.get("task_type") or "theory",
+            "status": "locked",
+        }
+        for t in raw_tasks
+    ]
+    return {
+        "id": node.get("id"),
+        "groupId": node.get("group_id"),
+        "shortCode": node.get("short_code") or "01",
+        "label": node.get("label") or "",
+        "description": node.get("description") or "",
+        "complexity": node.get("target_complexity") or "O(N)",
+        "prerequisites": node.get("prerequisites") if isinstance(node.get("prerequisites"), list) else [],
+        "totalTasks": len(formatted_tasks),
+        "completedTasks": 0,
+        "progress": 0,
+        "status": "locked",
+        "groundingStatus": node.get("grounding_status") or "ungrounded",
+        "isPrefetching": is_node_prefetching(str(node.get("id") or "")),
+        "tasks": formatted_tasks,
+        "hasGeneratedTasks": len(formatted_tasks) >= 2,
+        "socraticProfile": node.get("socratic_profile") or {},
+    }
+
+
+@router.get("/{group_id}/roadmap")
+def get_group_roadmap(
+    group_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    group, err = _require_owned_group(group_id, current_user["id"])
+    if err:
+        return err
+
+    try:
+        nodes = DatabaseService.get_roadmap_nodes_by_group(group_id)
+        return success_response(
+            {
+                "groupId": group_id,
+                "courseTitle": (group or {}).get("name") or "Course Roadmap",
+                "nodes": [_format_roadmap_node(n) for n in nodes],
+            }
+        )
+    except DatabaseError as exc:
+        return _handle_db_error(exc, "get_group_roadmap")
+
+
+@router.post("/{group_id}/roadmap/generate")
+def generate_group_roadmap(
+    group_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    _, err = _require_owned_group(group_id, current_user["id"])
+    if err:
+        return err
+
+    try:
+        result = generate_group_skeleton(group_id, current_user["id"])
+        return success_response(
+            {
+                "groupId": group_id,
+                "courseTitle": result.get("courseTitle") or "Course Roadmap",
+                "nodes": [_format_roadmap_node(n) for n in (result.get("nodes") or [])],
+                "reused": bool(result.get("reused", False)),
+                "reuseMode": result.get("reuse_mode") or "generated",
+            }
+        )
+    except ValueError as exc:
+        return error_response(str(exc), status_code=status.HTTP_400_BAD_REQUEST)
+    except DatabaseError as exc:
+        return _handle_db_error(exc, "generate_group_roadmap")
+    except Exception as exc:
+        logger.exception("Roadmap generation failed for group=%s", group_id)
+        return error_response(
+            f"Failed to generate roadmap: {exc}",
+            status_code=status.HTTP_502_BAD_GATEWAY,
+        )
+
+
+@router.post("/{group_id}/roadmap/generate/stream")
+def generate_group_roadmap_stream(
+    group_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    _, err = _require_owned_group(group_id, current_user["id"])
+    if err:
+        return err
+
+    event_queue: queue.Queue[dict[str, Any] | None] = queue.Queue()
+
+    def _worker() -> None:
+        try:
+            result = generate_group_skeleton(
+                group_id,
+                current_user["id"],
+                emit=event_queue.put,
+            )
+            event_queue.put(
+                {
+                    "stage": "done",
+                    "groupId": group_id,
+                    "courseTitle": result.get("courseTitle") or "Course Roadmap",
+                    "nodes": [_format_roadmap_node(n) for n in (result.get("nodes") or [])],
+                    "reused": bool(result.get("reused", False)),
+                    "reuse_mode": result.get("reuse_mode") or "generated",
+                }
+            )
+        except Exception as exc:
+            logger.exception("SSE roadmap generation failed for group=%s", group_id)
+            event_queue.put({"stage": "error", "message": str(exc)})
+        finally:
+            event_queue.put(None)
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+    def _event_generator():
+        while True:
+            item = event_queue.get()
+            if item is None:
+                break
+            yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        _event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.post("/{group_id}/roadmap/reset")
+def reset_group_roadmap(
+    group_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    _, err = _require_owned_group(group_id, current_user["id"])
+    if err:
+        return err
+
+    try:
+        bump_group_generation_epoch(group_id)
+        DatabaseService.delete_roadmap_nodes_by_group(group_id)
+        DatabaseService.clear_user_progress_for_group(current_user["id"], group_id)
+        return success_response({"reset": True, "groupId": group_id})
+    except DatabaseError as exc:
+        return _handle_db_error(exc, "reset_group_roadmap")
+
+
+@router.post("/{group_id}/roadmap/reground")
+def reground_group_roadmap(
+    group_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    group, err = _require_owned_group(group_id, current_user["id"])
+    if err:
+        return err
+
+    try:
+        updates = evaluate_group_grounding(group_id, only_ungrounded=False)
+        nodes = DatabaseService.get_roadmap_nodes_by_group(group_id)
+        return success_response(
+            {
+                "groupId": group_id,
+                "courseTitle": (group or {}).get("name") or "Course Roadmap",
+                "updatedCount": len(updates),
+                "nodes": [_format_roadmap_node(n) for n in nodes],
+            }
+        )
+    except DatabaseError as exc:
+        return _handle_db_error(exc, "reground_group_roadmap")
+    except Exception as exc:
+        logger.exception("Regrounding failed for group=%s", group_id)
+        return error_response(
+            f"Failed to reground roadmap: {exc}",
+            status_code=status.HTTP_502_BAD_GATEWAY,
+        )
+
+
+@router.post("/{group_id}/nodes/{node_id}/generate")
+def generate_group_node_tasks(
+    group_id: str,
+    node_id: str,
+    request: Optional[GenerateNodeTasksRequest] = None,
+    current_user: dict = Depends(get_current_user),
+):
+    _, err = _require_owned_group(group_id, current_user["id"])
+    if err:
+        return err
+
+    force = bool(request.force) if request else False
+    try:
+        result = generate_node_tasks(group_id, node_id, force=force)
+        tasks = [
+            {
+                "id": t.get("id"),
+                "title": t.get("title") or "Task",
+                "description": t.get("description") or "",
+                "type": t.get("task_type") or "theory",
+                "status": "current" if idx == 0 else "locked",
+            }
+            for idx, t in enumerate(result.get("tasks") or [])
+        ]
+        return success_response(
+            {
+                "groupId": group_id,
+                "nodeId": node_id,
+                "source": result.get("source") or "llm",
+                "groundingStatus": result.get("groundingStatus") or "ungrounded",
+                "tasks": tasks,
+            }
+        )
+    except ValueError as exc:
+        return error_response(str(exc), status_code=status.HTTP_404_NOT_FOUND)
+    except DatabaseError as exc:
+        return _handle_db_error(exc, "generate_group_node_tasks")
+    except Exception as exc:
+        logger.exception("Node task generation failed for group=%s node=%s", group_id, node_id)
+        return error_response(
+            f"Failed to generate node tasks: {exc}",
+            status_code=status.HTTP_502_BAD_GATEWAY,
+        )
+
+
+@router.post("/{group_id}/nodes/{node_id}/generate/stream")
+def generate_group_node_tasks_stream(
+    group_id: str,
+    node_id: str,
+    request: Optional[GenerateNodeTasksRequest] = None,
+    current_user: dict = Depends(get_current_user),
+):
+    _, err = _require_owned_group(group_id, current_user["id"])
+    if err:
+        return err
+
+    force = bool(request.force) if request else False
+    event_queue: queue.Queue[dict[str, Any] | None] = queue.Queue()
+
+    def _worker() -> None:
+        try:
+            result = generate_node_tasks(
+                group_id,
+                node_id,
+                force=force,
+                emit=event_queue.put,
+            )
+            tasks = [
+                {
+                    "id": t.get("id"),
+                    "title": t.get("title") or "Task",
+                    "description": t.get("description") or "",
+                    "type": t.get("task_type") or "theory",
+                    "status": "current" if idx == 0 else "locked",
+                }
+                for idx, t in enumerate(result.get("tasks") or [])
+            ]
+            event_queue.put(
+                {
+                    "stage": "done",
+                    "groupId": group_id,
+                    "nodeId": node_id,
+                    "source": result.get("source") or "llm",
+                    "cached": bool(result.get("cached", False)),
+                    "groundingStatus": result.get("groundingStatus") or "ungrounded",
+                    "tasks": tasks,
+                }
+            )
+        except Exception as exc:
+            logger.exception("SSE node task generation failed for group=%s node=%s", group_id, node_id)
+            event_queue.put({"stage": "error", "message": str(exc)})
+        finally:
+            event_queue.put(None)
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+    def _event_generator():
+        while True:
+            item = event_queue.get()
+            if item is None:
+                break
+            yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        _event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )

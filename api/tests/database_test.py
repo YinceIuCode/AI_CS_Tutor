@@ -601,6 +601,29 @@ def test_upsert_user_progress_preserves_dict_hints_and_returns_false_when_empty(
     assert db.upsert_user_progress({"user_id": "u2", "hints_remaining": 4}) is False
 
 
+def test_upsert_user_progress_defaults_none_jsonb_columns_to_empty_dict():
+    mock_client, query = _make_mock_client(data=[{"user_id": "u1"}])
+    db = DatabaseService(client=mock_client)
+
+    caller_payload = {
+        "user_id": "u1",
+        "completed_tasks": None,
+        "quiz_answers": None,
+        "code_drafts": None,
+        "hints_remaining": None,
+        "roadmap_flow_state": None,
+    }
+
+    assert db.upsert_user_progress(caller_payload) is True
+    assert caller_payload["roadmap_flow_state"] is None
+    upserted_payload = query.upsert.call_args.args[0]
+    assert upserted_payload["roadmap_flow_state"] == {}
+    assert upserted_payload["completed_tasks"] == {}
+    assert upserted_payload["quiz_answers"] == {}
+    assert upserted_payload["code_drafts"] == {}
+    assert upserted_payload["hints_remaining"] == {}
+
+
 def test_update_code_draft_updates_only_code_drafts_preserving_sibling_fields():
     existing = {
         "user_id": "u1",
@@ -907,3 +930,198 @@ def test_fake_supabase_client_end_to_end_flow():
     # Delete user
     assert db.delete_user("u-1") is True
     assert db.get_user_by_id("u-1") is None
+
+
+def test_groups_mixin_crud_and_pins():
+    fake = FakeSupabaseClient(
+        initial_data={
+            "course_groups": [
+                {"id": "g-1", "user_id": "u-1", "name": "CS101 - DSA", "created_at": "2026-01-01T00:00:00Z"},
+                {"id": "g-2", "user_id": "u-2", "name": "Other User Course", "created_at": "2026-01-02T00:00:00Z"},
+            ],
+            "knowledge_documents": [
+                {
+                    "id": "d-1",
+                    "group_id": "g-1",
+                    "user_id": "u-1",
+                    "name": "Lecture01.pdf",
+                    "role": "lecture",
+                    "pinned_node_ids": [],
+                    "file_hash": "abc123",
+                    "page_count": 20,
+                    "status": "indexed",
+                    "chunks_count": 15,
+                    "created_at": "2026-01-01T00:01:00Z",
+                }
+            ],
+        }
+    )
+    db = DatabaseService(client=fake)
+
+    assert db.count_groups_by_user("u-1") == 1
+    groups = db.list_groups_by_user("u-1")
+    assert len(groups) == 1
+    assert groups[0]["id"] == "g-1"
+    assert len(groups[0]["documents"]) == 1
+    assert groups[0]["documents"][0]["id"] == "d-1"
+
+    created = db.create_group("u-1", "  CS102 - OOP  ")
+    assert created is not None
+    assert created["name"] == "CS102 - OOP"
+    assert db.count_groups_by_user("u-1") == 2
+    assert db.get_group_by_id("g-1")["name"] == "CS101 - DSA"
+
+    updated_doc = db.update_document_pins("d-1", "g-1", ["avl-tree", "bst", "avl-tree"])
+    assert updated_doc is not None
+    assert updated_doc["pinned_node_ids"] == ["avl-tree", "bst"]
+
+    assert db.delete_group("g-2", "u-1") is False
+    assert db.delete_group("g-1", "u-1") is True
+    assert db.get_group_by_id("g-1") is None
+
+
+def test_chunks_mixin_and_rpc():
+    mock_client = MagicMock()
+    chunks_table = MagicMock()
+    mock_client.table.return_value = chunks_table
+
+    chunks_table.select.return_value.eq.return_value.execute.return_value = SimpleNamespace(
+        data=[{"id": "c-1"}, {"id": "c-2"}]
+    )
+    chunks_table.upsert.return_value.execute.return_value = SimpleNamespace(
+        data=[{"file_hash": "hash-1", "chunk_index": 0}]
+    )
+    mock_client.rpc.return_value.execute.return_value = SimpleNamespace(
+        data=[{"id": "c-1", "content": "AVL rotation", "similarity": 0.88}]
+    )
+
+    db = DatabaseService(client=mock_client)
+
+    assert db.has_chunks_for_hash("") == 0
+    assert db.has_chunks_for_hash("hash-1") == 2
+
+    saved = db.upsert_document_chunks(
+        [{"file_hash": "hash-1", "chunk_index": 0, "page_number": 1, "content": "AVL", "content_length": 3}]
+    )
+    assert len(saved) == 1
+    chunks_table.upsert.assert_called_once()
+
+    matched = db.match_group_chunks("g-1", [0.1, 0.2], threshold=0.5, match_count=10, node_id="avl-tree")
+    assert len(matched) == 1
+    mock_client.rpc.assert_called_with(
+        "match_group_chunks",
+        {
+            "p_group_id": "g-1",
+            "p_query_embedding": [0.1, 0.2],
+            "p_match_threshold": 0.5,
+            "p_match_count": 10,
+            "p_node_id": "avl-tree",
+        },
+    )
+
+    reusable = db.match_reusable_syllabus_group([0.3, 0.4], threshold=0.95, match_count=5)
+    assert len(reusable) == 1
+    mock_client.rpc.assert_called_with(
+        "match_reusable_syllabus_group",
+        {
+            "p_outline_embedding": [0.3, 0.4],
+            "p_match_threshold": 0.95,
+            "p_match_count": 5,
+        },
+    )
+
+
+def test_clone_roadmap_to_group_and_grounding_helpers():
+    source_gid = "11111111-1111-4111-8111-111111111111"
+    target_gid = "22222222-2222-4222-8222-222222222222"
+
+    fake = FakeSupabaseClient(
+        initial_data={
+            "course_groups": [
+                {
+                    "id": source_gid,
+                    "user_id": "u-1",
+                    "name": "CS101 Source",
+                    "source_syllabus_hash": "sha256-dsa",
+                    "created_at": "2026-01-01T00:00:00Z",
+                },
+                {
+                    "id": target_gid,
+                    "user_id": "u-2",
+                    "name": "CS101 Clone",
+                    "source_syllabus_hash": None,
+                    "created_at": "2026-01-02T00:00:00Z",
+                },
+            ],
+            "roadmap_nodes": [
+                {
+                    "id": "11111111_arrays",
+                    "group_id": source_gid,
+                    "short_code": "01",
+                    "label": "Arrays",
+                    "description": "Contiguous memory",
+                    "target_complexity": "O(1)",
+                    "sequence_order": 1,
+                    "prerequisites": [],
+                    "socratic_profile": {"retrieval_query": "arrays"},
+                    "grounding_status": "grounded",
+                },
+                {
+                    "id": "11111111_trees",
+                    "group_id": source_gid,
+                    "short_code": "02",
+                    "label": "Trees",
+                    "description": "Hierarchical structures",
+                    "target_complexity": "O(log N)",
+                    "sequence_order": 2,
+                    "prerequisites": ["11111111_arrays"],
+                    "socratic_profile": {"retrieval_query": "binary trees"},
+                    "grounding_status": "grounded",
+                },
+            ],
+            "tasks": [
+                {
+                    "id": "11111111_arrays-task-1",
+                    "node_id": "11111111_arrays",
+                    "task_type": "theory",
+                    "title": "Arrays Theory",
+                    "description": "Intro",
+                    "sequence_order": 1,
+                    "content": {"markdownContent": "# Arrays"},
+                }
+            ],
+        }
+    )
+    db = DatabaseService(client=fake)
+
+    reusable = db.find_reusable_group_by_hash("sha256-dsa", exclude_group_id=target_gid)
+    assert reusable is not None
+    assert reusable["id"] == source_gid
+    assert db.find_reusable_group_by_hash("sha256-dsa", exclude_group_id=source_gid) is None
+
+    cloned_nodes = db.clone_roadmap_to_group(source_gid, target_gid)
+    assert len(cloned_nodes) == 2
+    assert cloned_nodes[0]["id"] == "22222222_arrays"
+    assert cloned_nodes[1]["id"] == "22222222_trees"
+    assert cloned_nodes[1]["prerequisites"] == ["22222222_arrays"]
+    assert cloned_nodes[0]["grounding_status"] == "ungrounded"
+    assert len(cloned_nodes[0]["tasks"]) == 1
+    assert cloned_nodes[0]["tasks"][0]["id"] == "22222222_arrays-task-1"
+    assert cloned_nodes[0]["tasks"][0]["node_id"] == "22222222_arrays"
+
+    updated_count = db.bulk_update_nodes_grounding(
+        target_gid,
+        {"22222222_arrays": "grounded", "22222222_trees": "ungrounded"},
+    )
+    assert updated_count == 2
+    refreshed = db.get_roadmap_nodes_by_group(target_gid)
+    assert refreshed[0]["grounding_status"] == "grounded"
+    assert refreshed[1]["grounding_status"] == "ungrounded"
+
+    meta = db.update_group_syllabus_metadata(
+        target_gid,
+        source_syllabus_hash="sha256-dsa",
+        outline_embedding=[0.1, 0.2],
+    )
+    assert meta is not None
+    assert meta["source_syllabus_hash"] == "sha256-dsa"

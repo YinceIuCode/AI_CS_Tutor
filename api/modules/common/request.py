@@ -44,6 +44,7 @@ class CodeSubmitRequest(BaseModel):
 class QuizEvaluateRequest(BaseModel):
     taskId: str = Field(..., example="avl-tree-task-2", description="ID của bài tập trắc nghiệm Socratic Quiz")
     selectedOption: str = Field(..., example="A", description="Mã phương án học viên chọn (A, B, C, hoặc D)")
+    questionIndex: Optional[int] = Field(None, description="Chỉ số câu hỏi (0-based) cho bài quiz nhiều câu")
 
 
 # ====================================================================

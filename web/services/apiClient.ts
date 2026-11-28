@@ -68,7 +68,12 @@ export async function refreshAccessToken(): Promise<string | null> {
       })
       if (!response.ok) return null
       const data = await response.json().catch(() => null)
-      const token = data?.accessToken || data?.data?.accessToken || null
+      const token =
+        data?.accessToken ||
+        data?.access_token ||
+        data?.data?.accessToken ||
+        data?.data?.access_token ||
+        null
       if (token) {
         storage.auth.setAccessToken(token)
         const user = data?.user || data?.data?.user
@@ -169,14 +174,13 @@ async function request<T = any>(
     throw new ApiError(errorMessage, response.status, data, retryAfter)
   }
 
-  if (
-    unwrapEnvelope &&
-    data &&
-    typeof data === "object" &&
-    data.status === "success" &&
-    "data" in data
-  ) {
-    return data.data as T
+  if (unwrapEnvelope && data && typeof data === "object") {
+    if (data.status === "success" && "data" in data) {
+      return data.data as T
+    }
+    if (data.success === true && "data" in data && Object.keys(data).length <= 3) {
+      return data.data as T
+    }
   }
 
   return data as T

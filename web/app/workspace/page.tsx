@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { useParams, useRouter } from "next/navigation"
+import { useParams, useRouter, useSearchParams } from "next/navigation"
 import Editor, { loader, type OnMount, type BeforeMount } from "@monaco-editor/react"
 
 if (typeof window !== "undefined") {
@@ -51,16 +51,33 @@ import {
 import { ProblemDescriptionPanel } from "@/components/workspace/ProblemDescriptionPanel"
 import { CodeAnalysisPanel } from "@/components/workspace/CodeAnalysisPanel"
 import {
+  TheoryInlineText,
+  TheoryMarkdownView,
+} from "@/components/workspace/TheoryMarkdownView"
+import {
   runCode,
   submitCode,
   resolveWorkspaceSession,
+  fetchNodeWithTasks,
   fetchTaskDetail,
+  generateNodeTasks,
   evaluateQuizAnswer,
   syncTaskProgressToSupabase,
   type ExecutionResult,
 } from "@/services"
 import { useAuth, useUserProgress, useCodeRunner } from "@/hooks"
 import { cn } from "@/lib"
+import {
+  getCachedWorkspaceNode,
+  markCachedWorkspaceTaskCompleted,
+  setCachedWorkspaceNode,
+  setRoadmapTransitionIntent,
+} from "@/lib/roadmapCache"
+import {
+  buildWorkspaceUrl,
+  resolveDbNodeId,
+  resolveTaskBySegment,
+} from "@/lib/workspaceUrl"
 import { BRAND } from "@/config/brand"
 import { BrandLogo } from "@/components/brand-logo"
 import { ThemeToggleButton } from "@/components/theme-toggle-button"
@@ -182,12 +199,13 @@ interface WorkspaceViewProps {
   taskId?: string
 }
 
-export function WorkspaceView({
+function WorkspaceViewInner({
   nodeId: propNodeId,
   taskId: propTaskId,
 }: WorkspaceViewProps) {
   const router = useRouter()
   const params = useParams<{ nodeId?: string; taskId?: string }>()
+  const searchParams = useSearchParams()
   const { currentUser, isAuthenticated, isInitializing } = useAuth()
   const { resolvedTheme } = useTheme()
   const monacoTheme = resolvedTheme === "light" ? "offbyone-light" : "offbyone-dark"
@@ -200,8 +218,11 @@ export function WorkspaceView({
     completeTask,
   } = useUserProgress()
 
-  const resolvedNodeId = propNodeId || params?.nodeId || "avl-tree"
-  const resolvedTaskId = propTaskId || params?.taskId || ""
+  const rawNodeParam = propNodeId || params?.nodeId || "avl-tree"
+  const rawTaskParam = propTaskId || params?.taskId || ""
+  const groupPrefixParam = searchParams.get("g")
+  const resolvedNodeId = resolveDbNodeId(rawNodeParam, groupPrefixParam)
+  const resolvedTaskId = rawTaskParam
 
   // Protected Route: YÃªu cáº§u phiÃªn ngÆ°á»i dÃ¹ng hoáº·c Guest. Admin redirect vá» /admin.
   React.useEffect(() => {
@@ -214,23 +235,106 @@ export function WorkspaceView({
     }
   }, [isInitializing, isAuthenticated, currentUser, router])
 
-  const { node, activeTask, taskDetail: fallbackTaskDetail } = React.useMemo(
-    () => resolveWorkspaceSession(resolvedNodeId, resolvedTaskId, userProgress),
-    [resolvedNodeId, resolvedTaskId, userProgress]
+  const cachedWorkspaceNode = React.useMemo(
+    () => getCachedWorkspaceNode(currentUser?.id, resolvedNodeId),
+    [currentUser?.id, resolvedNodeId]
   )
 
-  // Cháº·n má»Ÿ Workspace náº¿u Node Ä‘ang bá»‹ khÃ³a trong Ä‘á»“ thá»‹ DAG (DAG Invariant Protection)
+  const [dynamicNode, setDynamicNode] = React.useState<any>(() => cachedWorkspaceNode)
+  const [isLoadingNode, setIsLoadingNode] = React.useState<boolean>(() => !cachedWorkspaceNode)
+  const [nodeLoadError, setNodeLoadError] = React.useState<string | null>(null)
+  const [nodeRetryNonce, setNodeRetryNonce] = React.useState<number>(0)
+  const [dynamicTaskDetail, setDynamicTaskDetail] = React.useState<any>(null)
+
   React.useEffect(() => {
-    if (isProgressLoaded && node?.status === "locked") {
+    if (isInitializing || !isAuthenticated) return
+    let isCancelled = false
+
+    const cached = getCachedWorkspaceNode(currentUser?.id, resolvedNodeId)
+    if (cached && nodeRetryNonce === 0) {
+      setDynamicNode(cached)
+      setNodeLoadError(null)
+      setIsLoadingNode(false)
+    } else {
+      setIsLoadingNode(true)
+      setNodeLoadError(null)
+    }
+
+    fetchNodeWithTasks(resolvedNodeId)
+      .then((fetched) => {
+        if (isCancelled) return
+        if (fetched) {
+          setDynamicNode(fetched)
+          setCachedWorkspaceNode(currentUser?.id, resolvedNodeId, fetched)
+          setNodeLoadError(null)
+        } else if (!cached) {
+          setDynamicNode(null)
+          setNodeLoadError("Không tìm thấy bài học này trên hệ thống.")
+        }
+        setIsLoadingNode(false)
+      })
+      .catch((err: any) => {
+        if (isCancelled) return
+        if (!cached) {
+          setDynamicNode(null)
+          setNodeLoadError(
+            err?.message || "Không thể tải dữ liệu bài học từ máy chủ. Vui lòng thử lại."
+          )
+        }
+        setIsLoadingNode(false)
+      })
+    return () => {
+      isCancelled = true
+    }
+  }, [resolvedNodeId, currentUser?.id, isInitializing, isAuthenticated, nodeRetryNonce])
+
+  const { node, activeTask, taskDetail: fallbackTaskDetail } = React.useMemo(
+    () =>
+      resolveWorkspaceSession(
+        resolvedNodeId,
+        resolvedTaskId,
+        userProgress,
+        dynamicNode ? [dynamicNode] : null
+      ),
+    [resolvedNodeId, resolvedTaskId, userProgress, dynamicNode]
+  )
+
+  const hasLoadedRealNode = Boolean(dynamicNode && dynamicNode.id === resolvedNodeId)
+
+  React.useEffect(() => {
+    if (!hasLoadedRealNode || !activeTask?.id) return
+    const isLegacyNode = rawNodeParam.includes("_")
+    const isLegacyTask = !rawTaskParam || rawTaskParam.includes("-task-")
+    if (!isLegacyNode && !isLegacyTask) return
+
+    const extraParams: Record<string, string> = {}
+    searchParams.forEach((value, key) => {
+      if (key !== "g") extraParams[key] = value
+    })
+    const matchedTask = resolveTaskBySegment(node.tasks, rawTaskParam) || activeTask
+    const cleanUrl = buildWorkspaceUrl(resolvedNodeId, matchedTask, extraParams)
+    router.replace(cleanUrl)
+  }, [
+    hasLoadedRealNode,
+    activeTask,
+    node.tasks,
+    rawNodeParam,
+    rawTaskParam,
+    resolvedNodeId,
+    searchParams,
+    router,
+  ])
+
+  React.useEffect(() => {
+    if (isProgressLoaded && !isLoadingNode && !hasLoadedRealNode && !nodeLoadError && node?.status === "locked") {
       router.replace("/roadmap")
     }
-  }, [isProgressLoaded, node?.status, router])
-
-  const [dynamicTaskDetail, setDynamicTaskDetail] = React.useState<any>(null)
+  }, [isProgressLoaded, isLoadingNode, hasLoadedRealNode, nodeLoadError, node?.status, router])
 
   React.useEffect(() => {
     let isCancelled = false
     setDynamicTaskDetail(null)
+    if (!hasLoadedRealNode || !activeTask?.id) return
     fetchTaskDetail(activeTask.id)
       .then((detail) => {
         if (!isCancelled && detail) {
@@ -241,17 +345,30 @@ export function WorkspaceView({
     return () => {
       isCancelled = true
     }
-  }, [node.id, activeTask.id])
+  }, [hasLoadedRealNode, node.id, activeTask?.id])
 
   const taskDetail = dynamicTaskDetail || fallbackTaskDetail
 
-  const activeMode: WorkspaceMode = (activeTask?.type ||
-    taskDetail?.type ||
-    "theory") as WorkspaceMode
+  const rawMode = String(
+    activeTask?.type || taskDetail?.type || "theory"
+  ).toLowerCase()
+  const activeMode: WorkspaceMode =
+    rawMode === "quiz" || rawMode === "coding" ? rawMode : "theory"
+
+  const [isRegeneratingNodeTasks, setIsRegeneratingNodeTasks] = React.useState(false)
 
   // á»ž Task Quiz, lÆ°u trá»¯ vÃ  khÃ´i phá»¥c tráº¡ng thÃ¡i tá»«ng cÃ¢u há»i (Q1, Q2, Q3)
   const [quizQuestionsMap, setQuizQuestionsMap] = React.useState<
-    Record<string, { selected: string | null; checked: boolean; isCorrect: boolean }>
+    Record<
+      string,
+      {
+        selected: string | null
+        checked: boolean
+        isCorrect: boolean
+        correctOption?: string | number | null
+        explanation?: string | null
+      }
+    >
   >({})
   const [isEvaluatingQuiz, setIsEvaluatingQuiz] = React.useState<boolean>(false)
   const [quizQuestionIndex, setQuizQuestionIndex] = React.useState<number>(0)
@@ -321,176 +438,50 @@ export function WorkspaceView({
     })
   }, [node.tasks, activeTask.id, isTaskCompleted])
 
-  // Dynamic Theory Reference Snippet & Dry-run State Trace
-  const theorySnippet = React.useMemo(() => {
-    if (taskDetail?.snippet?.code) {
-      return {
-        title: taskDetail.snippet.title || `${node.label} Reference Implementation`,
-        code: taskDetail.snippet.code,
-        traceSteps: taskDetail.snippet.traceSteps || [
-          { label: "Step 1: Invariant Initialization", desc: "Validates base structure invariants and memory layout." },
-          { label: "Step 2: Pointer / State Transition", desc: "Performs atomic state transitions according to theoretical bounds." },
-          { label: "Step 3: Post-Condition Guard", desc: "Restores balance invariants and bounds execution time." },
-        ],
-        complexityNote: taskDetail.snippet.complexityNote || "Operations verified against complexity bounds."
-      }
-    }
-    if (node.id === "avl-tree") {
-      return {
-        title: "AVL O(1) Right Rotation (LL Imbalance)",
-        code: `// O(1) Right Rotation (LL Imbalance)
-Node* rightRotate(Node* y) {
-    Node* x = y->left;
-    Node* T2 = x->right;
-    
-    // Perform pointer rewiring
-    x->right = y;
-    y->left = T2;
-    
-    // Update heights bottom-up
-    y->height = max(height(y->left), height(y->right)) + 1;
-    x->height = max(height(x->left), height(x->right)) + 1;
-    
-    return x; // Return new subtree root
-}`,
-        traceSteps: [
-          { label: "Step 1: Unbalanced Subtree", desc: "Node y(30) has Left=x(20), Left Subtree Height=3, Right Height=1 (BF = +2)" },
-          { label: "Step 2: Pivot Rewiring", desc: "x->right assigned to y, sub-tree T2 moved to y->left" },
-          { label: "Step 3: New Balanced Root", desc: "x(20) becomes root, BF restores to 0, height recomputed in O(1)" },
-        ],
-        complexityNote: "Rotations strictly execute 4 pointer updates with zero recursive loops."
-      }
-    }
-    if (node.id === "sorting-algorithms") {
-      return {
-        title: "In-Place Lomuto Partitioning Snippet",
-        code: `// O(N) In-Place Partitioning (Lomuto)
-int partition(vector<int>& arr, int low, int high) {
-    int pivot = arr[high]; // Rightmost element as pivot
-    int i = low - 1;
-    
-    for (int j = low; j < high; ++j) {
-        if (arr[j] <= pivot) {
-            swap(arr[++i], arr[j]);
-        }
-    }
-    swap(arr[i + 1], arr[high]);
-    return i + 1; // Pivot fixed in sorted spot
-}`,
-        traceSteps: [
-          { label: "Step 1: Pivot Selection", desc: "Pivot chosen, partition index i initialized before low" },
-          { label: "Step 2: Dual Scanning", desc: "Elements <= pivot swapped to left partition [low..i]" },
-          { label: "Step 3: Final Placement", desc: "Pivot placed at index i+1; Left <= pivot < Right invariant guaranteed" },
-        ],
-        complexityNote: "Partitioning runs in strict O(N) time and O(1) auxiliary space."
-      }
-    }
-    return {
-      title: `${node.label} Reference Implementation`,
-      code: `// Core Invariant & Pointer Structure for ${node.label}
-struct Node {
-    int value;
-    Node* left = nullptr;
-    Node* right = nullptr;
-    int height = 1;
-};
+  React.useEffect(() => {
+    setQuizQuestionIndex(0)
+  }, [resolvedNodeId, activeTask?.id])
 
-// Guarantee invariant: ${node.complexity || "O(log N)"}
-bool verifyInvariant(Node* root) {
-    if (!root) return true;
-    return verifyInvariant(root->left) && verifyInvariant(root->right);
-}`,
-      traceSteps: [
-        { label: "Base State", desc: `Initial memory layout satisfying ${node.label} constraints` },
-        { label: "Operation Step", desc: `Local update maintaining ${node.complexity || "O(log N)"} asymptotic bound` },
-        { label: "Verified State", desc: "Boundary conditions verified with defensive null checks" },
-      ],
-      complexityNote: `Maintains invariant with ${node.complexity || "O(log N)"} complexity.`
-    }
-  }, [node.id, node.label, node.complexity])
-
-  // 4 Core Breakdown Cards for Theory Mode
-  const theoryCards = React.useMemo(() => {
-    if (taskDetail?.cards && taskDetail.cards.length >= 4) {
-      return taskDetail.cards.slice(0, 4)
-    }
-    return [
-      {
-        badge: "01",
-        title: `${node.label} Structural Invariant`,
-        detail: `Core representation and memory layout properties that guarantee correctness across all ${node.label} operations.`,
-        tag: "Invariant",
-      },
-      {
-        badge: "02",
-        title: "Asymptotic Bound Analysis",
-        detail: `Mathematical proof bounding worst-case operations to ${node.complexity || "O(log N)"} through localized invariant maintenance.`,
-        tag: "Complexity",
-      },
-      {
-        badge: "03",
-        title: "Edge Cases & Pointer Guards",
-        detail: "Defensive handling of empty roots, single-node scenarios, duplicate keys, and unbalanced input distributions.",
-        tag: "Boundary",
-      },
-      {
-        badge: "04",
-        title: "Problem Patterns & Usage",
-        detail: `Key algorithmic indicators where ${node.label} outperforms naive structures in competitive programming and systems design.`,
-        tag: "Application",
-      },
-    ]
-  }, [taskDetail?.cards, node.label, node.complexity])
-
-  // 3-Question assessment suite for Task 2
   const quizQuestions = React.useMemo(() => {
+    if (activeMode !== "quiz") return []
     if (Array.isArray(taskDetail?.questions) && taskDetail.questions.length > 0) {
-      return taskDetail.questions.map((q: any, idx: number) => ({
-        prompt: q.prompt || q.questionPrompt || `Question ${idx + 1} for ${node.label}`,
-        options: q.options || [],
-        explanation: q.explanation || q.hints?.correct || `Correct! Option properly satisfies ${node.label} invariants.`,
-        clue: q.hint || q.clue || q.hints?.incorrect || "Review how this data structure enforces local vs global invariants.",
-      }))
+      return taskDetail.questions
+        .map((q: any, idx: number) => {
+          const rawOpts = Array.isArray(q?.options)
+            ? q.options
+            : Array.isArray(q?.choices)
+            ? q.choices
+            : []
+          const normalizedOpts = rawOpts
+            .filter((o: any) => o && (typeof o === "object" || typeof o === "string"))
+            .map((o: any, oIdx: number) =>
+              typeof o === "string"
+                ? { id: ["A", "B", "C", "D"][oIdx] || String(oIdx + 1), text: o }
+                : {
+                    ...o,
+                    id: String(o.id || ["A", "B", "C", "D"][oIdx] || oIdx + 1),
+                    text: String(o.text ?? o.label ?? ""),
+                  }
+            )
+          return {
+            prompt:
+              q?.question ||
+              q?.prompt ||
+              q?.questionPrompt ||
+              `Question ${idx + 1} for ${node.label}`,
+            options: normalizedOpts,
+            explanation: q?.explanation || q?.hints?.correct || "Đáp án chính xác!",
+            clue:
+              q?.hint ||
+              q?.clue ||
+              q?.hints?.incorrect ||
+              "Hãy xem lại phần lý thuyết và trích dẫn từ slide bài giảng.",
+          }
+        })
+        .filter((q: any) => Array.isArray(q.options) && q.options.length >= 2)
     }
-
-    const q1 = {
-      prompt: taskDetail?.questionPrompt || `Which invariant strictly defines ${node.label}?`,
-      options: taskDetail?.options || [
-        { id: "A", text: `${node.label} maintains strict invariant bounds.`, isCorrect: true },
-        { id: "B", text: "Degenerates into unlinked memory.", isCorrect: false },
-        { id: "C", text: "Requires global array reallocation on each read.", isCorrect: false },
-        { id: "D", text: "Disables asymptotic efficiency bounds.", isCorrect: false },
-      ],
-      explanation: taskDetail?.hints?.correct || `Correct! ${node.label} enforces this core invariant across mutations.`,
-      clue: taskDetail?.hints?.incorrect || "Review how this data structure enforces local vs global invariants.",
-    }
-
-    const q2 = {
-      prompt: `What is the tight operational time complexity bound for ${node.label}?`,
-      options: [
-        { id: "A", text: `${node.complexity || "O(log N)"} asymptotic bound`, isCorrect: true },
-        { id: "B", text: "O(NÂ²) quadratic time in all cases", isCorrect: false },
-        { id: "C", text: "O(1) constant time without traversal", isCorrect: false },
-        { id: "D", text: "O(N!) factorial recursion depth", isCorrect: false },
-      ],
-      explanation: `Correct! ${node.label} is specifically engineered to bound operations within ${node.complexity || "O(log N)"}.`,
-      clue: `Think about how the tree height or partition step divides the problem size.`,
-    }
-
-    const q3 = {
-      prompt: `How are mutations handled to avoid degrading memory performance?`,
-      options: [
-        { id: "A", text: "Local pointer updates or in-place partition without full reallocation", isCorrect: true },
-        { id: "B", text: "Copying all elements into a new heap array on every insert", isCorrect: false },
-        { id: "C", text: "Ignoring null checks and allowing undefined behavior", isCorrect: false },
-        { id: "D", text: "Allocating auxiliary O(NÂ²) buffers for temporary pointers", isCorrect: false },
-      ],
-      explanation: "Correct! Splicing and pointer rotations operate locally with O(1) auxiliary space.",
-      clue: "Does a rotation or partition require rebuilding the entire data structure?",
-    }
-
-    return [q1, q2, q3]
-  }, [taskDetail, node.label, node.complexity])
+    return []
+  }, [activeMode, taskDetail, node.label])
 
   const currentQ = quizQuestions[quizQuestionIndex] || quizQuestions[0]
   const currentQKey = `Q${quizQuestionIndex + 1}`
@@ -507,12 +498,11 @@ bool verifyInvariant(Node* root) {
     return quizQuestions.filter((_: any, idx: number) => quizQuestionsMap[`Q${idx + 1}`]?.isCorrect === true).length
   }, [quizQuestions, quizQuestionsMap])
 
-  const isQuizFullyCompleted = correctQuizQuestionsCount === quizQuestions.length // 3/3 Correct
+  const isQuizFullyCompleted =
+    quizQuestions.length > 0 && correctQuizQuestionsCount === quizQuestions.length
 
-  // State cho pháº§n Monaco Code Editor (khÃ´i phá»¥c code Ä‘ang viáº¿t dá»Ÿ hoáº·c dÃ¹ng initialCode)
-  const [code, setCode] = React.useState<string>(
-    taskDetail?.initialCode || ""
-  )
+  const resolvedStarterCode = taskDetail?.starterCode || taskDetail?.initialCode || ""
+  const [code, setCode] = React.useState<string>(resolvedStarterCode)
   const [isCodeSavedBadge, setIsCodeSavedBadge] = React.useState<boolean>(false)
   const [isRunningCode, setIsRunningCode] = React.useState<boolean>(false)
   const [codeRunOutcome, setCodeRunOutcome] = React.useState<
@@ -812,8 +802,8 @@ bool verifyInvariant(Node* root) {
         typeof savedCodeObj === "string" ? savedCodeObj : savedCodeObj?.code
       if (typeof savedCode === "string") {
         setCode(savedCode)
-      } else if (taskDetail?.initialCode) {
-        setCode(taskDetail.initialCode)
+      } else if (resolvedStarterCode) {
+        setCode(resolvedStarterCode)
       }
 
       // KhÃ´i phá»¥c káº¿t quáº£ cháº¡y code tá»« sessionStorage náº¿u cÃ³
@@ -858,7 +848,7 @@ bool verifyInvariant(Node* root) {
             optimalNote: taskDetail?.analysis?.optimalNote || "Meets optimal bounds.",
           },
         })
-        executedCodeRef.current = typeof savedCode === "string" ? savedCode : (taskDetail?.initialCode || "")
+        executedCodeRef.current = typeof savedCode === "string" ? savedCode : resolvedStarterCode
       } else {
         setCodeRunOutcome("initial")
         setLastRunMetrics(null)
@@ -886,7 +876,7 @@ bool verifyInvariant(Node* root) {
   }, [
     activeTask.id,
     activeMode,
-    taskDetail?.initialCode,
+    resolvedStarterCode,
     isProgressLoaded,
     userProgress.userId,
     userProgress.quizAnswers,
@@ -910,15 +900,28 @@ bool verifyInvariant(Node* root) {
   )
 
   const handleCheckQuizAnswer = React.useCallback(async () => {
-    if (!currentQSelectedOption) return
+    if (!currentQSelectedOption || !currentQ) return
     setIsEvaluatingQuiz(true)
-    const optObj = currentQ.options.find((o: any) => o.id === currentQSelectedOption)
+    const currentOptions = Array.isArray(currentQ?.options) ? currentQ.options : []
+    const optObj = currentOptions.find((o: any) => o.id === currentQSelectedOption)
     let isCorrect = Boolean(optObj?.isCorrect)
+    let correctOption: string | number | null = null
+    let explanation: string | null = null
 
     try {
-      const evalRes = await evaluateQuizAnswer(activeTask.id, currentQSelectedOption)
+      const evalRes = await evaluateQuizAnswer(
+        activeTask.id,
+        currentQSelectedOption,
+        quizQuestionIndex
+      )
       if (evalRes && typeof evalRes.isCorrect === "boolean") {
         isCorrect = evalRes.isCorrect
+      }
+      if (evalRes?.correctOption !== undefined && evalRes?.correctOption !== null) {
+        correctOption = evalRes.correctOption
+      }
+      if (typeof evalRes?.explanation === "string" && evalRes.explanation.trim()) {
+        explanation = evalRes.explanation.trim()
       }
     } catch {}
 
@@ -929,6 +932,8 @@ bool verifyInvariant(Node* root) {
         selected: currentQSelectedOption,
         checked: true,
         isCorrect,
+        correctOption,
+        explanation,
       },
     }
     setQuizQuestionsMap(nextMap)
@@ -951,16 +956,31 @@ bool verifyInvariant(Node* root) {
     }
   }, [
     currentQSelectedOption,
-    currentQ.options,
+    currentQ,
     activeTask.id,
     currentQKey,
     quizQuestionsMap,
     quizQuestions,
+    quizQuestionIndex,
     saveQuizAnswer,
     completeTask,
     activeTool,
     currentUser?.id,
   ])
+
+  const handleRegenerateNodeTasks = React.useCallback(async () => {
+    const groupId = (dynamicNode?.groupId || (node as any)?.groupId || "") as string
+    if (!groupId || isRegeneratingNodeTasks) return
+    setIsRegeneratingNodeTasks(true)
+    try {
+      await generateNodeTasks(groupId, node.id, true)
+      setCachedWorkspaceNode(currentUser?.id, node.id, null)
+      setNodeRetryNonce((n) => n + 1)
+    } catch {
+    } finally {
+      setIsRegeneratingNodeTasks(false)
+    }
+  }, [dynamicNode?.groupId, node, isRegeneratingNodeTasks, currentUser?.id])
 
   const handleNextQuizQuestion = React.useCallback(() => {
     if (quizQuestionIndex < quizQuestions.length - 1) {
@@ -990,14 +1010,12 @@ bool verifyInvariant(Node* root) {
     (targetTaskId?: string) => {
       completeTask(activeTask.id)
       if (targetTaskId) {
-        router.push(
-          `/workspace/${encodeURIComponent(node.id)}/${encodeURIComponent(
-            targetTaskId
-          )}`
-        )
+        const targetTask =
+          node.tasks.find((t) => t.id === targetTaskId) || targetTaskId
+        router.push(buildWorkspaceUrl(node.id, targetTask))
       }
     },
-    [completeTask, activeTask.id, router, node.id]
+    [completeTask, activeTask.id, router, node.id, node.tasks]
   )
 
   const handleRunCode = React.useCallback(async () => {
@@ -1131,13 +1149,11 @@ bool verifyInvariant(Node* root) {
 
   const handleSelectTask = React.useCallback(
     (targetTaskId: string) => {
-      router.push(
-        `/workspace/${encodeURIComponent(node.id)}/${encodeURIComponent(
-          targetTaskId
-        )}`
-      )
+      const targetTask =
+        node.tasks.find((t) => t.id === targetTaskId) || targetTaskId
+      router.push(buildWorkspaceUrl(node.id, targetTask))
     },
-    [router, node.id]
+    [router, node.id, node.tasks]
   )
 
   // TÃ¬m Task káº¿ tiáº¿p trong cÃ¹ng Node Ä‘á»ƒ Ä‘iá»u hÆ°á»›ng khi báº¥m nÃºt "Next: Take Quiz" hoáº·c "Submit"
@@ -1151,26 +1167,72 @@ bool verifyInvariant(Node* root) {
 
   const isTask1Completed = isTaskCompleted(node.tasks[0]?.id || "", node.tasks[0]?.status)
 
+  const resolvedGroupId = (dynamicNode?.groupId || (node as any)?.groupId || null) as string | null
+
+  const recordBackToRoadmapIntent = React.useCallback(
+    (forceCompleted: boolean = false) => {
+      if (!node?.id) return
+      const allDone =
+        forceCompleted ||
+        (node.tasks.length > 0 && completedTasksCount >= node.tasks.length)
+      if (allDone) {
+        setRoadmapTransitionIntent({
+          type: "completed",
+          fromNodeId: node.id,
+          groupId: resolvedGroupId,
+        })
+      } else {
+        setRoadmapTransitionIntent({
+          type: "return",
+          nodeId: node.id,
+          groupId: resolvedGroupId,
+        })
+      }
+    },
+    [node?.id, node.tasks.length, completedTasksCount, resolvedGroupId]
+  )
+
   const handleCompleteTask1AndProceed = React.useCallback(() => {
     completeTask(activeTask.id)
+    markCachedWorkspaceTaskCompleted(currentUser?.id, node.id, activeTask.id)
     if (nextTask) {
       handleCompleteAndAdvance(nextTask.id)
+    } else {
+      recordBackToRoadmapIntent(true)
+      router.push("/roadmap")
     }
-  }, [activeTask.id, completeTask, nextTask, handleCompleteAndAdvance])
+  }, [
+    activeTask.id,
+    currentUser?.id,
+    node.id,
+    completeTask,
+    nextTask,
+    handleCompleteAndAdvance,
+    recordBackToRoadmapIntent,
+    router,
+  ])
 
   const handleCompleteQuizAndOpenCode = React.useCallback(() => {
     if (!isQuizFullyCompleted) return
     completeTask(activeTask.id, { questionsMap: quizQuestionsMap })
+    markCachedWorkspaceTaskCompleted(currentUser?.id, node.id, activeTask.id)
     if (nextTask) {
       handleCompleteAndAdvance(nextTask.id)
+    } else {
+      recordBackToRoadmapIntent(true)
+      router.push("/roadmap")
     }
   }, [
     isQuizFullyCompleted,
     activeTask.id,
+    currentUser?.id,
+    node.id,
     completeTask,
     quizQuestionsMap,
     nextTask,
     handleCompleteAndAdvance,
+    recordBackToRoadmapIntent,
+    router,
   ])
 
   const handleCopyTheoryCode = React.useCallback((text: string) => {
@@ -1312,6 +1374,64 @@ bool verifyInvariant(Node* root) {
     )
   }
 
+  if (isLoadingNode) {
+    return (
+      <div className="flex h-screen w-screen flex-col bg-[#EEF1F6] dark:bg-[#0b0d14] text-[#111827] dark:text-slate-300">
+        <div className="flex h-14 w-full shrink-0 items-center justify-between border-b border-[#D1D8E3] dark:border-slate-800/80 bg-[#F8FAFC] dark:bg-[#0b0d14] px-6">
+          <div className="flex items-center gap-3 animate-pulse">
+            <div className="h-7 w-24 rounded-lg bg-[#E2E8F0] dark:bg-slate-800" />
+            <div className="h-5 w-48 rounded bg-[#E2E8F0] dark:bg-slate-800" />
+          </div>
+          <div className="h-8 w-52 rounded-xl bg-[#E2E8F0] dark:bg-slate-800 animate-pulse" />
+        </div>
+        <div className="mx-auto w-full max-w-[1440px] flex-1 p-6 space-y-6 animate-pulse">
+          <div className="h-28 w-full rounded-xl bg-[#FFFFFF] dark:bg-[#121520] border border-[#D1D8E3] dark:border-slate-800" />
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="lg:col-span-8 h-96 rounded-xl bg-[#FFFFFF] dark:bg-[#121520] border border-[#D1D8E3] dark:border-slate-800" />
+            <div className="lg:col-span-4 h-64 rounded-xl bg-[#FFFFFF] dark:bg-[#121520] border border-[#D1D8E3] dark:border-slate-800" />
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  if (nodeLoadError || !hasLoadedRealNode) {
+    return (
+      <div className="flex h-screen w-screen items-center justify-center bg-[#EEF1F6] dark:bg-[#0b0d14] p-6">
+        <div className="w-full max-w-md rounded-2xl border border-[#D1D8E3] dark:border-slate-800 bg-[#FFFFFF] dark:bg-[#121520] p-6 shadow-xl text-center space-y-4">
+          <div className="mx-auto flex size-12 items-center justify-center rounded-xl border border-amber-400/40 bg-amber-500/10 text-amber-500">
+            <AlertTriangle className="size-6" />
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="text-base font-bold text-[#111827] dark:text-slate-100">
+              Không thể tải bài học
+            </h2>
+            <p className="text-xs leading-relaxed text-[#4B5563] dark:text-slate-400">
+              {nodeLoadError || "Dữ liệu bài học chưa sẵn sàng hoặc đã bị xóa."}
+            </p>
+          </div>
+          <div className="flex items-center justify-center gap-2.5 pt-1">
+            <Link
+              href="/roadmap"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#D1D8E3] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800/70 px-3.5 text-xs font-semibold text-[#111827] dark:text-slate-200 hover:bg-[#E2E8F0] dark:hover:bg-slate-800 transition-colors"
+            >
+              <ArrowLeft className="size-3.5" />
+              <span>Back to Roadmap</span>
+            </Link>
+            <button
+              type="button"
+              onClick={() => setNodeRetryNonce((n) => n + 1)}
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-[#4F46E5] px-4 text-xs font-bold text-white hover:bg-[#4338CA] transition-colors"
+            >
+              <RotateCcw className="size-3.5" />
+              <span>Retry</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#EEF1F6] dark:bg-[#0b0d14] font-sans text-[#111827] dark:text-slate-300 selection:bg-indigo-500/30 selection:text-white">
       {/* ==================== 1. UNIFIED STICKY TOPBAR (STICKY TOP-0 Z-40) ==================== */}
@@ -1320,6 +1440,7 @@ bool verifyInvariant(Node* root) {
         <div className="flex items-center gap-3 min-w-0">
           <Link
             href={WORKSPACE_LINKS.backToSkillTree}
+            onClick={() => recordBackToRoadmapIntent(false)}
             className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#D1D8E3] dark:border-slate-800 bg-[#FFFFFF] dark:bg-[#121520] px-2.5 text-xs font-semibold text-[#111827] dark:text-slate-300 transition-colors hover:border-[#CBD5E1] dark:hover:border-slate-700 hover:text-black dark:hover:text-white hover:bg-[#F1F5F9] dark:hover:bg-[#181d2c]"
             title="Back to Learning Roadmap"
           >
@@ -1459,152 +1580,78 @@ bool verifyInvariant(Node* root) {
                 {/* ==================== TRáº NG THÃI 1: INTERACTIVE TECH DOCS (THEORY) ==================== */}
                 {activeMode === "theory" && (
                   <div className="space-y-6">
-                    {/* Pháº§n 1: Concept Overview & Complexity Strip */}
                     <div className="rounded-xl border border-[#D1D8E3] dark:border-slate-800/80 bg-[#FFFFFF] dark:bg-[#121520] p-5 sm:p-6 shadow-sm space-y-3">
-                      <div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="font-mono text-[11px] font-bold text-[#4F46E5] dark:text-indigo-400 uppercase tracking-wider">
-                          {taskDetail?.moduleLabel || "Module 1 of 3"}
+                          Task 1 of {Math.max(1, node.tasks.length)} • Theory
                         </span>
-                        <h3 className="mt-1 text-xl sm:text-2xl font-bold text-[#111827] dark:text-slate-100">
-                          {taskDetail?.title || `${node.label} Core Foundations`}
-                        </h3>
-                        <p className="mt-2 text-sm leading-relaxed text-[#4B5563] dark:text-slate-400">
-                          {taskDetail?.summaryLead || `${node.description} Mastering ${node.label} requires understanding structural invariants alongside operational bounds.`}
+                        <div className="flex flex-wrap items-center gap-2">
+                          {taskDetail?.slideReference && (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-[#C7D2FE] bg-[#EEF2FF] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#4F46E5] dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300">
+                              <FileText className="size-3" />
+                              <span>{taskDetail.slideReference}</span>
+                            </span>
+                          )}
+                          {((node as any).target_complexity || node.complexity) && (
+                            <span className="rounded-md border border-[#D1D8E3] bg-[#F1F5F9] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#4B5563] dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300">
+                              {(node as any).target_complexity || node.complexity}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <h3 className="text-xl sm:text-2xl font-bold text-[#111827] dark:text-slate-100">
+                        <TheoryInlineText text={taskDetail?.title || node.label || ""} />
+                      </h3>
+                      {node.description && (
+                        <p className="text-sm leading-relaxed text-[#4B5563] dark:text-slate-400">
+                          <TheoryInlineText text={node.description} />
                         </p>
-                      </div>
-
-                      {/* Complexity Strip 4 Ã´ ngang */}
-                      <div className="mt-4 pt-3 border-t border-[#D1D8E3] dark:border-slate-800/80">
-                        <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#4B5563] dark:text-slate-400 mb-2">
-                          Asymptotic Complexity Bounds
-                        </div>
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                          <div className="rounded-lg border border-[#D1D8E3] dark:border-slate-800 bg-[#F1F5F9] dark:bg-[#0d0f17] p-2.5 space-y-0.5">
-                            <div className="font-mono text-[10px] font-semibold uppercase text-[#4B5563] dark:text-slate-400">Best Case</div>
-                            <div className="font-mono text-xs font-bold text-[#059669] dark:text-emerald-400">
-                              O({node.id.includes("sort") ? "N log N" : "1"})
-                            </div>
-                          </div>
-                          <div className="rounded-lg border border-[#D1D8E3] dark:border-slate-800 bg-[#F1F5F9] dark:bg-[#0d0f17] p-2.5 space-y-0.5">
-                            <div className="font-mono text-[10px] font-semibold uppercase text-[#4B5563] dark:text-slate-400">Average Case</div>
-                            <div className="font-mono text-xs font-bold text-[#4F46E5] dark:text-indigo-400">
-                              {node.complexity || "O(log N)"}
-                            </div>
-                          </div>
-                          <div className="rounded-lg border border-[#D1D8E3] dark:border-slate-800 bg-[#F1F5F9] dark:bg-[#0d0f17] p-2.5 space-y-0.5">
-                            <div className="font-mono text-[10px] font-semibold uppercase text-[#4B5563] dark:text-slate-400">Worst Case</div>
-                            <div className="font-mono text-xs font-bold text-amber-600 dark:text-amber-400">
-                              O({node.id.includes("sort") ? "NÂ²" : node.complexity?.replace("O(", "").replace(")", "") || "N"})
-                            </div>
-                          </div>
-                          <div className="rounded-lg border border-[#D1D8E3] dark:border-slate-800 bg-[#F1F5F9] dark:bg-[#0d0f17] p-2.5 space-y-0.5">
-                            <div className="font-mono text-[10px] font-semibold uppercase text-[#4B5563] dark:text-slate-400">Space Aux</div>
-                            <div className="font-mono text-xs font-bold text-[#0284C7] dark:text-cyan-400">
-                              {node.complexity?.includes("log") ? "O(log N)" : "O(1)"}
-                            </div>
-                          </div>
-                        </div>
-                      </div>
+                      )}
                     </div>
 
-                    {/* Pháº§n 2: Core Breakdown (Left 7) & Code Reference / Dry-run (Right 5) */}
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                      {/* Left: Core Structural Invariants (Col-span 7) */}
-                      <div className="lg:col-span-7 space-y-4">
-                        <div className="flex items-center justify-between">
-                          <h4 className="text-xs font-bold uppercase tracking-wider text-[#111827] dark:text-slate-300 flex items-center gap-2">
-                            <BookOpen className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />
-                            <span>Core Structural Invariants</span>
-                          </h4>
-                          <span className="font-mono text-[10.5px] text-[#4B5563] dark:text-slate-400">
-                            4 Verified Guarantees
-                          </span>
-                        </div>
-
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          {theoryCards.map((card: any) => (
-                            <div
-                              key={card.badge}
-                              className="rounded-xl border border-[#D1D8E3] dark:border-slate-800/80 bg-[#FFFFFF] dark:bg-[#121520] p-4 hover:border-[#4F46E5]/40 transition-colors shadow-sm space-y-2"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-[#EEF2FF] dark:bg-indigo-500/15 font-mono text-[11px] font-bold text-[#4F46E5] dark:text-indigo-400">
-                                  {card.badge}
-                                </span>
-                                <span className="rounded bg-[#EEF2FF] border border-[#C7D2FE] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#4F46E5] dark:bg-indigo-500/10 dark:border-indigo-500/20 dark:text-indigo-400">
-                                  {card.tag}
-                                </span>
-                              </div>
-                              <h5 className="text-xs font-bold text-[#111827] dark:text-slate-100">
-                                {card.title}
-                              </h5>
-                              <p className="text-[11.5px] leading-relaxed text-[#4B5563] dark:text-slate-400">
-                                {card.detail}
-                              </p>
-                            </div>
-                          ))}
-                        </div>
+                      <div className="lg:col-span-8 rounded-xl border border-[#D1D8E3] dark:border-slate-800/80 bg-[#FFFFFF] dark:bg-[#121520] p-6 sm:p-7 shadow-sm">
+                        {taskDetail?.markdownContent ? (
+                          <TheoryMarkdownView
+                            content={taskDetail.markdownContent}
+                            onOpenPdfSlides={() => setIsPdfModalOpen(true)}
+                          />
+                        ) : (
+                          <p className="text-sm leading-7 text-[#4B5563] dark:text-slate-400">
+                            <TheoryInlineText
+                              text={taskDetail?.summaryLead || node.description || "Nội dung lý thuyết đang được cập nhật."}
+                              onOpenPdfSlides={() => setIsPdfModalOpen(true)}
+                            />
+                          </p>
+                        )}
                       </div>
 
-                      {/* Right: Annotated C++ Snippet, Dry-Run Trace & Action Footer (Col-span 5, Sticky) */}
-                      <div className="lg:col-span-5 lg:sticky lg:top-20 space-y-4">
-                        {/* C++ Reference Snippet Card */}
-                        <div className="rounded-xl border border-[#D1D8E3] dark:border-slate-800/80 bg-[#FFFFFF] dark:bg-[#121520] p-4 shadow-sm space-y-3">
-                          <div className="flex items-center justify-between border-b border-[#D1D8E3] dark:border-slate-800/80 pb-2.5">
-                            <div className="flex items-center gap-1.5 text-xs font-bold text-[#111827] dark:text-slate-200">
-                              <Code2 className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />
-                              <span>C++ Reference Implementation</span>
+                      <div className="lg:col-span-4 lg:sticky lg:top-20 self-start space-y-4">
+                        {Array.isArray(taskDetail?.keyTakeaways) && taskDetail.keyTakeaways.length > 0 && (
+                          <div className="rounded-xl border border-[#D1D8E3] dark:border-slate-800/80 bg-[#FFFFFF] dark:bg-[#121520] p-4 shadow-sm space-y-2.5">
+                            <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#111827] dark:text-slate-200">
+                              <BookOpen className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />
+                              <span>Key Takeaways</span>
                             </div>
-                            <div className="flex items-center gap-2">
-                              <span className="rounded bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 font-mono text-[9.5px] font-semibold text-[#059669] dark:text-emerald-400">
-                                C++17 Validated
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => handleCopyTheoryCode(theorySnippet.code)}
-                                className="inline-flex items-center gap-1 text-[11px] font-mono text-[#4B5563] hover:text-[#4F46E5] dark:text-slate-400 dark:hover:text-indigo-400 transition-colors cursor-pointer"
-                              >
-                                <Copy className="size-3" />
-                                <span>{copiedTheoryCode ? "Copied" : "Copy"}</span>
-                              </button>
-                            </div>
+                            <ul className="space-y-2">
+                              {taskDetail.keyTakeaways.map((point: string, kIdx: number) => (
+                                <li
+                                  key={kIdx}
+                                  className="flex items-start gap-2 rounded-lg border border-[#D1D8E3] dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0d0f17] px-3 py-2 text-xs leading-relaxed text-[#374151] dark:text-slate-300"
+                                >
+                                  <Check className="mt-0.5 size-3.5 shrink-0 text-[#059669] dark:text-emerald-400" />
+                                  <span>
+                                    <TheoryInlineText
+                                      text={point}
+                                      onOpenPdfSlides={() => setIsPdfModalOpen(true)}
+                                    />
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
                           </div>
+                        )}
 
-                          <div className="rounded-xl border border-[#CBD5E1] dark:border-slate-800 bg-[#F1F5F9] dark:bg-[#0d0f17] p-3 font-mono text-xs overflow-hidden">
-                            <div className="text-[10px] font-mono text-[#4B5563] dark:text-slate-400 pb-1.5 border-b border-[#D1D8E3] dark:border-slate-800/60 mb-2 truncate">
-                              {theorySnippet.title}
-                            </div>
-                            <pre className="text-[#111827] dark:text-slate-200 leading-relaxed overflow-x-auto custom-scrollbar max-h-56">
-                              <code>{theorySnippet.code}</code>
-                            </pre>
-                          </div>
-                        </div>
-
-                        {/* Dry-run Memory / Pointer State Trace */}
-                        <div className="rounded-xl border border-[#D1D8E3] dark:border-slate-800/80 bg-[#FFFFFF] dark:bg-[#121520] p-4 shadow-sm space-y-2.5">
-                          <div className="flex items-center justify-between text-xs font-bold text-[#111827] dark:text-slate-200">
-                            <div className="flex items-center gap-1.5">
-                              <Target className="size-3.5 text-[#0284C7] dark:text-cyan-400" />
-                              <span>Dry-Run State Trace</span>
-                            </div>
-                            <span className="font-mono text-[10px] text-[#4B5563] dark:text-slate-400">Memory State</span>
-                          </div>
-
-                          <div className="space-y-2 pt-0.5">
-                            {theorySnippet.traceSteps.map((step: any, sIdx: number) => (
-                              <div key={sIdx} className="rounded-lg border border-[#D1D8E3] dark:border-slate-800 bg-[#F1F5F9] dark:bg-[#0d0f17] p-2.5 text-xs space-y-0.5">
-                                <div className="font-mono text-[10.5px] font-bold text-[#4F46E5] dark:text-indigo-400">{step.label}</div>
-                                <div className="text-[11px] text-[#4B5563] dark:text-slate-400 leading-snug">{step.desc}</div>
-                              </div>
-                            ))}
-                          </div>
-
-                          <p className="text-[10px] font-mono text-[#4B5563] dark:text-slate-400 pt-1 border-t border-[#D1D8E3] dark:border-slate-800/60">
-                            {theorySnippet.complexityNote}
-                          </p>
-                        </div>
-
-                        {/* Action Footer Card */}
                         <div className="rounded-xl border border-[#D1D8E3] dark:border-slate-800/80 bg-[#FFFFFF] dark:bg-[#121520] p-4 shadow-sm space-y-3">
                           <div className="flex items-center justify-between text-xs">
                             <span className="text-[#4B5563] dark:text-slate-400 font-medium">Progress Status</span>
@@ -1647,7 +1694,43 @@ bool verifyInvariant(Node* root) {
                 )}
 
                 {/* ==================== TRáº NG THÃI 2: INTERACTIVE QUIZ (2 Cá»˜T 8/4) ==================== */}
-                {activeMode === "quiz" && (
+                {activeMode === "quiz" && (!currentQ || !Array.isArray(currentQ.options) || currentQ.options.length === 0) && (
+                  <div className="mx-auto max-w-lg rounded-2xl border border-[#D1D8E3] dark:border-slate-800 bg-[#FFFFFF] dark:bg-[#121520] p-6 text-center shadow-sm space-y-4">
+                    <div className="mx-auto flex size-11 items-center justify-center rounded-xl border border-amber-400/40 bg-amber-500/10 text-amber-500">
+                      <AlertTriangle className="size-5" />
+                    </div>
+                    <div className="space-y-1">
+                      <h3 className="text-sm font-bold text-[#111827] dark:text-slate-100">
+                        Chưa có câu hỏi Quiz hợp lệ cho bài học này
+                      </h3>
+                      <p className="text-xs text-[#4B5563] dark:text-slate-400">
+                        Dữ liệu trắc nghiệm bị trống hoặc chưa đúng cấu trúc. Bạn có thể sinh lại bài học ngay.
+                      </p>
+                    </div>
+                    <div className="flex items-center justify-center gap-2.5">
+                      <Link
+                        href="/roadmap"
+                        className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#D1D8E3] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800/70 px-3.5 text-xs font-semibold text-[#111827] dark:text-slate-200 hover:bg-[#E2E8F0] dark:hover:bg-slate-800 transition-colors"
+                      >
+                        <ArrowLeft className="size-3.5" />
+                        <span>Back to Roadmap</span>
+                      </Link>
+                      {(dynamicNode?.groupId || (node as any)?.groupId) && (
+                        <button
+                          type="button"
+                          disabled={isRegeneratingNodeTasks}
+                          onClick={handleRegenerateNodeTasks}
+                          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-[#4F46E5] px-4 text-xs font-bold text-white hover:bg-[#4338CA] disabled:opacity-50 transition-colors"
+                        >
+                          <RotateCcw className={cn("size-3.5", isRegeneratingNodeTasks && "animate-spin")} />
+                          <span>{isRegeneratingNodeTasks ? "Regenerating..." : "Regenerate Tasks"}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {activeMode === "quiz" && currentQ && Array.isArray(currentQ.options) && currentQ.options.length > 0 && (
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
                     {/* Cá»™t TrÃ¡i (lg:col-span-8) â€” Active Question Stage */}
                     <div className="lg:col-span-8 space-y-5">
@@ -1659,7 +1742,7 @@ bool verifyInvariant(Node* root) {
                               Question {quizQuestionIndex + 1} of {quizQuestions.length}
                             </span>
                             <span className="font-mono text-[11px] text-[#4B5563] dark:text-slate-400">
-                              Select one invariant below
+                              Select the best answer below
                             </span>
                           </div>
                           <div className="flex items-center gap-2 font-mono text-xs">
@@ -1678,15 +1761,32 @@ bool verifyInvariant(Node* root) {
                         </div>
 
                         <h3 className="text-base sm:text-lg font-bold text-[#111827] dark:text-slate-100 leading-snug">
-                          {currentQ.prompt}
+                          <TheoryInlineText
+                            text={String(currentQ.prompt || "")}
+                            onOpenPdfSlides={() => setIsPdfModalOpen(true)}
+                          />
                         </h3>
                       </div>
 
-                      {/* 4 Interactive Options */}
                       <div className="space-y-3">
-                        {currentQ.options.map((option: any) => {
+                        {currentQ.options.map((option: any, optIdx: number) => {
                           const isSelected = currentQSelectedOption === option.id
-                          const isRightOption = Boolean(option.isCorrect)
+                          const isSelectedCorrect = isCurrentQChecked && isSelected && isCurrentQCorrect
+                          const isSelectedIncorrect = isCurrentQChecked && isSelected && !isCurrentQCorrect
+                          const expectedCorrect = currentQState.correctOption
+                          const matchesExpected =
+                            expectedCorrect !== undefined &&
+                            expectedCorrect !== null &&
+                            ((typeof expectedCorrect === "number" && expectedCorrect === optIdx) ||
+                              (typeof expectedCorrect === "string" &&
+                                (expectedCorrect.trim().toUpperCase() === String(option.id || "").trim().toUpperCase() ||
+                                  expectedCorrect.trim().toLowerCase() === String(option.text || "").trim().toLowerCase() ||
+                                  (/^\d+$/.test(expectedCorrect.trim()) && Number(expectedCorrect.trim()) === optIdx))))
+                          const isRevealedCorrect =
+                            isCurrentQChecked &&
+                            !isSelected &&
+                            !isCurrentQCorrect &&
+                            (Boolean(option.isCorrect) || matchesExpected)
 
                           return (
                             <button
@@ -1696,23 +1796,21 @@ bool verifyInvariant(Node* root) {
                               onClick={() => handleSelectQuizOption(option.id)}
                               className={cn(
                                 "relative flex w-full cursor-pointer items-center rounded-xl border p-4 text-left transition-all shadow-sm",
-                                // If checked:
-                                isCurrentQChecked && isSelected && isRightOption && "border-[#059669] bg-[#E6F4EE] ring-1 ring-[#059669] dark:border-emerald-500/80 dark:bg-emerald-500/15 dark:ring-emerald-500/50",
-                                isCurrentQChecked && isSelected && !isRightOption && "border-rose-500 bg-rose-50 ring-1 ring-rose-400 dark:border-rose-500/80 dark:bg-rose-500/15 dark:ring-rose-500/50",
-                                isCurrentQChecked && !isSelected && isRightOption && "border-[#A7F3D0] bg-[#E6F4EE]/60 dark:border-emerald-500/40 dark:bg-emerald-500/5",
-                                // If not checked:
+                                isSelectedCorrect && "border-[#059669] bg-[#E6F4EE] ring-1 ring-[#059669] dark:border-emerald-500/80 dark:bg-emerald-500/15 dark:ring-emerald-500/50",
+                                isSelectedIncorrect && "border-rose-500 bg-rose-50 ring-1 ring-rose-400 dark:border-rose-500/80 dark:bg-rose-500/15 dark:ring-rose-500/50",
+                                isRevealedCorrect && "border-[#A7F3D0] bg-[#E6F4EE]/60 dark:border-emerald-500/40 dark:bg-emerald-500/5",
                                 !isCurrentQChecked && isSelected && "border-[#4F46E5] bg-[#EEF2FF] ring-1 ring-[#4F46E5] dark:border-indigo-500 dark:bg-indigo-500/15 dark:ring-indigo-500",
-                                !isCurrentQChecked && !isSelected && "border-[#D1D8E3] bg-[#FFFFFF] hover:border-[#4F46E5]/40 hover:bg-[#F8FAFC] dark:border-slate-800/80 dark:bg-[#121520] dark:hover:border-indigo-500/40 dark:hover:bg-[#161a29]"
+                                !isSelectedCorrect && !isSelectedIncorrect && !isRevealedCorrect && !(!isCurrentQChecked && isSelected) && "border-[#D1D8E3] bg-[#FFFFFF] hover:border-[#4F46E5]/40 hover:bg-[#F8FAFC] dark:border-slate-800/80 dark:bg-[#121520] dark:hover:border-indigo-500/40 dark:hover:bg-[#161a29]"
                               )}
                             >
                               <span
                                 className={cn(
                                   "flex size-8 shrink-0 items-center justify-center rounded-lg text-xs font-bold transition-colors",
-                                  isCurrentQChecked && isSelected && isRightOption && "bg-[#059669] text-white dark:bg-emerald-500 dark:text-[#0b0d14]",
-                                  isCurrentQChecked && isSelected && !isRightOption && "bg-rose-500 text-white",
-                                  isCurrentQChecked && !isSelected && isRightOption && "bg-[#E6F4EE] text-[#059669] dark:bg-emerald-500/30 dark:text-emerald-300",
+                                  isSelectedCorrect && "bg-[#059669] text-white dark:bg-emerald-500 dark:text-[#0b0d14]",
+                                  isSelectedIncorrect && "bg-rose-500 text-white",
+                                  isRevealedCorrect && "bg-[#E6F4EE] text-[#059669] dark:bg-emerald-500/30 dark:text-emerald-300",
                                   !isCurrentQChecked && isSelected && "bg-[#4F46E5] text-white dark:bg-indigo-500",
-                                  !isCurrentQChecked && !isSelected && "bg-[#E4E9F2] text-[#111827] dark:bg-[#1e2336] dark:text-slate-300"
+                                  !isSelectedCorrect && !isSelectedIncorrect && !isRevealedCorrect && !(!isCurrentQChecked && isSelected) && "bg-[#E4E9F2] text-[#111827] dark:bg-[#1e2336] dark:text-slate-300"
                                 )}
                               >
                                 {option.id}
@@ -1721,20 +1819,26 @@ bool verifyInvariant(Node* root) {
                               <span
                                 className={cn(
                                   "flex-1 px-4 text-xs font-medium sm:text-sm leading-relaxed",
-                                  isSelected ? "text-[#4F46E5] dark:text-white font-semibold" : "text-[#111827] dark:text-slate-300"
+                                  isSelectedCorrect
+                                    ? "text-[#059669] dark:text-emerald-200 font-semibold"
+                                    : isSelectedIncorrect
+                                    ? "text-rose-700 dark:text-rose-200 font-semibold"
+                                    : isSelected
+                                    ? "text-[#4F46E5] dark:text-white font-semibold"
+                                    : "text-[#111827] dark:text-slate-300"
                                 )}
                               >
-                                {option.text}
+                                <TheoryInlineText text={String(option.text || "")} />
                               </span>
 
-                              {isCurrentQChecked && isSelected && isRightOption && (
+                              {isSelectedCorrect && (
                                 <span className="shrink-0 inline-flex items-center gap-1 rounded-md bg-[#059669] px-2.5 py-1 text-[11px] font-bold text-white shadow-sm dark:bg-emerald-500 dark:text-[#0b0d14]">
                                   <Check className="size-3 stroke-[3]" />
                                   <span>Correct</span>
                                 </span>
                               )}
 
-                              {isCurrentQChecked && isSelected && !isRightOption && (
+                              {isSelectedIncorrect && (
                                 <span className="shrink-0 inline-flex items-center gap-1 rounded-md bg-rose-500 px-2.5 py-1 text-[11px] font-bold text-white shadow-sm">
                                   <X className="size-3 stroke-[3]" />
                                   <span>Incorrect</span>
@@ -1745,7 +1849,6 @@ bool verifyInvariant(Node* root) {
                         })}
                       </div>
 
-                      {/* Explanation Box (Revealed after Check Answer) */}
                       {isCurrentQChecked && (
                         <div
                           className={cn(
@@ -1759,7 +1862,7 @@ bool verifyInvariant(Node* root) {
                             {isCurrentQCorrect ? (
                               <>
                                 <CheckCircle2 className="size-4 text-[#059669] dark:text-emerald-400" />
-                                <span className="text-[#059669] dark:text-emerald-400 uppercase tracking-wider">Correct! Invariant Verified</span>
+                                <span className="text-[#059669] dark:text-emerald-400 uppercase tracking-wider">Correct!</span>
                               </>
                             ) : (
                               <>
@@ -1769,7 +1872,14 @@ bool verifyInvariant(Node* root) {
                             )}
                           </div>
                           <p className="text-xs leading-relaxed text-[#4B5563] dark:text-slate-300">
-                            {isCurrentQCorrect ? currentQ.explanation : currentQ.clue}
+                            <TheoryInlineText
+                              text={String(
+                                currentQState.explanation ||
+                                  (isCurrentQCorrect ? currentQ.explanation : currentQ.clue) ||
+                                  ""
+                              )}
+                              onOpenPdfSlides={() => setIsPdfModalOpen(true)}
+                            />
                           </p>
                         </div>
                       )}
@@ -1816,7 +1926,11 @@ bool verifyInvariant(Node* root) {
                               onClick={handleCompleteQuizAndOpenCode}
                               className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl bg-[#059669] px-4 text-xs font-bold text-white shadow-md shadow-[#059669]/20 transition-all hover:bg-[#047857] active:scale-[0.99] dark:bg-emerald-500 dark:text-[#0b0d14] dark:hover:bg-emerald-400"
                             >
-                              <span>Quiz Completed (3/3) â€¢ Proceed to Coding</span>
+                              <span>
+                                {nextTask
+                                  ? `Quiz Completed (${quizQuestions.length}/${quizQuestions.length}) • Proceed to Coding`
+                                  : `Quiz Completed (${quizQuestions.length}/${quizQuestions.length}) • Complete Module`}
+                              </span>
                               <ArrowRight className="size-3.5 stroke-[2.5]" />
                             </button>
                           ) : (
@@ -1919,7 +2033,7 @@ bool verifyInvariant(Node* root) {
                               >
                                 <span className="flex items-center gap-2">
                                   <BookOpen className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />
-                                  <span>Review Theory Invariant</span>
+                                  <span>Review Theory</span>
                                 </span>
                                 <ArrowRight className="size-3 text-[#94A3B8] dark:text-slate-500" />
                               </button>
@@ -2242,6 +2356,20 @@ bool verifyInvariant(Node* root) {
         />
       )}
     </div>
+  )
+}
+
+export function WorkspaceView(props: WorkspaceViewProps) {
+  return (
+    <React.Suspense
+      fallback={
+        <div className="flex min-h-svh items-center justify-center bg-surface-secondary font-mono text-xs text-cyan">
+          Loading workspace...
+        </div>
+      }
+    >
+      <WorkspaceViewInner {...props} />
+    </React.Suspense>
   )
 }
 

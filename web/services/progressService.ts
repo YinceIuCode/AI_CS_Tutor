@@ -144,6 +144,45 @@ export function updateUserProgress(
   return next
 }
 
+export function clearGroupProgressLocal(
+  user: ProgressUserLike | null | undefined,
+  groupId: string
+): void {
+  if (!user?.id || !groupId) return
+  const prefix = `${groupId.slice(0, 8)}_`
+  const stripMap = <T extends Record<string, any>>(raw: T): T => {
+    const next: Record<string, any> = {}
+    for (const [k, v] of Object.entries(raw || {})) {
+      if (!k.startsWith(prefix)) {
+        next[k] = v
+      }
+    }
+    return next as T
+  }
+
+  updateUserProgress(user, (prev) => ({
+    ...prev,
+    completedTasks: stripMap(prev.completedTasks),
+    quizAnswers: stripMap(prev.quizAnswers),
+    codeDrafts: stripMap(prev.codeDrafts),
+    hintsRemaining: stripMap(prev.hintsRemaining),
+  }))
+
+  if (typeof window !== "undefined") {
+    try {
+      const execPrefix = `offbyone_exec_result_${prefix}`
+      const toRemove: string[] = []
+      for (let i = 0; i < window.sessionStorage.length; i++) {
+        const k = window.sessionStorage.key(i)
+        if (k && k.startsWith(execPrefix)) {
+          toRemove.push(k)
+        }
+      }
+      toRemove.forEach((k) => window.sessionStorage.removeItem(k))
+    } catch {}
+  }
+}
+
 export async function syncTaskProgressToSupabase(
   userId: string | undefined,
   taskId?: string,
@@ -430,10 +469,10 @@ export function sanitizeUserProgress(
         }
 
         const nodeTasks: any[] = Array.isArray(node.tasks) ? node.tasks : []
-        const totalTasks = nodeTasks.length || node.totalTasks || 3
+        const totalTasks = nodeTasks.length
         const doneTasks = nodeTasks.filter((t) => Boolean(completedMap[t.id]))
 
-        if (doneTasks.length >= totalTasks && totalTasks > 0) {
+        if (totalTasks > 0 && doneTasks.length >= totalTasks) {
           completedNodeIds.add(node.id)
           changed = true
         }
@@ -498,10 +537,10 @@ export function applyUserProgressToNodes<T extends Record<string, any>>(
         }
 
         const nodeTasks: any[] = Array.isArray(node.tasks) ? node.tasks : []
-        const totalTasks = nodeTasks.length || node.totalTasks || 3
+        const totalTasks = nodeTasks.length
         const doneTasks = nodeTasks.filter((t) => Boolean(sanitizedCompletedMap[t.id]))
 
-        if (doneTasks.length >= totalTasks && totalTasks > 0) {
+        if (totalTasks > 0 && doneTasks.length >= totalTasks) {
           completedNodeIds.add(node.id)
           changed = true
         }
@@ -512,7 +551,7 @@ export function applyUserProgressToNodes<T extends Record<string, any>>(
   return baseNodes.map((node) => {
     const isUnlocked = unlockedNodeIds.has(node.id)
     const nodeTasks: any[] = Array.isArray(node.tasks) ? node.tasks : []
-    const totalTasks = nodeTasks.length || node.totalTasks || 3
+    const totalTasks = nodeTasks.length
 
     if (!isUnlocked) {
       return {

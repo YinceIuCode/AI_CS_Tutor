@@ -6,6 +6,7 @@ import {
 import { getWorkspaceTaskDetail } from "@/mocks/workspaceTasks"
 import { applyUserProgressToNodes, type UserProgressData } from "./progressService"
 import { apiClient } from "./apiClient"
+import { buildWorkspaceUrl, resolveTaskBySegment } from "@/lib/workspaceUrl"
 
 const CURRICULUM_OVERRIDE_KEY = "offbyone_curriculum_override_v2"
 
@@ -64,10 +65,14 @@ export function buildRoadmapPayload(nodes: any[], documentMeta: any = INITIAL_KN
   const resolvedDoc = documentMeta || INITIAL_KNOWLEDGE_BASE_DOC
   const totalCount = safeNodes.length
   const unlockedCount = safeNodes.filter((node) => node.status !== "locked").length
-  const totalTasks = safeNodes.reduce((acc, node) => acc + (node.totalTasks || 0), 0)
-  const completedTasks = safeNodes.reduce((acc, node) => acc + (node.completedTasks || 0), 0)
+  const masterySum = safeNodes.reduce((acc, node) => {
+    const nodeTotal = Number(node.totalTasks || 0)
+    const nodeDone = Number(node.completedTasks || 0)
+    if (nodeTotal <= 0) return acc
+    return acc + Math.min(1, nodeDone / nodeTotal)
+  }, 0)
   const completionPercent =
-    totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0
+    totalCount > 0 ? Math.round((masterySum / totalCount) * 100) : 0
 
   const courseTitle =
     resolvedDoc?.courseTitle ||
@@ -145,12 +150,23 @@ export async function fetchRoadmapData(options: RoadmapFetchOptions = {}) {
   return buildRoadmapPayload(targetMockNodes, documentMeta)
 }
 
+export async function fetchNodeWithTasks(nodeId: string): Promise<any | null> {
+  if (!nodeId) return null
+  const res = await apiClient.get<any>(
+    `/api/roadmap/nodes/${encodeURIComponent(nodeId)}`
+  )
+  const node = res?.data ?? res
+  return node && node.id ? node : null
+}
+
 export async function fetchTaskDetail(taskId: string): Promise<any | null> {
   if (!taskId) return null
   try {
-    return await apiClient.get<any>(`/api/tasks/${encodeURIComponent(taskId)}`, {
-      unwrapEnvelope: false,
-    })
+    const res = await apiClient.get<any>(`/api/tasks/${encodeURIComponent(taskId)}`)
+    const task = res?.data ?? res
+    return task && (task.id || task.title || task.markdownContent || task.questions)
+      ? task
+      : null
   } catch {
     return null
   }
@@ -168,10 +184,9 @@ export function getInitialTaskForNode(node: any) {
 }
 
 export function getWorkspaceRouteForNode(node: any): string {
-  if (!node) return "/roadmap"
+  if (!node?.id) return "/roadmap"
   const targetTask = getInitialTaskForNode(node)
-  if (!targetTask) return `/workspace/${encodeURIComponent(node.id)}`
-  return `/workspace/${encodeURIComponent(node.id)}/${encodeURIComponent(targetTask.id)}`
+  return buildWorkspaceUrl(node.id, targetTask || "theory")
 }
 
 export function getRoadmapNodeById(nodes: any[] = [], nodeId: string | null | undefined) {
@@ -226,8 +241,12 @@ export function resolveWorkspaceSession(
     ...getEffectiveMockNodes("doc-oop-syllabus"),
   ]
   const uniqueMockNodes = Array.from(new Map(allMockNodes.map((n) => [n.id, n])).values())
-  const candidateNodes =
-    Array.isArray(customNodes) && customNodes.length > 0 ? customNodes : uniqueMockNodes
+  const hasCustomNodes = Array.isArray(customNodes) && customNodes.length > 0
+  const candidateNodes = hasCustomNodes
+    ? customNodes.map((n) =>
+        customNodes.length === 1 ? { ...n, prerequisites: [] } : n
+      )
+    : uniqueMockNodes
 
   const effectiveNodes = userProgress
     ? applyUserProgressToNodes(candidateNodes, userProgress)
@@ -240,11 +259,23 @@ export function resolveWorkspaceSession(
 
   const nodeTasks = Array.isArray(node.tasks) ? node.tasks : []
   const activeTask =
-    nodeTasks.find((t) => t.id === taskId) ||
+    (taskId ? resolveTaskBySegment(nodeTasks, taskId) : undefined) ||
     getInitialTaskForNode(node) ||
     nodeTasks[0]
 
-  const taskDetail = activeTask ? getWorkspaceTaskDetail(node, activeTask) : null
+  const hasEmbeddedDetail =
+    activeTask &&
+    Boolean(
+      (activeTask as any).markdownContent ||
+        Array.isArray((activeTask as any).questions) ||
+        (activeTask as any).starterCode ||
+        (activeTask as any).problemStatement
+    )
+  const taskDetail = hasEmbeddedDetail
+    ? activeTask
+    : activeTask
+      ? getWorkspaceTaskDetail(node, activeTask)
+      : null
 
   return {
     node,
@@ -286,13 +317,18 @@ export async function resolveWorkspaceSessionAsync(
   return baseSession
 }
 
-export async function evaluateQuizAnswer(taskId: string, selectedOption: string) {
+export async function evaluateQuizAnswer(
+  taskId: string,
+  selectedOption: string,
+  questionIndex?: number
+) {
   try {
-    return await apiClient.post<any>(
-      "/api/quiz/evaluate",
-      { taskId, selectedOption },
-      { unwrapEnvelope: false }
-    )
+    const payload: Record<string, any> = { taskId, selectedOption }
+    if (typeof questionIndex === "number") {
+      payload.questionIndex = questionIndex
+    }
+    const res = await apiClient.post<any>("/api/quiz/evaluate", payload)
+    return res?.data ?? res
   } catch (err: any) {
     console.warn("[RoadmapService] Quiz evaluate API unreachable:", err?.message)
     return null

@@ -25,7 +25,7 @@ import {
 } from "lucide-react"
 import RoadmapCanvas from "@/components/roadmap/RoadmapCanvas"
 import { CourseGroupSwitcher } from "@/components/roadmap/CourseGroupSwitcher"
-import { RagGroupsSidebar } from "@/components/roadmap/RagGroupsSidebar"
+import { FileProgressBar, RagGroupsSidebar } from "@/components/roadmap/RagGroupsSidebar"
 import {
   MAX_COURSE_GROUPS,
   buildTemplateRoadmapForCourse,
@@ -45,11 +45,46 @@ import { BrandLogo } from "@/components/brand-logo"
 import { ThemeToggleButton } from "@/components/theme-toggle-button"
 import { useAuth, useUserProgress } from "@/hooks"
 import {
+  clearWorkspaceCacheForGroup,
+  consumeRoadmapTransitionIntent,
+  getRoadmapCache,
+  invalidateRoadmapCache,
+  setCachedActiveGroupId,
+  setCachedGroups,
+  setCachedRoadmap,
+} from "@/lib/roadmapCache"
+import { buildWorkspaceUrl } from "@/lib/workspaceUrl"
+import {
   applyUserProgressToNodes,
   buildRoadmapPayload,
+  clearGroupProgressLocal,
+  createGroup,
+  deleteGroup,
+  deleteGroupDocument,
+  generateGroupRoadmapStream,
+  generateNodeTasks,
+  generateNodeTasksStream,
+  getDocumentStatus,
+  getFileProgressDisplay,
+  getGroupRoadmap,
   getRoadmapNodeById,
   getWorkspaceRouteForNode,
+  listGroups,
+  pinFileToNodes,
+  resetGroupRoadmap,
+  updateGroupDocument,
+  uploadGroupPdf,
+  type NodeTaskStreamEvent,
+  type NodeTaskStreamStage,
+  type RagFileRole,
+  type RoadmapStreamEvent,
+  type RoadmapStreamStage,
 } from "@/services"
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+function isUuid(val: string | null | undefined): val is string {
+  return typeof val === "string" && UUID_REGEX.test(val)
+}
 
 export const ROADMAP_LINKS = {
   brand: "/",
@@ -59,11 +94,39 @@ export const ROADMAP_LINKS = {
   theoryQuiz: "/quiz",
 } as const
 
-const SSE_GENERATION_STEPS = [
-  "Extracting PDF pages (PyMuPDF)...",
-  "Building Skill Tree structure (GPU)...",
-  "Indexing RAG chunks in background (CPU)...",
-] as const
+const PIPELINE_STEPS: {
+  id: Exclude<RoadmapStreamStage, "done" | "error">
+  label: string
+}[] = [
+  { id: "analyzing", label: "Analyzing course documents" },
+  { id: "cow_check", label: "Checking Copy-on-Write reuse" },
+  { id: "generating", label: "Synthesizing Skill Tree (GPU)" },
+  { id: "grounding", label: "Grounding nodes with RAG chunks" },
+  { id: "preparing_first_node", label: "Preparing Lesson 01" },
+]
+
+const NODE_TASK_PIPELINE_STEPS: {
+  id: Exclude<NodeTaskStreamStage, "done" | "error">
+  label: string
+}[] = [
+  { id: "retrieving", label: "Retrieving slide context (RAG)" },
+  { id: "generating", label: "Synthesizing lesson & quiz" },
+  { id: "saving", label: "Preparing Workspace" },
+]
+
+type RoadmapCameraDirective =
+  | { id: number; kind: "first_reveal"; nodeId: string }
+  | {
+      id: number
+      kind: "completed"
+      fromNodeId: string
+      nextNodeId: string | null
+      isCourseMastered: boolean
+      unlockedChildIds: string[]
+    }
+  | { id: number; kind: "return"; nodeId: string }
+  | { id: number; kind: "smart_resume"; nodeId: string }
+  | { id: number; kind: "pan_to"; nodeId: string }
 
 function RoadmapContent() {
   const router = useRouter()
@@ -77,27 +140,75 @@ function RoadmapContent() {
 
   const urlFilter = searchParams.get("filter") as "in_progress" | "completed" | "all" | null
 
-  const [courseGroups, setCourseGroups] = React.useState<CourseGroup[]>([])
-  const [activeGroupId, setActiveGroupId] = React.useState<string | null>(null)
-  const [hasHydratedInitial, setHasHydratedInitial] = React.useState(false)
+  const initialCache = React.useMemo(
+    () => getRoadmapCache(currentUser?.id),
+    [currentUser?.id]
+  )
+
+  const [courseGroups, setCourseGroups] = React.useState<CourseGroup[]>(
+    () => initialCache?.groups || []
+  )
+  const [activeGroupId, setActiveGroupId] = React.useState<string | null>(
+    () => initialCache?.activeGroupId || initialCache?.groups?.[0]?.id || null
+  )
+  const [isLoadingGroups, setIsLoadingGroups] = React.useState(
+    () => !(initialCache && initialCache.groups.length > 0)
+  )
+  const [isLoadingRoadmap, setIsLoadingRoadmap] = React.useState(() => {
+    const cachedActiveId = initialCache?.activeGroupId || initialCache?.groups?.[0]?.id || null
+    if (!cachedActiveId || !isUuid(cachedActiveId)) return false
+    const cachedEntry = initialCache?.roadmapByGroupId?.[cachedActiveId]
+    return !(cachedEntry && Array.isArray(cachedEntry.nodes) && cachedEntry.nodes.length > 0)
+  })
+  const hydratedUserIdRef = React.useRef<string | null>(null)
+  const uploadedFileCacheRef = React.useRef<Map<string, File>>(new Map())
 
   const [isGenerating, setIsGenerating] = React.useState(false)
-  const [sseStepIndex, setSseStepIndex] = React.useState(0)
+  const [generatingNodeId, setGeneratingNodeId] = React.useState<string | null>(null)
+  const [nodeGenStage, setNodeGenStage] = React.useState<NodeTaskStreamStage>("retrieving")
+  const [nodeGenRagDetail, setNodeGenRagDetail] = React.useState("")
+  const [nodeGenChars, setNodeGenChars] = React.useState(0)
+  const [nodeGenPercent, setNodeGenPercent] = React.useState(0)
+  const [nodeGenElapsedSec, setNodeGenElapsedSec] = React.useState(0)
+  const nodeGenAbortRef = React.useRef<AbortController | null>(null)
+  const [pipelineStage, setPipelineStage] = React.useState<RoadmapStreamStage>("analyzing")
+  const [pipelineDetail, setPipelineDetail] = React.useState("")
+  const [pipelinePercent, setPipelinePercent] = React.useState(0)
+  const [pipelineElapsedSec, setPipelineElapsedSec] = React.useState(0)
+  const [pipelineGroundingProgress, setPipelineGroundingProgress] = React.useState<{
+    current: number
+    total: number
+  } | null>(null)
+  const pipelineAbortRef = React.useRef<AbortController | null>(null)
   const [generatingLabel, setGeneratingLabel] = React.useState("")
   const [isDraggingFile, setIsDraggingFile] = React.useState(false)
   const [uploadError, setUploadError] = React.useState<string | null>(null)
+  const loadedRoadmapsRef = React.useRef<Set<string>>(new Set())
 
-  const [stagedFiles, setStagedFiles] = React.useState<StagedPdfFile[]>([])
   const [updatedNodesByGroup, setUpdatedNodesByGroup] = React.useState<Record<string, string[]>>({})
   const [selectedNodeId, setSelectedNodeId] = React.useState<string | null>(null)
   const [ungroundedModalNodeId, setUngroundedModalNodeId] = React.useState<string | null>(null)
   const [showExistingLinkList, setShowExistingLinkList] = React.useState(false)
   const [selectedResumeNodeId, setSelectedResumeNodeId] = React.useState<string | null>(null)
-  const [rightSidebarTab, setRightSidebarTab] = React.useState<"progress" | "rag">("rag")
+  const [rightSidebarTab, setRightSidebarTab] = React.useState<"progress" | "rag">(() => {
+    const cachedActiveId = initialCache?.activeGroupId || initialCache?.groups?.[0]?.id || null
+    const hasCachedNodes = Boolean(
+      cachedActiveId && initialCache?.roadmapByGroupId?.[cachedActiveId]?.nodes?.length
+    )
+    return hasCachedNodes ? "progress" : "rag"
+  })
   const [nodeFilter, setNodeFilter] = React.useState<"in_progress" | "completed" | "all">(
     () => urlFilter || "in_progress"
   )
   const [refreshToast, setRefreshToast] = React.useState<string | null>(null)
+  const [cameraDirective, setCameraDirective] = React.useState<RoadmapCameraDirective | null>(null)
+  const [dimLockedNodes, setDimLockedNodes] = React.useState<boolean>(false)
+  const cameraDirectedGroupRef = React.useRef<string | null>(null)
+  const directiveNonceRef = React.useRef<number>(1)
+  const nextDirectiveId = React.useCallback(() => {
+    directiveNonceRef.current += 1
+    return directiveNonceRef.current
+  }, [])
 
   React.useEffect(() => {
     if (!isInitializing && !isAuthenticated) {
@@ -110,19 +221,261 @@ function RoadmapContent() {
   }, [isInitializing, isAuthenticated, currentUser, router])
 
   React.useEffect(() => {
-    if (!isProgressLoaded || hasHydratedInitial) return
-    setHasHydratedInitial(true)
-    if (userProgress.roadmapFlowState === "ready") {
-      const samples = createSampleCourseGroups()
-      setCourseGroups(samples)
-      setActiveGroupId(samples[0].id)
-      setRightSidebarTab("progress")
+    const userId = currentUser?.id
+    if (!isProgressLoaded || !isAuthenticated || !userId) return
+    if (hydratedUserIdRef.current === userId) return
+    hydratedUserIdRef.current = userId
+
+    let cancelled = false
+    let settled = false
+
+    const cached = getRoadmapCache(userId)
+    const hasCachedGroups = Boolean(cached && cached.groups.length > 0)
+    const cachedActiveId =
+      cached?.activeGroupId || cached?.groups?.[0]?.id || null
+    const hasCachedActiveNodes = Boolean(
+      cachedActiveId && cached?.roadmapByGroupId?.[cachedActiveId]?.nodes?.length
+    )
+
+    if (hasCachedGroups && cached) {
+      setCourseGroups(cached.groups)
+      setActiveGroupId((prev) =>
+        prev && cached.groups.some((g) => g.id === prev) ? prev : cachedActiveId
+      )
+      setRightSidebarTab(hasCachedActiveNodes ? "progress" : "rag")
+      setIsLoadingGroups(false)
+      setIsLoadingRoadmap(Boolean(cachedActiveId && isUuid(cachedActiveId) && !hasCachedActiveNodes))
     } else {
-      setCourseGroups([])
-      setActiveGroupId(null)
-      setRightSidebarTab("rag")
+      setIsLoadingGroups(true)
     }
-  }, [isProgressLoaded, hasHydratedInitial, userProgress.roadmapFlowState])
+
+    const activeUuidForParallel =
+      cachedActiveId && isUuid(cachedActiveId) ? cachedActiveId : null
+
+    Promise.all([
+      listGroups(),
+      activeUuidForParallel
+        ? getGroupRoadmap(activeUuidForParallel).catch(() => null)
+        : Promise.resolve(null),
+    ])
+      .then(([remoteGroups, parallelRoadmap]) => {
+        if (cancelled) return
+        settled = true
+        const latestCache = getRoadmapCache(userId)
+        const roadmapMap = { ...(latestCache?.roadmapByGroupId || {}) }
+
+        if (activeUuidForParallel && parallelRoadmap) {
+          loadedRoadmapsRef.current.add(activeUuidForParallel)
+          if (parallelRoadmap.nodes.length > 0) {
+            roadmapMap[activeUuidForParallel] = {
+              courseTitle: parallelRoadmap.courseTitle,
+              nodes: parallelRoadmap.nodes,
+              fetchedAt: Date.now(),
+            }
+          } else {
+            delete roadmapMap[activeUuidForParallel]
+          }
+        }
+
+        const mergedGroups = remoteGroups.map((g) => {
+          const entry = roadmapMap[g.id]
+          if (entry && entry.nodes.length > 0) {
+            return {
+              ...g,
+              roadmap: {
+                courseTitle: entry.courseTitle || g.name,
+                nodes: entry.nodes,
+              },
+            }
+          }
+          return g
+        })
+
+        const resolvedActiveId =
+          cachedActiveId && mergedGroups.some((g) => g.id === cachedActiveId)
+            ? cachedActiveId
+            : mergedGroups[0]?.id || null
+
+        setCourseGroups(mergedGroups)
+        setActiveGroupId(resolvedActiveId)
+        setCachedGroups(userId, mergedGroups, resolvedActiveId)
+
+        const activeGroupObj = mergedGroups.find((g) => g.id === resolvedActiveId)
+        const activeNeedsRoadmapFetch = Boolean(
+          resolvedActiveId &&
+            isUuid(resolvedActiveId) &&
+            !loadedRoadmapsRef.current.has(resolvedActiveId) &&
+            !(activeGroupObj?.roadmap?.nodes?.length)
+        )
+        setIsLoadingRoadmap(activeNeedsRoadmapFetch)
+        if (activeGroupObj?.roadmap?.nodes?.length) {
+          setRightSidebarTab("progress")
+        } else if (!activeNeedsRoadmapFetch) {
+          setRightSidebarTab("rag")
+        }
+        setIsLoadingGroups(false)
+      })
+      .catch(() => {
+        if (cancelled) return
+        settled = true
+        hydratedUserIdRef.current = null
+        if (!hasCachedGroups) {
+          if (userProgress.roadmapFlowState === "ready") {
+            const samples = createSampleCourseGroups()
+            setCourseGroups(samples)
+            setActiveGroupId(samples[0].id)
+            setRightSidebarTab("progress")
+          } else {
+            setCourseGroups([])
+            setActiveGroupId(null)
+            setRightSidebarTab("rag")
+          }
+        }
+        setIsLoadingGroups(false)
+        setIsLoadingRoadmap(false)
+      })
+
+    return () => {
+      cancelled = true
+      if (!settled) {
+        hydratedUserIdRef.current = null
+      }
+    }
+  }, [isProgressLoaded, isAuthenticated, currentUser?.id, userProgress.roadmapFlowState])
+
+  const pendingPollKey = React.useMemo(() => {
+    const pairs: string[] = []
+    for (const g of courseGroups) {
+      if (!isUuid(g.id)) continue
+      for (const f of g.files) {
+        if (isUuid(f.id) && (f.status === "indexing" || f.status === "reading")) {
+          pairs.push(`${g.id}:${f.id}`)
+        }
+      }
+    }
+    return pairs.join(",")
+  }, [courseGroups])
+
+  React.useEffect(() => {
+    if (!pendingPollKey) return
+    const pending = pendingPollKey.split(",").map((pair) => {
+      const [groupId, fileId] = pair.split(":")
+      return { groupId, fileId }
+    })
+
+    let cancelled = false
+    const poll = async () => {
+      for (const item of pending) {
+        if (cancelled) return
+        try {
+          const res = await getDocumentStatus(item.groupId, item.fileId)
+          if (cancelled) return
+          setCourseGroups((prev) => {
+            let changed = false
+            const next = prev.map((g) => {
+              if (g.id !== item.groupId) return g
+              const nextFiles = g.files.map((f) => {
+                if (f.id !== item.fileId) return f
+                if (
+                  f.status === res.status &&
+                  f.chunks === res.chunks &&
+                  f.pages === res.pages &&
+                  f.stage === res.stage &&
+                  f.processedChunks === res.processedChunks &&
+                  f.totalChunks === res.totalChunks &&
+                  f.errorMessage === res.errorMessage
+                ) {
+                  return f
+                }
+                changed = true
+                return {
+                  ...f,
+                  status: res.status,
+                  chunks: res.chunks,
+                  pages: res.pages,
+                  stage: res.stage,
+                  processedChunks: res.processedChunks,
+                  totalChunks: res.totalChunks,
+                  errorMessage: res.errorMessage,
+                }
+              })
+              return changed ? { ...g, files: nextFiles } : g
+            })
+            return changed ? next : prev
+          })
+        } catch {}
+      }
+    }
+
+    poll()
+    const intervalId = window.setInterval(poll, 1500)
+    return () => {
+      cancelled = true
+      window.clearInterval(intervalId)
+    }
+  }, [pendingPollKey])
+
+  React.useEffect(() => {
+    if (!activeGroupId || !isUuid(activeGroupId) || !isAuthenticated) {
+      setIsLoadingRoadmap(false)
+      return
+    }
+    if (loadedRoadmapsRef.current.has(activeGroupId)) {
+      setIsLoadingRoadmap(false)
+      return
+    }
+    loadedRoadmapsRef.current.add(activeGroupId)
+
+    const userId = currentUser?.id
+    const cachedEntry = getRoadmapCache(userId)?.roadmapByGroupId?.[activeGroupId]
+    const hasCachedNodes = Boolean(cachedEntry && cachedEntry.nodes.length > 0)
+    if (!hasCachedNodes) {
+      setIsLoadingRoadmap(true)
+    }
+
+    let cancelled = false
+    let settled = false
+
+    getGroupRoadmap(activeGroupId)
+      .then((res) => {
+        if (cancelled) return
+        settled = true
+        const nextRoadmap =
+          res.nodes.length > 0
+            ? { courseTitle: res.courseTitle || "Course Roadmap", nodes: res.nodes }
+            : null
+        setCourseGroups((prev) =>
+          prev.map((g) =>
+            g.id === activeGroupId
+              ? {
+                  ...g,
+                  roadmap: nextRoadmap
+                    ? { courseTitle: res.courseTitle || g.name, nodes: res.nodes }
+                    : null,
+                }
+              : g
+          )
+        )
+        setCachedRoadmap(userId, activeGroupId, nextRoadmap)
+        if (res.nodes.length > 0) {
+          setRightSidebarTab("progress")
+        }
+        setIsLoadingRoadmap(false)
+      })
+      .catch(() => {
+        if (!cancelled) {
+          loadedRoadmapsRef.current.delete(activeGroupId)
+          setIsLoadingRoadmap(false)
+        }
+      })
+
+    return () => {
+      cancelled = true
+      if (!settled) {
+        loadedRoadmapsRef.current.delete(activeGroupId)
+      }
+    }
+  }, [activeGroupId, isAuthenticated, currentUser?.id])
 
   React.useEffect(() => {
     const params = new URLSearchParams(searchParams.toString())
@@ -207,8 +560,42 @@ function RoadmapContent() {
   }, [])
 
   const handleRefreshNodeWithNewDoc = React.useCallback(
-    (nodeId: string) => {
+    async (nodeId: string) => {
       if (!activeGroupId) return
+      if (isUuid(activeGroupId)) {
+        setGeneratingNodeId(nodeId)
+        try {
+          const res = await generateNodeTasks(activeGroupId, nodeId, true)
+          setCourseGroups((prev) =>
+            prev.map((g) =>
+              g.id === activeGroupId && g.roadmap
+                ? {
+                    ...g,
+                    roadmap: {
+                      ...g.roadmap,
+                      nodes: g.roadmap.nodes.map((n: any) =>
+                        n.id === nodeId
+                          ? {
+                              ...n,
+                              tasks: res.tasks,
+                              totalTasks: res.tasks.length || 3,
+                              groundingStatus: res.groundingStatus,
+                              hasGeneratedTasks: true,
+                            }
+                          : n
+                      ),
+                    },
+                  }
+                : g
+            )
+          )
+        } catch (err: any) {
+          setUploadError(err?.message || "Failed to refresh node with latest slide.")
+          setGeneratingNodeId(null)
+          return
+        }
+        setGeneratingNodeId(null)
+      }
       setUpdatedNodesByGroup((prev) => ({
         ...prev,
         [activeGroupId]: (prev[activeGroupId] || []).filter((id) => id !== nodeId),
@@ -222,6 +609,7 @@ function RoadmapContent() {
   const groundedNodes = React.useMemo(() => {
     if (!roadmapData?.nodes || !activeGroup) return []
     const groupUpdatedIds = updatedNodesByGroup[activeGroup.id] || []
+    const isBackendGroup = isUuid(activeGroup.id)
 
     return roadmapData.nodes.map((node: any) => {
       const matchedLectureFiles = activeGroup.files.filter((f) =>
@@ -230,6 +618,13 @@ function RoadmapContent() {
       let groundingStatus: NodeGroundingStatus = "ungrounded"
       if (groupUpdatedIds.includes(node.id)) {
         groundingStatus = "update_available"
+      } else if (
+        isBackendGroup &&
+        (node.groundingStatus === "grounded" ||
+          node.groundingStatus === "ungrounded" ||
+          node.groundingStatus === "update_available")
+      ) {
+        groundingStatus = node.groundingStatus
       } else if (matchedLectureFiles.length > 0) {
         groundingStatus = "grounded"
       }
@@ -237,7 +632,7 @@ function RoadmapContent() {
       return {
         ...node,
         groundingStatus,
-        matchedGroupCount: matchedLectureFiles.length > 0 ? 1 : 0,
+        matchedGroupCount: groundingStatus === "grounded" ? Math.max(1, matchedLectureFiles.length) : 0,
         matchedFileCount: matchedLectureFiles.length,
         onRefreshNode: handleRefreshNodeWithNewDoc,
       }
@@ -315,36 +710,154 @@ function RoadmapContent() {
     return base ? { ...base, ...enriched } : null
   }, [isGeneratedReady, ungroundedModalNodeId, groundedNodes])
 
-  const handleSelectGroup = React.useCallback((groupId: string) => {
-    setActiveGroupId(groupId)
-    setSelectedNodeId(null)
-    setUngroundedModalNodeId(null)
-    setStagedFiles([])
-    setUploadError(null)
-  }, [])
+  const hasPrefetchingNodes = React.useMemo(() => {
+    const nodes = activeGroup?.roadmap?.nodes
+    return Array.isArray(nodes) && nodes.some((n: any) => Boolean(n?.isPrefetching))
+  }, [activeGroup?.roadmap?.nodes])
+
+  React.useEffect(() => {
+    if (!hasPrefetchingNodes || !activeGroupId || !isUuid(activeGroupId) || !isAuthenticated) {
+      return
+    }
+    let cancelled = false
+    const timer = window.setInterval(() => {
+      getGroupRoadmap(activeGroupId)
+        .then((res) => {
+          if (cancelled || !res.nodes.length) return
+          const nextRoadmap = { courseTitle: res.courseTitle || "Course Roadmap", nodes: res.nodes }
+          setCourseGroups((prev) =>
+            prev.map((g) =>
+              g.id === activeGroupId
+                ? { ...g, roadmap: { courseTitle: res.courseTitle || g.name, nodes: res.nodes } }
+                : g
+            )
+          )
+          setCachedRoadmap(currentUser?.id, activeGroupId, nextRoadmap)
+        })
+        .catch(() => {})
+    }, 3000)
+
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [hasPrefetchingNodes, activeGroupId, isAuthenticated, currentUser?.id])
+
+  React.useEffect(() => {
+    const userId = currentUser?.id
+    if (!userId || isLoadingGroups || courseGroups.length === 0) return
+    setCachedGroups(userId, courseGroups, activeGroupId)
+  }, [currentUser?.id, isLoadingGroups, courseGroups, activeGroupId])
+
+  const handleSelectGroup = React.useCallback(
+    (groupId: string) => {
+      cameraDirectedGroupRef.current = null
+      setActiveGroupId(groupId)
+      setCachedActiveGroupId(currentUser?.id, groupId)
+      setSelectedNodeId(null)
+      setUngroundedModalNodeId(null)
+      setUploadError(null)
+    },
+    [currentUser?.id]
+  )
+
+  React.useEffect(() => {
+    if (!isGeneratedReady || !groundedNodes.length || !activeGroupId) return
+    if (cameraDirectedGroupRef.current === activeGroupId) return
+    cameraDirectedGroupRef.current = activeGroupId
+
+    const intent = consumeRoadmapTransitionIntent(activeGroupId)
+
+    if (
+      intent?.type === "completed" &&
+      groundedNodes.some((n: any) => n.id === intent.fromNodeId)
+    ) {
+      const isCourseMastered = groundedNodes.every((n: any) => n.status === "completed")
+      const unlockedChildren = groundedNodes.filter(
+        (n: any) =>
+          Array.isArray(n.prerequisites) &&
+          n.prerequisites.includes(intent.fromNodeId) &&
+          n.status !== "locked"
+      )
+      const nextPriorityNode =
+        unlockedChildren.find((n: any) => n.status === "current") ||
+        inProgressNodes.find((n: any) => n.id !== intent.fromNodeId) ||
+        inProgressNodes[0] ||
+        unlockedChildren[0] ||
+        null
+
+      setDimLockedNodes(!isCourseMastered)
+      setCameraDirective({
+        id: nextDirectiveId(),
+        kind: "completed",
+        fromNodeId: intent.fromNodeId,
+        nextNodeId: nextPriorityNode?.id || null,
+        isCourseMastered,
+        unlockedChildIds: unlockedChildren.map((n: any) => n.id),
+      })
+      return
+    }
+
+    if (
+      intent?.type === "return" &&
+      groundedNodes.some((n: any) => n.id === intent.nodeId)
+    ) {
+      setDimLockedNodes(true)
+      setCameraDirective({
+        id: nextDirectiveId(),
+        kind: "return",
+        nodeId: intent.nodeId,
+      })
+      return
+    }
+
+    if (
+      intent?.type === "first_reveal" &&
+      groundedNodes.some((n: any) => n.id === intent.nodeId)
+    ) {
+      setDimLockedNodes(false)
+      setCameraDirective({
+        id: nextDirectiveId(),
+        kind: "first_reveal",
+        nodeId: intent.nodeId,
+      })
+      return
+    }
+
+    const resumeNode =
+      inProgressNodes[0] ||
+      groundedNodes.find((n: any) => n.status !== "locked") ||
+      groundedNodes[0]
+    if (resumeNode?.id) {
+      setDimLockedNodes(true)
+      setCameraDirective({
+        id: nextDirectiveId(),
+        kind: "smart_resume",
+        nodeId: resumeNode.id,
+      })
+    }
+  }, [isGeneratedReady, groundedNodes, activeGroupId, inProgressNodes, nextDirectiveId])
 
   const handleCreateGroup = React.useCallback(
-    (name: string) => {
+    async (name: string) => {
       if (courseGroups.length >= MAX_COURSE_GROUPS) {
         setUploadError(`Max ${MAX_COURSE_GROUPS}/${MAX_COURSE_GROUPS} course groups reached.`)
         return
       }
-      const newGroup: CourseGroup = {
-        id: `course-${Date.now()}`,
-        name,
-        createdAt: new Date().toISOString(),
-        files: [],
-        roadmap: null,
-      }
-      setCourseGroups((prev) => [...prev, newGroup])
-      setActiveGroupId(newGroup.id)
-      setSelectedNodeId(null)
-      setUngroundedModalNodeId(null)
-      setStagedFiles([])
       setUploadError(null)
-      setRightSidebarTab("rag")
+      try {
+        const created = await createGroup(name)
+        setCourseGroups((prev) => [...prev, created])
+        setActiveGroupId(created.id)
+        setSelectedNodeId(null)
+        setUngroundedModalNodeId(null)
+        setRightSidebarTab("rag")
+        showToastNotice(`Created course group "${created.name}".`)
+      } catch (err: any) {
+        setUploadError(err?.message || "Failed to create course group.")
+      }
     },
-    [courseGroups.length]
+    [courseGroups.length, showToastNotice]
   )
 
   const handleRenameGroup = React.useCallback((groupId: string, nextName: string) => {
@@ -354,14 +867,21 @@ function RoadmapContent() {
   }, [])
 
   const handleDeleteGroup = React.useCallback(
-    (groupId: string) => {
+    async (groupId: string) => {
+      if (isUuid(groupId)) {
+        try {
+          await deleteGroup(groupId)
+        } catch (err: any) {
+          setUploadError(err?.message || "Failed to delete course group.")
+          return
+        }
+      }
       setCourseGroups((prev) => {
         const next = prev.filter((g) => g.id !== groupId)
         if (activeGroupId === groupId) {
           setActiveGroupId(next[0]?.id || null)
           setSelectedNodeId(null)
           setUngroundedModalNodeId(null)
-          setStagedFiles([])
         }
         if (next.length === 0) {
           saveRoadmapState({ roadmapFlowState: "empty" })
@@ -372,123 +892,352 @@ function RoadmapContent() {
     [activeGroupId, saveRoadmapState]
   )
 
-  const handleStagePdfFiles = React.useCallback((fileList: FileList | File[]) => {
-    const incoming = Array.from(fileList)
-    if (!incoming.length) return
-    const valid: StagedPdfFile[] = []
-    for (const file of incoming) {
-      const isPdf =
-        file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")
-      if (!isPdf) {
-        setUploadError("Please select valid PDF files (.pdf).")
-        continue
-      }
-      if (file.size > 10 * 1024 * 1024) {
-        setUploadError("Each PDF must be under 10MB.")
-        continue
-      }
-      const metrics = estimatePdfMetrics(file.size)
-      valid.push({
-        id: `staged-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        name: file.name,
-        sizeLabel: formatPdfBytes(file.size),
-        pages: metrics.pages,
-        chunks: metrics.chunks,
-        role: inferRoleFromFileName(file.name),
-      })
-    }
-    if (valid.length > 0) {
-      setUploadError(null)
-      setStagedFiles((prev) => [...prev, ...valid])
-    }
-  }, [])
+  React.useEffect(() => {
+    if (!isGenerating) return
+    const startedAt = Date.now()
+    setPipelineElapsedSec(0)
+    const timer = window.setInterval(() => {
+      setPipelineElapsedSec(Math.floor((Date.now() - startedAt) / 1000))
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [isGenerating])
 
-  const runSseGenerationForGroup = React.useCallback(
-    (
-      targetGroupId: string | null,
-      courseName: string,
-      newFiles: RagFile[],
-      labelForBanner: string
-    ) => {
-      setIsGenerating(true)
-      setSseStepIndex(0)
-      setGeneratingLabel(labelForBanner)
+  const handleCancelGeneration = React.useCallback(() => {
+    pipelineAbortRef.current?.abort()
+    pipelineAbortRef.current = null
+    setIsGenerating(false)
+    setPipelineDetail("")
+    setPipelinePercent(0)
+    setPipelineGroundingProgress(null)
+    showToastNotice("Skill Tree generation cancelled.")
+  }, [showToastNotice])
 
-      window.setTimeout(() => setSseStepIndex(1), 800)
-      window.setTimeout(() => setSseStepIndex(2), 1650)
+  const handleGenerateFromActiveGroup = React.useCallback(async () => {
+    if (!activeGroup || activeGroup.files.length === 0 || isGenerating) return
+    const targetGroupId = activeGroup.id
+    const courseName = activeGroup.name
+    const filesSnapshot = activeGroup.files
+
+    setUploadError(null)
+    clearGroupProgressLocal(currentUser, targetGroupId)
+    invalidateRoadmapCache(currentUser?.id, targetGroupId)
+    clearWorkspaceCacheForGroup(currentUser?.id, targetGroupId)
+    setIsGenerating(true)
+    setPipelineStage("analyzing")
+    setPipelinePercent(8)
+    setPipelineDetail(`Scanning ${filesSnapshot.length} course document(s)...`)
+    setPipelineGroundingProgress(null)
+    setGeneratingLabel(
+      `${filesSnapshot.length} PDF${filesSnapshot.length > 1 ? "s" : ""} → ${courseName}`
+    )
+
+    if (!isUuid(targetGroupId)) {
+      window.setTimeout(() => {
+        setPipelineStage("cow_check")
+        setPipelinePercent(25)
+        setPipelineDetail("Checking reusable syllabus...")
+      }, 500)
+      window.setTimeout(() => {
+        setPipelineStage("generating")
+        setPipelinePercent(55)
+        setPipelineDetail("Synthesizing Skill Tree...")
+      }, 1100)
+      window.setTimeout(() => {
+        setPipelineStage("grounding")
+        setPipelinePercent(85)
+        setPipelineDetail("Grounding nodes with RAG chunks...")
+      }, 1800)
       window.setTimeout(() => {
         const generatedRoadmap = buildTemplateRoadmapForCourse(
           courseName,
-          newFiles.map((f) => f.name)
+          filesSnapshot.map((f) => f.name)
         )
-        const resolvedGroupId = targetGroupId || `course-${Date.now()}`
-
-        setCourseGroups((prev) => {
-          const exists = prev.some((g) => g.id === resolvedGroupId)
-          if (exists) {
-            return prev.map((g) =>
-              g.id === resolvedGroupId
-                ? {
-                    ...g,
-                    files: [...g.files, ...newFiles],
-                    roadmap: generatedRoadmap,
-                  }
-                : g
-            )
-          }
-          if (prev.length >= MAX_COURSE_GROUPS) return prev
-          const created: CourseGroup = {
-            id: resolvedGroupId,
-            name: courseName,
-            createdAt: new Date().toISOString(),
-            files: newFiles,
-            roadmap: generatedRoadmap,
-          }
-          return [...prev, created]
-        })
-
-        setActiveGroupId(resolvedGroupId)
-        setStagedFiles([])
+        setPipelineStage("done")
+        setPipelinePercent(100)
+        setCourseGroups((prev) =>
+          prev.map((g) =>
+            g.id === targetGroupId ? { ...g, roadmap: generatedRoadmap } : g
+          )
+        )
         setIsGenerating(false)
         saveRoadmapState({
           roadmapFlowState: "ready",
-          fileName: newFiles[0]?.name || courseName,
-          fileSize: newFiles[0]?.sizeLabel || "2.4 MB",
+          fileName: filesSnapshot[0]?.name || courseName,
+          fileSize: filesSnapshot[0]?.sizeLabel || "2.4 MB",
         })
+      }, 2400)
+      return
+    }
 
-        const pendingIds = newFiles
-          .filter((f) => f.status === "reading" || f.status === "indexing")
-          .map((f) => f.id)
-        if (pendingIds.length > 0) {
-          scheduleFileIndexing(resolvedGroupId, pendingIds)
+    const controller = new AbortController()
+    pipelineAbortRef.current = controller
+    let donePayload: RoadmapStreamEvent | null = null
+    let streamError: string | null = null
+
+    try {
+      await generateGroupRoadmapStream(
+        targetGroupId,
+        (evt) => {
+          if (evt.stage === "analyzing") {
+            setPipelineStage("analyzing")
+            setPipelinePercent(12)
+            setPipelineDetail(evt.message || "Scanning course documents...")
+          } else if (evt.stage === "cow_check") {
+            setPipelineStage("cow_check")
+            setPipelinePercent(24)
+            setPipelineDetail(evt.message || "Checking reusable syllabus (Copy-on-Write)...")
+          } else if (evt.stage === "generating") {
+            setPipelineStage("generating")
+            const chars = Number(evt.chars || 0)
+            setPipelinePercent(Math.min(72, 32 + Math.round(chars / 35)))
+            setPipelineDetail(
+              chars > 0
+                ? `Receiving JSON from GPU... ${chars} chars`
+                : evt.message || "Synthesizing Skill Tree on GPU..."
+            )
+          } else if (evt.stage === "grounding") {
+            setPipelineStage("grounding")
+            const current = Number(evt.current || 0)
+            const total = Number(evt.total || 0)
+            if (total > 0) {
+              setPipelineGroundingProgress({ current, total })
+            }
+            const frac = total > 0 ? current / total : 0
+            setPipelinePercent(Math.min(82, 66 + Math.round(frac * 16)))
+            setPipelineDetail(
+              evt.node_label && total > 0
+                ? `Grounding "${evt.node_label}" (${current}/${total})...`
+                : evt.message || "Grounding nodes against RAG chunks..."
+            )
+          } else if (evt.stage === "preparing_first_node") {
+            setPipelineStage("preparing_first_node")
+            const chars = Number(evt.chars || 0)
+            setPipelinePercent(Math.min(97, 84 + Math.round(chars / 80)))
+            setPipelineDetail(
+              chars > 0
+                ? `Preparing Lesson 01... ${chars} chars`
+                : evt.message || "Preparing Lesson 01 (Theory & Quiz)..."
+            )
+          } else if (evt.stage === "done") {
+            donePayload = evt
+            setPipelineStage("done")
+            setPipelinePercent(100)
+            setPipelineDetail("Skill Tree ready!")
+          } else if (evt.stage === "error") {
+            streamError = evt.message || "Failed to generate Skill Tree."
+          }
+        },
+        controller.signal
+      )
+
+      if (controller.signal.aborted) return
+      if (streamError) {
+        throw new Error(streamError)
+      }
+      if (!donePayload) {
+        throw new Error("Stream ended before Skill Tree completed.")
+      }
+
+      const finalResult: RoadmapStreamEvent = donePayload
+      const nodes = Array.isArray(finalResult.nodes) ? finalResult.nodes : []
+      await new Promise((resolve) => window.setTimeout(resolve, 320))
+      if (controller.signal.aborted) return
+
+      loadedRoadmapsRef.current.add(targetGroupId)
+      const nextRoadmap = {
+        courseTitle: finalResult.courseTitle || courseName,
+        nodes,
+      }
+      setCourseGroups((prev) =>
+        prev.map((g) =>
+          g.id === targetGroupId ? { ...g, roadmap: nextRoadmap } : g
+        )
+      )
+      setCachedRoadmap(currentUser?.id, targetGroupId, nextRoadmap)
+      const rootNode =
+        nodes.find((n: any) => !Array.isArray(n?.prerequisites) || n.prerequisites.length === 0) ||
+        nodes[0]
+      if (rootNode?.id) {
+        cameraDirectedGroupRef.current = targetGroupId
+        setDimLockedNodes(false)
+        setCameraDirective({
+          id: nextDirectiveId(),
+          kind: "first_reveal",
+          nodeId: rootNode.id,
+        })
+      }
+      setRightSidebarTab("progress")
+      saveRoadmapState({
+        roadmapFlowState: "ready",
+        fileName: filesSnapshot[0]?.name || courseName,
+        fileSize: filesSnapshot[0]?.sizeLabel || "2.4 MB",
+      })
+      if (finalResult.reused) {
+        const reuseMode = finalResult.reuseMode || finalResult.reuse_mode || "semantic"
+        const modeLabel = reuseMode === "exact_hash" ? "Exact Hash" : "Semantic Match"
+        showToastNotice(`⚡ Reused roadmap via Copy-on-Write (${modeLabel})`)
+      } else {
+        showToastNotice(`Generated ${nodes.length} Skill Tree nodes for "${courseName}".`)
+      }
+    } catch (err: any) {
+      if (controller.signal.aborted || err?.name === "AbortError") return
+      setUploadError(err?.message || "Failed to generate Skill Tree.")
+    } finally {
+      if (pipelineAbortRef.current === controller) {
+        pipelineAbortRef.current = null
+      }
+      setIsGenerating(false)
+    }
+  }, [activeGroup, currentUser?.id, isGenerating, nextDirectiveId, saveRoadmapState, showToastNotice])
+
+  React.useEffect(() => {
+    if (!generatingNodeId) return
+    const startedAt = Date.now()
+    setNodeGenElapsedSec(0)
+    const timer = window.setInterval(() => {
+      setNodeGenElapsedSec(Math.floor((Date.now() - startedAt) / 1000))
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [generatingNodeId])
+
+  const handleCancelNodeGeneration = React.useCallback(() => {
+    nodeGenAbortRef.current?.abort()
+    nodeGenAbortRef.current = null
+    setGeneratingNodeId(null)
+    setNodeGenPercent(0)
+    setNodeGenChars(0)
+    setNodeGenRagDetail("")
+    showToastNotice("Task generation cancelled.")
+  }, [showToastNotice])
+
+  const handleEnterNodeWorkspace = React.useCallback(
+    async (node: any, querySuffix: string = "") => {
+      if (!node || generatingNodeId) return
+      const needsLazyGen =
+        isUuid(activeGroup?.id) &&
+        (!Array.isArray(node.tasks) || node.tasks.length < 2)
+
+      if (!needsLazyGen) {
+        setUngroundedModalNodeId(null)
+        setShowExistingLinkList(false)
+        const baseHref = node.workspaceHref || buildWorkspaceUrl(node.id, "theory")
+        const suffix = querySuffix
+          ? baseHref.includes("?")
+            ? `&${querySuffix.replace(/^\?/, "")}`
+            : `?${querySuffix.replace(/^\?/, "")}`
+          : ""
+        router.push(`${baseHref}${suffix}`)
+        return
+      }
+
+      const targetGroupId = activeGroup!.id
+      const controller = new AbortController()
+      nodeGenAbortRef.current = controller
+
+      setGeneratingNodeId(node.id)
+      setNodeGenStage("retrieving")
+      setNodeGenRagDetail("Searching relevant slide chunks...")
+      setNodeGenChars(0)
+      setNodeGenPercent(12)
+      setUploadError(null)
+
+      let donePayload: NodeTaskStreamEvent | null = null
+      let streamError: string | null = null
+
+      try {
+        await generateNodeTasksStream(
+          targetGroupId,
+          node.id,
+          (evt) => {
+            if (evt.stage === "retrieving") {
+              setNodeGenStage("retrieving")
+              if (evt.detail) {
+                setNodeGenRagDetail(evt.detail)
+                setNodeGenPercent(28)
+              } else {
+                setNodeGenPercent(16)
+              }
+            } else if (evt.stage === "generating") {
+              setNodeGenStage("generating")
+              const chars = Number(evt.chars || 0)
+              setNodeGenChars(chars)
+              setNodeGenPercent(Math.min(84, 34 + Math.round(chars / 45)))
+            } else if (evt.stage === "saving") {
+              setNodeGenStage("saving")
+              setNodeGenPercent(92)
+            } else if (evt.stage === "done") {
+              donePayload = evt
+              setNodeGenStage("done")
+              setNodeGenPercent(100)
+            } else if (evt.stage === "error") {
+              streamError = evt.message || "Failed to generate tasks for this node."
+            }
+          },
+          controller.signal,
+          false
+        )
+
+        if (controller.signal.aborted) return
+        if (streamError) {
+          throw new Error(streamError)
         }
-      }, 2450)
-    },
-    [saveRoadmapState, scheduleFileIndexing]
-  )
+        if (!donePayload) {
+          throw new Error("Stream ended before lesson tasks finished.")
+        }
 
-  const handleGenerateFromStaged = React.useCallback(() => {
-    if (!stagedFiles.length) return
-    const now = Date.now()
-    const newFiles: RagFile[] = stagedFiles.map((item, idx) => ({
-      id: `file-${now}-${idx}`,
-      name: item.name,
-      sizeLabel: item.sizeLabel,
-      pages: item.pages,
-      chunks: item.chunks,
-      role: item.role,
-      pinnedNodeIds: [],
-      status: "reading",
-    }))
-    const courseName =
-      activeGroup?.name || cleanCourseNameFromFileName(stagedFiles[0].name)
-    runSseGenerationForGroup(
-      activeGroup?.id || null,
-      courseName,
-      newFiles,
-      `${stagedFiles.length} PDF${stagedFiles.length > 1 ? "s" : ""} → ${courseName}`
-    )
-  }, [stagedFiles, activeGroup, runSseGenerationForGroup])
+        const finalEvt: NodeTaskStreamEvent = donePayload
+        const generatedTasks = Array.isArray(finalEvt.tasks) ? finalEvt.tasks : []
+        const nextGrounding = finalEvt.groundingStatus || node.groundingStatus || "ungrounded"
+
+        if (!finalEvt.cached) {
+          await new Promise((resolve) => window.setTimeout(resolve, 260))
+          if (controller.signal.aborted) return
+        }
+
+        setCourseGroups((prev) =>
+          prev.map((g) => {
+            if (g.id !== targetGroupId || !g.roadmap) return g
+            const nextNodes = g.roadmap.nodes.map((n: any) =>
+              n.id === node.id
+                ? {
+                    ...n,
+                    tasks: generatedTasks,
+                    totalTasks: generatedTasks.length,
+                    groundingStatus: nextGrounding,
+                    hasGeneratedTasks: generatedTasks.length >= 2,
+                  }
+                : n
+            )
+            setCachedRoadmap(currentUser?.id, targetGroupId, {
+              courseTitle: g.roadmap.courseTitle || g.name,
+              nodes: nextNodes,
+            })
+            return {
+              ...g,
+              roadmap: {
+                ...g.roadmap,
+                nodes: nextNodes,
+              },
+            }
+          })
+        )
+
+        const firstTask = generatedTasks[0] || "theory"
+        setUngroundedModalNodeId(null)
+        setShowExistingLinkList(false)
+        router.push(buildWorkspaceUrl(node.id, firstTask, querySuffix))
+      } catch (err: any) {
+        if (controller.signal.aborted || err?.name === "AbortError") return
+        setUploadError(err?.message || "Failed to generate tasks for this node.")
+      } finally {
+        if (nodeGenAbortRef.current === controller) {
+          nodeGenAbortRef.current = null
+        }
+        setGeneratingNodeId(null)
+      }
+    },
+    [activeGroup, currentUser?.id, generatingNodeId, router]
+  )
 
   const handleAddSampleCourses = React.useCallback(() => {
     setUploadError(null)
@@ -496,11 +1245,24 @@ function RoadmapContent() {
 
     if (courseGroups.length === 0) {
       setIsGenerating(true)
-      setSseStepIndex(0)
+      setPipelineStage("analyzing")
+      setPipelinePercent(15)
+      setPipelineDetail("Loading sample course documents...")
+      setPipelineGroundingProgress(null)
       setGeneratingLabel("CS101 - DSA & CS102 - OOP (Sample Groups)")
-      window.setTimeout(() => setSseStepIndex(1), 800)
-      window.setTimeout(() => setSseStepIndex(2), 1650)
       window.setTimeout(() => {
+        setPipelineStage("generating")
+        setPipelinePercent(60)
+        setPipelineDetail("Building sample Skill Trees...")
+      }, 700)
+      window.setTimeout(() => {
+        setPipelineStage("grounding")
+        setPipelinePercent(90)
+        setPipelineDetail("Linking sample lecture slides...")
+      }, 1450)
+      window.setTimeout(() => {
+        setPipelineStage("done")
+        setPipelinePercent(100)
         setCourseGroups(samples)
         setActiveGroupId(samples[0].id)
         setIsGenerating(false)
@@ -509,7 +1271,7 @@ function RoadmapContent() {
           fileName: samples[0].files[0].name,
           fileSize: samples[0].files[0].sizeLabel,
         })
-      }, 2450)
+      }, 2100)
       return
     }
 
@@ -529,7 +1291,7 @@ function RoadmapContent() {
   }, [courseGroups, saveRoadmapState, showToastNotice])
 
   const handleUploadFilesToActiveGroup = React.useCallback(
-    (fileList: FileList | File[]) => {
+    async (fileList: FileList | File[], explicitRole?: RagFileRole) => {
       const files = Array.from(fileList).filter(
         (f) => f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf")
       )
@@ -538,49 +1300,74 @@ function RoadmapContent() {
         return
       }
       setUploadError(null)
-      const now = Date.now()
-      const newFiles: RagFile[] = files.map((file, idx) => {
-        const metrics = estimatePdfMetrics(file.size)
-        return {
-          id: `file-${now}-${idx}`,
-          name: file.name,
-          sizeLabel: formatPdfBytes(file.size),
-          pages: metrics.pages,
-          chunks: metrics.chunks,
-          role: inferRoleFromFileName(file.name),
-          pinnedNodeIds: [],
-          status: "reading",
-        }
-      })
 
-      if (!activeGroup) {
+      let targetGroup = activeGroup
+      if (!targetGroup) {
         if (courseGroups.length >= MAX_COURSE_GROUPS) {
           setUploadError(`Max ${MAX_COURSE_GROUPS}/${MAX_COURSE_GROUPS} course groups reached.`)
           return
         }
-        const courseName = cleanCourseNameFromFileName(files[0].name)
-        runSseGenerationForGroup(null, courseName, newFiles, files[0].name)
-        return
+        try {
+          const courseName = cleanCourseNameFromFileName(files[0].name)
+          targetGroup = await createGroup(courseName)
+          setCourseGroups((prev) => [...prev, targetGroup!])
+          setActiveGroupId(targetGroup.id)
+        } catch (err: any) {
+          setUploadError(err?.message || "Failed to create course group for upload.")
+          return
+        }
       }
 
-      if (!activeGroup.roadmap) {
-        runSseGenerationForGroup(activeGroup.id, activeGroup.name, newFiles, files[0].name)
-        return
-      }
-
-      setCourseGroups((prev) =>
-        prev.map((g) =>
-          g.id === activeGroup.id ? { ...g, files: [...g.files, ...newFiles] } : g
+      if (!isUuid(targetGroup.id)) {
+        const now = Date.now()
+        const localFiles: RagFile[] = files.map((file, idx) => {
+          const metrics = estimatePdfMetrics(file.size)
+          return {
+            id: `file-${now}-${idx}`,
+            name: file.name,
+            sizeLabel: formatPdfBytes(file.size),
+            pages: metrics.pages,
+            chunks: metrics.chunks,
+            role: explicitRole || inferRoleFromFileName(file.name),
+            pinnedNodeIds: [],
+            status: "reading",
+          }
+        })
+        setCourseGroups((prev) =>
+          prev.map((g) =>
+            g.id === targetGroup!.id ? { ...g, files: [...g.files, ...localFiles] } : g
+          )
         )
-      )
-      scheduleFileIndexing(
-        activeGroup.id,
-        newFiles.map((f) => f.id)
-      )
+        scheduleFileIndexing(
+          targetGroup.id,
+          localFiles.map((f) => f.id)
+        )
+        return
+      }
 
-      const lectureFiles = newFiles.filter((f) => f.role === "lecture")
-      if (lectureFiles.length > 0 && activeGroup.roadmap?.nodes) {
-        const matchedIds = activeGroup.roadmap.nodes
+      const uploadedDocs: RagFile[] = []
+      for (const file of files) {
+        try {
+          const role = explicitRole || inferRoleFromFileName(file.name)
+          const uploaded = await uploadGroupPdf(targetGroup.id, file, { role })
+          uploadedFileCacheRef.current.set(uploaded.id, file)
+          uploadedDocs.push(uploaded)
+          setCourseGroups((prev) =>
+            prev.map((g) =>
+              g.id === targetGroup!.id ? { ...g, files: [...g.files, uploaded] } : g
+            )
+          )
+          if (uploaded.status === "cached") {
+            showToastNotice(`Cache hit: "${uploaded.name}" (${uploaded.chunks} chunks).`)
+          }
+        } catch (err: any) {
+          setUploadError(err?.message || `Failed to upload "${file.name}".`)
+        }
+      }
+
+      const lectureFiles = uploadedDocs.filter((f) => f.role === "lecture")
+      if (lectureFiles.length > 0 && targetGroup.roadmap?.nodes) {
+        const matchedIds = targetGroup.roadmap.nodes
           .filter((node: any) =>
             lectureFiles.some((f) => matchLectureFileToNode(f, node))
           )
@@ -588,50 +1375,70 @@ function RoadmapContent() {
         const targetIds =
           matchedIds.length > 0
             ? matchedIds
-            : activeGroup.roadmap.nodes.slice(0, 1).map((n: any) => n.id)
+            : targetGroup.roadmap.nodes.slice(0, 1).map((n: any) => n.id)
         setUpdatedNodesByGroup((prev) => ({
           ...prev,
-          [activeGroup.id]: Array.from(new Set([...(prev[activeGroup.id] || []), ...targetIds])),
+          [targetGroup!.id]: Array.from(
+            new Set([...(prev[targetGroup!.id] || []), ...targetIds])
+          ),
         }))
       }
     },
-    [activeGroup, courseGroups.length, runSseGenerationForGroup, scheduleFileIndexing]
+    [activeGroup, courseGroups.length, scheduleFileIndexing, showToastNotice]
   )
 
   const handleUploadSlideForNode = React.useCallback(
-    (nodeId: string, fileList: FileList | File[]) => {
+    async (nodeId: string, fileList: FileList | File[]) => {
       if (!activeGroup) return
       const files = Array.from(fileList).filter(
         (f) => f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf")
       )
       if (!files.length) return
 
-      const now = Date.now()
-      const pinnedFiles: RagFile[] = files.map((file, idx) => {
-        const metrics = estimatePdfMetrics(file.size)
-        return {
-          id: `file-pin-${now}-${idx}`,
-          name: file.name,
-          sizeLabel: formatPdfBytes(file.size),
-          pages: metrics.pages,
-          chunks: metrics.chunks,
-          role: "lecture",
-          pinnedNodeIds: [nodeId],
-          status: "reading",
+      if (isUuid(activeGroup.id)) {
+        for (const file of files) {
+          try {
+            const uploaded = await uploadGroupPdf(activeGroup.id, file, {
+              role: "lecture",
+              pinnedNodeIds: [nodeId],
+            })
+            setCourseGroups((prev) =>
+              prev.map((g) =>
+                g.id === activeGroup.id ? { ...g, files: [...g.files, uploaded] } : g
+              )
+            )
+          } catch (err: any) {
+            setUploadError(err?.message || `Failed to upload "${file.name}".`)
+          }
         }
-      })
-
-      setCourseGroups((prev) =>
-        prev.map((g) =>
-          g.id === activeGroup.id
-            ? { ...g, files: [...g.files, ...pinnedFiles] }
-            : g
+      } else {
+        const now = Date.now()
+        const pinnedFiles: RagFile[] = files.map((file, idx) => {
+          const metrics = estimatePdfMetrics(file.size)
+          return {
+            id: `file-pin-${now}-${idx}`,
+            name: file.name,
+            sizeLabel: formatPdfBytes(file.size),
+            pages: metrics.pages,
+            chunks: metrics.chunks,
+            role: "lecture",
+            pinnedNodeIds: [nodeId],
+            status: "reading",
+          }
+        })
+        setCourseGroups((prev) =>
+          prev.map((g) =>
+            g.id === activeGroup.id
+              ? { ...g, files: [...g.files, ...pinnedFiles] }
+              : g
+          )
         )
-      )
-      scheduleFileIndexing(
-        activeGroup.id,
-        pinnedFiles.map((f) => f.id)
-      )
+        scheduleFileIndexing(
+          activeGroup.id,
+          pinnedFiles.map((f) => f.id)
+        )
+      }
+
       setUngroundedModalNodeId(null)
       setRightSidebarTab("rag")
       const node = mergedActiveNodes.find((n: any) => n.id === nodeId)
@@ -641,28 +1448,38 @@ function RoadmapContent() {
   )
 
   const handleToggleFileRole = React.useCallback(
-    (fileId: string) => {
-      if (!activeGroupId) return
+    async (fileId: string) => {
+      if (!activeGroupId || !activeGroup) return
+      const target = activeGroup.files.find((f) => f.id === fileId)
+      if (!target) return
+      const nextRole: RagFileRole = target.role === "syllabus" ? "lecture" : "syllabus"
+
       setCourseGroups((prev) =>
         prev.map((g) =>
           g.id === activeGroupId
             ? {
                 ...g,
                 files: g.files.map((f) =>
-                  f.id === fileId
-                    ? { ...f, role: f.role === "syllabus" ? "lecture" : "syllabus" }
-                    : f
+                  f.id === fileId ? { ...f, role: nextRole } : f
                 ),
               }
             : g
         )
       )
+
+      if (isUuid(activeGroupId) && isUuid(fileId)) {
+        try {
+          await updateGroupDocument(activeGroupId, fileId, { role: nextRole })
+        } catch (err: any) {
+          setUploadError(err?.message || "Failed to update document role.")
+        }
+      }
     },
-    [activeGroupId]
+    [activeGroupId, activeGroup]
   )
 
   const handleUpdateFilePins = React.useCallback(
-    (fileId: string, nextPinnedIds: string[]) => {
+    async (fileId: string, nextPinnedIds: string[]) => {
       if (!activeGroupId) return
       setCourseGroups((prev) =>
         prev.map((g) =>
@@ -682,6 +1499,11 @@ function RoadmapContent() {
             : g
         )
       )
+      if (isUuid(activeGroupId) && isUuid(fileId)) {
+        pinFileToNodes(activeGroupId, fileId, nextPinnedIds).catch((err: any) => {
+          setUploadError(err?.message || "Failed to update pinned nodes.")
+        })
+      }
       if (nextPinnedIds.length > 0) {
         setUpdatedNodesByGroup((prev) => ({
           ...prev,
@@ -709,8 +1531,17 @@ function RoadmapContent() {
   )
 
   const handleDeleteFile = React.useCallback(
-    (fileId: string) => {
+    async (fileId: string) => {
       if (!activeGroupId) return
+      if (isUuid(activeGroupId) && isUuid(fileId)) {
+        try {
+          await deleteGroupDocument(activeGroupId, fileId)
+        } catch (err: any) {
+          setUploadError(err?.message || "Failed to delete document.")
+          return
+        }
+      }
+      uploadedFileCacheRef.current.delete(fileId)
       setCourseGroups((prev) =>
         prev.map((g) =>
           g.id === activeGroupId
@@ -720,6 +1551,24 @@ function RoadmapContent() {
       )
     },
     [activeGroupId]
+  )
+
+  const handleRetryFile = React.useCallback(
+    async (fileId: string) => {
+      if (!activeGroupId || !activeGroup) return
+      const target = activeGroup.files.find((f) => f.id === fileId)
+      const cachedFile = uploadedFileCacheRef.current.get(fileId)
+      if (!target) return
+
+      if (!cachedFile) {
+        stageFileInputRef.current?.click()
+        return
+      }
+
+      await handleDeleteFile(fileId)
+      await handleUploadFilesToActiveGroup([cachedFile], target.role)
+    },
+    [activeGroupId, activeGroup, handleDeleteFile, handleUploadFilesToActiveGroup]
   )
 
   const handleSelectCanvasNode = React.useCallback(
@@ -738,15 +1587,23 @@ function RoadmapContent() {
 
   const handleResetActiveGroup = () => {
     if (!activeGroupId) return
+    const targetGroupId = activeGroupId
+    clearGroupProgressLocal(currentUser, targetGroupId)
+    invalidateRoadmapCache(currentUser?.id, targetGroupId)
+    clearWorkspaceCacheForGroup(currentUser?.id, targetGroupId)
+    loadedRoadmapsRef.current.delete(targetGroupId)
+    cameraDirectedGroupRef.current = null
+    if (isUuid(targetGroupId)) {
+      resetGroupRoadmap(targetGroupId).catch(() => {})
+    }
     setCourseGroups((prev) =>
       prev.map((g) =>
-        g.id === activeGroupId ? { ...g, files: [], roadmap: null } : g
+        g.id === targetGroupId ? { ...g, files: [], roadmap: null } : g
       )
     )
-    setStagedFiles([])
     setSelectedNodeId(null)
     setUngroundedModalNodeId(null)
-    setUpdatedNodesByGroup((prev) => ({ ...prev, [activeGroupId]: [] }))
+    setUpdatedNodesByGroup((prev) => ({ ...prev, [targetGroupId]: [] }))
     setRightSidebarTab("rag")
   }
 
@@ -863,6 +1720,11 @@ function RoadmapContent() {
                 roadmapNodes={groundedNodes}
                 selectedNodeId={selectedNodeId || ungroundedModalNodeId}
                 onSelectNode={handleSelectCanvasNode}
+                cameraDirective={cameraDirective}
+                onCameraDirectiveConsumed={(consumedId: number) =>
+                  setCameraDirective((cur) => (cur?.id === consumedId ? null : cur))
+                }
+                dimLockedNodes={dimLockedNodes}
               />
             ) : (
               <div className="pointer-events-none absolute inset-0 select-none overflow-hidden">
@@ -929,7 +1791,7 @@ function RoadmapContent() {
                   accept=".pdf,application/pdf"
                   onChange={(e) => {
                     if (e.target.files && e.target.files.length > 0) {
-                      handleStagePdfFiles(e.target.files)
+                      handleUploadFilesToActiveGroup(e.target.files)
                     }
                     e.target.value = ""
                   }}
@@ -937,7 +1799,16 @@ function RoadmapContent() {
                 />
 
                 <div className="w-full rounded-2xl border border-[#D1D8E3] bg-[#FFFFFF] p-3 shadow-xl dark:border-[#292e42] dark:bg-[#16161e]">
-                  {stagedFiles.length === 0 ? (
+                  {isLoadingGroups || isLoadingRoadmap ? (
+                    <div className="rounded-xl border border-[#D1D8E3] dark:border-[#292e42] bg-[#F8FAFC] dark:bg-[#1a1b26] p-5 space-y-3 animate-pulse">
+                      <div className="h-4 w-44 rounded bg-[#E2E8F0] dark:bg-[#24283b]" />
+                      <div className="h-3 w-64 rounded bg-[#E2E8F0] dark:bg-[#24283b]" />
+                      <div className="space-y-2 pt-2">
+                        <div className="h-12 w-full rounded-lg bg-[#E2E8F0] dark:bg-[#24283b]" />
+                        <div className="h-12 w-full rounded-lg bg-[#E2E8F0] dark:bg-[#24283b]" />
+                      </div>
+                    </div>
+                  ) : (activeGroup?.files.length || 0) === 0 ? (
                     <div
                       onDragOver={(e) => {
                         e.preventDefault()
@@ -948,7 +1819,7 @@ function RoadmapContent() {
                         e.preventDefault()
                         setIsDraggingFile(false)
                         if (e.dataTransfer.files?.length) {
-                          handleStagePdfFiles(e.dataTransfer.files)
+                          handleUploadFilesToActiveGroup(e.dataTransfer.files)
                         }
                       }}
                       onClick={() => stageFileInputRef.current?.click()}
@@ -973,7 +1844,7 @@ function RoadmapContent() {
                       </h2>
 
                       <p className="mb-5 max-w-sm text-xs leading-relaxed text-[#4B5563] dark:text-[#787c99]">
-                        Drop multiple PDFs (Syllabus &amp; Lecture slides) to stage files for this course group, then build your isolated Skill Tree.
+                        Drop multiple PDFs (Syllabus &amp; Lecture slides) to upload and index files for this course group, then build your isolated Skill Tree.
                       </p>
 
                       <button
@@ -1013,7 +1884,7 @@ function RoadmapContent() {
                         e.preventDefault()
                         setIsDraggingFile(false)
                         if (e.dataTransfer.files?.length) {
-                          handleStagePdfFiles(e.dataTransfer.files)
+                          handleUploadFilesToActiveGroup(e.dataTransfer.files)
                         }
                       }}
                       className={`rounded-xl border p-4 transition-colors ${
@@ -1025,75 +1896,112 @@ function RoadmapContent() {
                       <div className="mb-3 flex items-center justify-between">
                         <div>
                           <h2 className="text-sm font-bold text-[#111827] dark:text-[#c0caf5]">
-                            Staged Files ({stagedFiles.length})
+                            Course Documents ({activeGroup?.files.length || 0})
                           </h2>
                           <p className="text-[11px] text-[#4B5563] dark:text-[#787c99]">
                             Click role badge to switch between Syllabus and Lecture before generating.
                           </p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => setStagedFiles([])}
-                          className="cursor-pointer font-mono text-[10.5px] text-[#4B5563] dark:text-[#787c99] hover:text-red-400"
-                        >
-                          Clear all
-                        </button>
                       </div>
 
                       <div className="max-h-[210px] space-y-2 overflow-y-auto pr-1 custom-description-scrollbar">
-                        {stagedFiles.map((item) => {
+                        {(activeGroup?.files || []).map((item) => {
                           const isSyllabus = item.role === "syllabus"
+                          const isInProgress =
+                            item.status === "indexing" || item.status === "reading"
+                          const progressMeta = isInProgress ? getFileProgressDisplay(item) : null
                           return (
                             <div
                               key={item.id}
-                              className="flex items-center justify-between gap-2 rounded-lg border border-[#D1D8E3] dark:border-[#292e42] bg-[#FFFFFF] dark:bg-[#16161e] px-3 py-2"
+                              className="rounded-lg border border-[#D1D8E3] dark:border-[#292e42] bg-[#FFFFFF] dark:bg-[#16161e] px-3 py-2 space-y-1.5"
                             >
-                              <div className="flex min-w-0 items-center gap-2.5">
-                                <FileText className="size-4 shrink-0 text-[#4F46E5] dark:text-[#7aa2f7]" />
-                                <div className="min-w-0">
-                                  <span className="block truncate text-xs font-semibold text-[#111827] dark:text-[#c0caf5]">
-                                    {item.name}
-                                  </span>
-                                  <span className="font-mono text-[10px] text-[#4B5563] dark:text-[#565f89]">
-                                    {item.sizeLabel} • ~{item.pages} pages
-                                  </span>
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex min-w-0 items-center gap-2.5">
+                                  <FileText className="size-4 shrink-0 text-[#4F46E5] dark:text-[#7aa2f7]" />
+                                  <div className="min-w-0">
+                                    <span className="block truncate text-xs font-semibold text-[#111827] dark:text-[#c0caf5]">
+                                      {item.name}
+                                    </span>
+                                    <div className="flex items-center gap-2 font-mono text-[10px] text-[#4B5563] dark:text-[#565f89]">
+                                      <span className="shrink-0">
+                                        {item.sizeLabel}
+                                        {item.pages > 0 ? ` • ${item.pages} pages` : ""}
+                                      </span>
+                                      {progressMeta ? (
+                                        item.stage === "queued" ? (
+                                          <span className="truncate text-[#64748B] dark:text-[#787c99]">
+                                            {progressMeta.label}
+                                          </span>
+                                        ) : (
+                                          <span className="inline-flex items-center gap-1 text-[#bb9af7] truncate">
+                                            <Loader2 className="size-2.5 animate-spin shrink-0" />
+                                            <span className="truncate">{progressMeta.label}</span>
+                                          </span>
+                                        )
+                                      ) : item.status === "cached" ? (
+                                        <span
+                                          title="Loaded instantly from existing vectors"
+                                          className="inline-flex items-center gap-1 font-semibold text-emerald-400"
+                                        >
+                                          <span>• {item.chunks} chunks</span>
+                                          <span className="text-[#2ac3de] dark:text-[#7dcfff]">
+                                            ⚡ Instant
+                                          </span>
+                                        </span>
+                                      ) : item.status === "error" ? (
+                                        <span className="font-semibold text-red-400">Error</span>
+                                      ) : (
+                                        <span className="font-semibold text-emerald-400">
+                                          • {item.chunks} chunks
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="flex shrink-0 items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleFileRole(item.id)}
+                                    className={`cursor-pointer rounded-md border px-2 py-0.5 font-mono text-[10px] font-bold uppercase transition-colors ${
+                                      isSyllabus
+                                        ? "border-[#bb9af7]/50 bg-[#bb9af7]/15 text-[#7c3aed] dark:text-[#bb9af7]"
+                                        : "border-[#7aa2f7]/50 bg-[#7aa2f7]/15 text-[#1d4ed8] dark:text-[#7aa2f7]"
+                                    }`}
+                                  >
+                                    {isSyllabus ? "Syllabus" : "Lecture"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteFile(item.id)}
+                                    aria-label={`Remove ${item.name}`}
+                                    className="cursor-pointer rounded p-1 text-[#4B5563] dark:text-[#565f89] hover:bg-red-500/15 hover:text-red-400"
+                                  >
+                                    <X className="size-3.5" />
+                                  </button>
                                 </div>
                               </div>
 
-                              <div className="flex shrink-0 items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setStagedFiles((prev) =>
-                                      prev.map((f) =>
-                                        f.id === item.id
-                                          ? {
-                                              ...f,
-                                              role: f.role === "syllabus" ? "lecture" : "syllabus",
-                                            }
-                                          : f
-                                      )
-                                    )
-                                  }
-                                  className={`cursor-pointer rounded-md border px-2 py-0.5 font-mono text-[10px] font-bold uppercase transition-colors ${
-                                    isSyllabus
-                                      ? "border-[#bb9af7]/50 bg-[#bb9af7]/15 text-[#7c3aed] dark:text-[#bb9af7]"
-                                      : "border-[#7aa2f7]/50 bg-[#7aa2f7]/15 text-[#1d4ed8] dark:text-[#7aa2f7]"
-                                  }`}
-                                >
-                                  {isSyllabus ? "Syllabus" : "Lecture"}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setStagedFiles((prev) => prev.filter((f) => f.id !== item.id))
-                                  }
-                                  aria-label={`Remove ${item.name}`}
-                                  className="cursor-pointer rounded p-1 text-[#4B5563] dark:text-[#565f89] hover:bg-red-500/15 hover:text-red-400"
-                                >
-                                  <X className="size-3.5" />
-                                </button>
-                              </div>
+                              <FileProgressBar file={item} />
+
+                              {item.status === "error" && (
+                                <div className="flex items-center justify-between gap-2 rounded-md border border-red-500/25 bg-red-500/10 px-2 py-1">
+                                  <span
+                                    className="truncate font-mono text-[10px] text-red-400"
+                                    title={item.errorMessage || "Indexing failed"}
+                                  >
+                                    {item.errorMessage || "Embedding failed (check Ollama)."}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRetryFile(item.id)}
+                                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded bg-red-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-red-300 hover:bg-red-500/30 transition-colors"
+                                  >
+                                    <RotateCcw className="size-2.5" />
+                                    Retry
+                                  </button>
+                                </div>
+                              )}
                             </div>
                           )
                         })}
@@ -1117,11 +2025,21 @@ function RoadmapContent() {
 
                         <button
                           type="button"
-                          onClick={handleGenerateFromStaged}
-                          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] dark:bg-[#7aa2f7] dark:hover:bg-[#89b4fa] px-4 text-xs font-bold text-white dark:text-[#16161e] shadow-sm transition-colors"
+                          disabled={isGenerating}
+                          onClick={handleGenerateFromActiveGroup}
+                          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] dark:bg-[#7aa2f7] dark:hover:bg-[#89b4fa] px-4 text-xs font-bold text-white dark:text-[#16161e] shadow-sm transition-colors disabled:opacity-50"
                         >
-                          <span>Generate Skill Tree</span>
-                          <ArrowRight className="size-3.5" />
+                          {isGenerating ? (
+                            <>
+                              <Loader2 className="size-3.5 animate-spin" />
+                              <span>Generating...</span>
+                            </>
+                          ) : (
+                            <>
+                              <span>Generate Skill Tree</span>
+                              <ArrowRight className="size-3.5" />
+                            </>
+                          )}
                         </button>
                       </div>
                     </div>
@@ -1131,30 +2049,60 @@ function RoadmapContent() {
             )}
 
             {isGenerating && (
-              <div className="absolute top-1/2 left-1/2 z-30 w-[92%] max-w-[440px] -translate-x-1/2 -translate-y-1/2">
+              <div className="absolute top-1/2 left-1/2 z-30 w-[92%] max-w-[460px] -translate-x-1/2 -translate-y-1/2">
                 <div className="rounded-xl border border-[#292e42] bg-[#16161e] p-5 shadow-2xl text-[#c0caf5]">
-                  <div className="flex items-center gap-3 border-b border-[#292e42] pb-3">
-                    <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-[#7aa2f7]/30 bg-[#7aa2f7]/10 text-[#7aa2f7]">
-                      <Sparkles className="size-4.5 animate-spin" />
+                  <div className="flex items-center justify-between gap-3 border-b border-[#292e42] pb-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-[#7aa2f7]/30 bg-[#7aa2f7]/10 text-[#7aa2f7]">
+                        <Sparkles className="size-4.5 animate-spin" />
+                      </div>
+                      <div className="min-w-0">
+                        <h2 className="text-sm font-bold text-white">
+                          Skill Tree Pipeline
+                        </h2>
+                        <p className="truncate font-mono text-[10.5px] text-[#787c99]">
+                          {generatingLabel}
+                        </p>
+                      </div>
                     </div>
-                    <div className="min-w-0">
-                      <h2 className="text-sm font-bold text-white">
-                        Dual-Lane Skill Tree Pipeline
-                      </h2>
-                      <p className="truncate font-mono text-[10.5px] text-[#787c99]">
-                        {generatingLabel}
-                      </p>
+                    <span className="shrink-0 rounded-md border border-[#292e42] bg-[#1a1b26] px-2 py-1 font-mono text-[10.5px] text-[#a9b1d6]">
+                      Elapsed: {pipelineElapsedSec}s
+                    </span>
+                  </div>
+
+                  <div className="mt-3.5">
+                    <div className="mb-1.5 flex items-center justify-between font-mono text-[10.5px] text-[#787c99]">
+                      <span className="truncate pr-2 text-[#a9b1d6]">
+                        {pipelineDetail || "Starting pipeline..."}
+                      </span>
+                      <span className="shrink-0 font-semibold text-[#7aa2f7]">
+                        {pipelinePercent}%
+                      </span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-[#24283b]">
+                      <div
+                        className={`h-full rounded-full bg-gradient-to-r from-[#7aa2f7] to-[#7dcfff] transition-[width] duration-500 ease-out ${
+                          pipelineStage === "generating" || pipelineStage === "preparing_first_node"
+                            ? "animate-pulse"
+                            : ""
+                        }`}
+                        style={{ width: `${Math.max(4, Math.min(100, pipelinePercent))}%` }}
+                      />
                     </div>
                   </div>
 
-                  <div className="mt-4 space-y-2.5">
-                    {SSE_GENERATION_STEPS.map((label, idx) => {
-                      const isDone = sseStepIndex > idx
-                      const isActive = sseStepIndex === idx
+                  <div className="mt-4 space-y-2">
+                    {PIPELINE_STEPS.map((step, idx) => {
+                      const activeIdx =
+                        pipelineStage === "done"
+                          ? PIPELINE_STEPS.length
+                          : PIPELINE_STEPS.findIndex((s) => s.id === pipelineStage)
+                      const isDone = activeIdx > idx
+                      const isActive = activeIdx === idx
                       return (
                         <div
-                          key={label}
-                          className={`flex items-center gap-2.5 rounded-lg border px-3 py-2 font-mono text-xs transition-colors ${
+                          key={step.id}
+                          className={`flex items-center justify-between gap-2.5 rounded-lg border px-3 py-2 font-mono text-xs transition-colors ${
                             isDone
                               ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
                               : isActive
@@ -1162,17 +2110,35 @@ function RoadmapContent() {
                               : "border-[#292e42] bg-[#1a1b26]/60 text-[#565f89]"
                           }`}
                         >
-                          {isDone ? (
-                            <CheckCircle2 className="size-4 shrink-0 text-emerald-400" />
-                          ) : isActive ? (
-                            <Loader2 className="size-4 shrink-0 animate-spin text-[#7aa2f7]" />
-                          ) : (
-                            <span className="size-4 shrink-0 rounded-full border border-[#3b4261]" />
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            {isDone ? (
+                              <CheckCircle2 className="size-4 shrink-0 text-emerald-400" />
+                            ) : isActive ? (
+                              <Loader2 className="size-4 shrink-0 animate-spin text-[#7aa2f7]" />
+                            ) : (
+                              <span className="size-4 shrink-0 rounded-full border border-[#3b4261]" />
+                            )}
+                            <span className="truncate">{step.label}</span>
+                          </div>
+                          {step.id === "grounding" && pipelineGroundingProgress && (
+                            <span className="shrink-0 text-[10.5px] font-semibold text-[#7dcfff]">
+                              {pipelineGroundingProgress.current}/{pipelineGroundingProgress.total}
+                            </span>
                           )}
-                          <span>{label}</span>
                         </div>
                       )
                     })}
+                  </div>
+
+                  <div className="mt-4 flex justify-end border-t border-[#292e42] pt-3">
+                    <button
+                      type="button"
+                      onClick={handleCancelGeneration}
+                      className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[#3b4261] bg-[#1a1b26] px-3 font-mono text-[11px] font-medium text-[#a9b1d6] transition-colors hover:border-red-400/50 hover:bg-red-500/10 hover:text-red-300"
+                    >
+                      <X className="size-3.5" />
+                      <span>Cancel</span>
+                    </button>
                   </div>
                 </div>
               </div>
@@ -1370,7 +2336,11 @@ function RoadmapContent() {
                         key={node.id}
                         onClick={() => {
                           setSelectedResumeNodeId(node.id)
-                          handleSelectCanvasNode(node.id)
+                          setCameraDirective({
+                            id: nextDirectiveId(),
+                            kind: "pan_to",
+                            nodeId: node.id,
+                          })
                         }}
                         className={`group flex items-center justify-between rounded-xl p-3 transition-all cursor-pointer border ${
                           isSelected
@@ -1398,7 +2368,13 @@ function RoadmapContent() {
                               <span>{node.target_complexity || node.complexity || "O(N)"}</span>
                               <span>•</span>
                               <span>
-                                {node.completedTasks}/{node.totalTasks || 3} Tasks
+                                {node.totalTasks > 0
+                                  ? `${node.completedTasks}/${node.totalTasks} Tasks`
+                                  : node.isPrefetching
+                                  ? "Preparing..."
+                                  : node.status === "locked"
+                                  ? "—"
+                                  : "Ready"}
                               </span>
                             </div>
                           </div>
@@ -1430,12 +2406,14 @@ function RoadmapContent() {
               activeGroup={activeGroup}
               nodeOptions={nodeOptions}
               isProcessing={isGenerating}
+              isLoadingGroups={isLoadingGroups}
               uploadError={uploadError}
               onUploadFilesToActiveGroup={handleUploadFilesToActiveGroup}
               onAddSampleCourses={handleAddSampleCourses}
               onToggleFileRole={handleToggleFileRole}
               onUpdateFilePins={handleUpdateFilePins}
               onDeleteFile={handleDeleteFile}
+              onRetryFile={handleRetryFile}
             />
           )}
 
@@ -1546,21 +2524,25 @@ function RoadmapContent() {
                 </div>
               </button>
 
-              <Link
-                href={`${ungroundedModalNode.workspaceHref}?unverified=1`}
-                onClick={() => {
-                  setUngroundedModalNodeId(null)
-                  setShowExistingLinkList(false)
-                }}
-                className="flex w-full items-start gap-3 rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] hover:border-white/20 p-3.5 text-left transition-colors"
+              <button
+                type="button"
+                disabled={generatingNodeId === ungroundedModalNode.id}
+                onClick={() => handleEnterNodeWorkspace(ungroundedModalNode, "?unverified=1")}
+                className="flex w-full cursor-pointer items-start gap-3 rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] hover:border-white/20 p-3.5 text-left transition-colors disabled:opacity-60"
               >
                 <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-slate-300">
-                  <Sparkles className="size-4" />
+                  {generatingNodeId === ungroundedModalNode.id ? (
+                    <Loader2 className="size-4 animate-spin text-[#7aa2f7]" />
+                  ) : (
+                    <Sparkles className="size-4" />
+                  )}
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-slate-100">
-                      Generate with AI Knowledge
+                      {generatingNodeId === ungroundedModalNode.id
+                        ? "Generating Tasks..."
+                        : "Generate with AI Knowledge"}
                     </span>
                     <span className="shrink-0 rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[9.5px] text-amber-300/75">
                       Unverified
@@ -1570,7 +2552,7 @@ function RoadmapContent() {
                     Build temporary lessons from base model without slide citations.
                   </p>
                 </div>
-              </Link>
+              </button>
 
               {showExistingLinkList && activeGroup && (
                 <div className="rounded-xl border border-white/10 bg-white/[0.02] p-2.5 space-y-1">
@@ -1747,7 +2729,9 @@ function RoadmapContent() {
                 <div className="flex flex-col justify-between">
                   <div className="flex items-center justify-between text-[11px]">
                     <span className="font-semibold text-text-secondary">
-                      Learning Progress ({popupNode.completedTasks}/{popupNode.totalTasks} Tasks)
+                      {popupNode.totalTasks > 0
+                        ? `Learning Progress (${popupNode.completedTasks}/${popupNode.totalTasks} Tasks)`
+                        : "Learning Progress (Ready)"}
                     </span>
                     <span className="font-mono font-bold text-cyan">{popupNode.progress}%</span>
                   </div>
@@ -1760,55 +2744,157 @@ function RoadmapContent() {
                 </div>
               </div>
 
-              <div className="mt-3.5 space-y-2 select-none">
-                {popupNode.tasks.map(
-                  (
-                    task: {
-                      id: string
-                      title: string
-                      description: string
-                      status: string
-                      type: string
-                    },
-                    idx: number
-                  ) => (
-                    <div
-                      key={task.id}
-                      className="flex items-center justify-between gap-3 rounded-xl border border-border-subtle bg-surface-secondary/75 px-3.5 py-2.5"
-                    >
-                      <div className="flex min-w-0 items-center gap-3">
-                        <span
-                          className={`flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
-                            task.status === "completed"
-                              ? "bg-success text-surface-secondary"
-                              : task.status === "current"
-                              ? "bg-cyan text-surface-secondary"
-                              : "border border-border bg-surface text-text-muted"
-                          }`}
-                        >
-                          {task.status === "locked" ? <Lock className="size-3" /> : idx + 1}
-                        </span>
-                        <div className="min-w-0">
-                          <div
-                            className={`truncate text-xs font-bold sm:text-[13px] ${
-                              task.status === "locked" ? "text-text-secondary" : "text-text-primary"
-                            }`}
-                          >
-                            {task.title}
-                          </div>
-                          <p className="mt-0.5 truncate text-[11px] text-text-muted">
-                            {task.description}
-                          </p>
-                        </div>
-                      </div>
-
-                      <span className="shrink-0 rounded-md border border-border-subtle bg-surface px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-cyan">
-                        {task.type}
+              {generatingNodeId === popupNode.id ? (
+                <div className="mt-3.5 rounded-xl border border-[#292e42] bg-[#16161e] p-4 text-[#c0caf5] space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Sparkles className="size-4 shrink-0 text-[#7aa2f7] animate-spin" />
+                      <span className="text-xs font-bold text-white truncate">
+                        Building Lesson &amp; Quiz
                       </span>
                     </div>
-                  )
-                )}
-              </div>
+                    <span className="shrink-0 rounded-md border border-[#292e42] bg-[#1a1b26] px-2 py-0.5 font-mono text-[10.5px] text-[#a9b1d6]">
+                      Elapsed: {nodeGenElapsedSec}s
+                    </span>
+                  </div>
+
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between font-mono text-[10.5px] text-[#787c99]">
+                      <span className="truncate pr-2 text-[#a9b1d6]">
+                        {nodeGenStage === "retrieving"
+                          ? nodeGenRagDetail || "Searching relevant slide chunks..."
+                          : nodeGenStage === "generating"
+                          ? nodeGenChars > 0
+                            ? `Generating content... ${nodeGenChars} chars`
+                            : "Synthesizing Theory & Quiz..."
+                          : nodeGenStage === "saving"
+                          ? "Saving lesson & quiz to workspace..."
+                          : "Workspace ready!"}
+                      </span>
+                      <span className="shrink-0 font-semibold text-[#7aa2f7]">
+                        {nodeGenPercent}%
+                      </span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-[#24283b]">
+                      <div
+                        className={`h-full rounded-full bg-gradient-to-r from-[#7aa2f7] to-[#7dcfff] transition-[width] duration-500 ease-out ${
+                          nodeGenStage === "generating" ? "animate-pulse" : ""
+                        }`}
+                        style={{ width: `${Math.max(6, Math.min(100, nodeGenPercent))}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    {NODE_TASK_PIPELINE_STEPS.map((step, idx) => {
+                      const activeIdx =
+                        nodeGenStage === "done"
+                          ? NODE_TASK_PIPELINE_STEPS.length
+                          : NODE_TASK_PIPELINE_STEPS.findIndex((s) => s.id === nodeGenStage)
+                      const isDone = activeIdx > idx
+                      const isActive = activeIdx === idx
+                      const subText =
+                        step.id === "retrieving" && nodeGenRagDetail
+                          ? nodeGenRagDetail
+                          : step.id === "generating" && nodeGenChars > 0
+                          ? `Generating content... ${nodeGenChars} chars`
+                          : ""
+                      return (
+                        <div
+                          key={step.id}
+                          className={`rounded-lg border px-3 py-2 font-mono text-[11.5px] transition-colors ${
+                            isDone
+                              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                              : isActive
+                              ? "border-[#7aa2f7]/50 bg-[#7aa2f7]/10 text-[#c0caf5]"
+                              : "border-[#292e42] bg-[#1a1b26]/60 text-[#565f89]"
+                          }`}
+                        >
+                          <div className="flex items-center gap-2">
+                            {isDone ? (
+                              <CheckCircle2 className="size-3.5 shrink-0 text-emerald-400" />
+                            ) : isActive ? (
+                              <Loader2 className="size-3.5 shrink-0 animate-spin text-[#7aa2f7]" />
+                            ) : (
+                              <span className="size-3.5 shrink-0 rounded-full border border-[#3b4261]" />
+                            )}
+                            <span className="truncate">{step.label}</span>
+                          </div>
+                          {subText && (isActive || isDone) && (
+                            <p className="mt-0.5 pl-5.5 truncate text-[10px] opacity-80">
+                              {subText}
+                            </p>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+
+                  <div className="flex justify-end pt-1">
+                    <button
+                      type="button"
+                      onClick={handleCancelNodeGeneration}
+                      className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[#3b4261] bg-[#1a1b26] px-3 font-mono text-[11px] font-medium text-[#a9b1d6] transition-colors hover:border-red-400/50 hover:bg-red-500/10 hover:text-red-300"
+                    >
+                      <X className="size-3.5" />
+                      <span>Cancel</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="mt-3.5 space-y-2 select-none">
+                  {popupNode.tasks.map(
+                    (
+                      task: {
+                        id: string
+                        title: string
+                        description: string
+                        status: string
+                        type: string
+                      },
+                      idx: number
+                    ) => (
+                      <div
+                        key={task.id}
+                        className="flex items-center justify-between gap-3 rounded-xl border border-border-subtle bg-surface-secondary/75 px-3.5 py-2.5"
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <span
+                            className={`flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                              task.status === "completed"
+                                ? "bg-success text-surface-secondary"
+                                : task.status === "current"
+                                ? "bg-cyan text-surface-secondary"
+                                : "border border-border bg-surface text-text-muted"
+                            }`}
+                          >
+                            {task.status === "locked" ? <Lock className="size-3" /> : idx + 1}
+                          </span>
+                          <div className="min-w-0">
+                            <div
+                              className={`truncate text-xs font-bold sm:text-[13px] ${
+                                task.status === "locked" ? "text-text-secondary" : "text-text-primary"
+                              }`}
+                            >
+                              {task.title}
+                            </div>
+                            <p className="mt-0.5 truncate text-[11px] text-text-muted">
+                              {task.description?.replace(
+                                "Core concepts and invariants for ",
+                                "Core concepts and key takeaways for "
+                              )}
+                            </p>
+                          </div>
+                        </div>
+
+                        <span className="shrink-0 rounded-md border border-border-subtle bg-surface px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-cyan">
+                          {task.type}
+                        </span>
+                      </div>
+                    )
+                  )}
+                </div>
+              )}
 
               {popupNode.status === "locked" ? (
                 <button
@@ -1826,13 +2912,24 @@ function RoadmapContent() {
                   </span>
                 </button>
               ) : (
-                <Link
-                  href={popupNode.workspaceHref}
-                  className="mt-4 flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary text-sm font-bold text-surface-secondary transition-all hover:bg-primary-hover"
+                <button
+                  type="button"
+                  disabled={generatingNodeId === popupNode.id}
+                  onClick={() => handleEnterNodeWorkspace(popupNode)}
+                  className="mt-4 flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-primary text-sm font-bold text-surface-secondary transition-all hover:bg-primary-hover disabled:opacity-60"
                 >
-                  <ArrowRight className="size-4 stroke-[2.5]" />
-                  <span>Enter Workspace</span>
-                </Link>
+                  {generatingNodeId === popupNode.id ? (
+                    <>
+                      <Loader2 className="size-4 animate-spin" />
+                      <span>Generating Tasks...</span>
+                    </>
+                  ) : (
+                    <>
+                      <ArrowRight className="size-4 stroke-[2.5]" />
+                      <span>Enter Workspace</span>
+                    </>
+                  )}
+                </button>
               )}
             </div>
           </div>

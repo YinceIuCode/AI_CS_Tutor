@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import {
+  AlertCircle,
   Check,
   ChevronDown,
   CloudUpload,
@@ -9,10 +10,12 @@ import {
   Loader2,
   Pin,
   Plus,
+  RotateCcw,
   Trash2,
   Zap,
 } from "lucide-react"
-import { type CourseGroup, type RagFile } from "@/components/roadmap/ragTypes"
+import { type CourseGroup, type RagFile, type RagFileRole } from "@/components/roadmap/ragTypes"
+import { getFileProgressDisplay } from "@/services"
 
 export interface RoadmapNodeOption {
   id: string
@@ -24,36 +27,110 @@ export interface RagGroupsSidebarProps {
   activeGroup: CourseGroup | null
   nodeOptions: RoadmapNodeOption[]
   isProcessing: boolean
+  isLoadingGroups?: boolean
   uploadError: string | null
-  onUploadFilesToActiveGroup: (files: FileList | File[]) => void
+  onUploadFilesToActiveGroup: (files: FileList | File[], role?: RagFileRole) => void
   onAddSampleCourses: () => void
   onToggleFileRole: (fileId: string) => void
   onUpdateFilePins: (fileId: string, pinnedNodeIds: string[]) => void
   onDeleteFile: (fileId: string) => void
+  onRetryFile?: (fileId: string) => void
+}
+
+export function FileProgressBar({ file }: { file: RagFile }) {
+  const isInProgress = file.status === "reading" || file.status === "indexing"
+  const isCompleted = file.status === "indexed" || file.status === "cached"
+  const wasInProgressRef = React.useRef(isInProgress)
+  const [phase, setPhase] = React.useState<"hidden" | "active" | "finishing" | "fading">(
+    isInProgress ? "active" : "hidden"
+  )
+
+  React.useEffect(() => {
+    if (isInProgress) {
+      wasInProgressRef.current = true
+      setPhase("active")
+      return
+    }
+    if (wasInProgressRef.current && isCompleted) {
+      wasInProgressRef.current = false
+      setPhase("finishing")
+      const fadeTimer = window.setTimeout(() => setPhase("fading"), 550)
+      const hideTimer = window.setTimeout(() => setPhase("hidden"), 900)
+      return () => {
+        window.clearTimeout(fadeTimer)
+        window.clearTimeout(hideTimer)
+      }
+    }
+    wasInProgressRef.current = false
+    setPhase("hidden")
+  }, [isInProgress, isCompleted])
+
+  if (phase === "hidden") return null
+
+  const progress = getFileProgressDisplay(file)
+  const isQueued = phase === "active" && file.stage === "queued"
+  const widthPercent = phase === "active" ? Math.max(6, progress.percent) : 100
+  const barTone = isQueued
+    ? "bg-[#94A3B8]/50 dark:bg-[#565f89]/60"
+    : phase === "active"
+    ? "bg-gradient-to-r from-[#7aa2f7] via-[#bb9af7] to-[#7aa2f7]"
+    : "bg-emerald-400"
+
+  return (
+    <div
+      className={`overflow-hidden rounded-full bg-[#E2E8F0] dark:bg-[#24283b] transition-all duration-300 ${
+        phase === "fading" ? "h-0 opacity-0" : "h-1.5 opacity-100"
+      }`}
+    >
+      <div
+        className={`relative h-full rounded-full transition-[width] duration-700 ease-out ${barTone}`}
+        style={{ width: `${widthPercent}%` }}
+      >
+        {phase === "active" && !isQueued && (
+          <span className="absolute inset-0 rounded-full bg-white/30 animate-pulse" />
+        )}
+      </div>
+    </div>
+  )
 }
 
 function renderFileStatusBadge(file: RagFile) {
-  if (file.status === "reading") {
-    return (
-      <span className="inline-flex items-center gap-1 font-mono text-[10px] text-[#7aa2f7]">
-        <Loader2 className="size-2.5 animate-spin" />
-        Reading...
-      </span>
-    )
-  }
-  if (file.status === "indexing") {
+  if (file.status === "reading" || file.status === "indexing") {
+    const progress = getFileProgressDisplay(file)
+    if (file.stage === "queued") {
+      return (
+        <span className="inline-flex items-center font-mono text-[10px] text-[#64748B] dark:text-[#787c99]">
+          <span className="truncate">{progress.label}</span>
+        </span>
+      )
+    }
     return (
       <span className="inline-flex items-center gap-1 font-mono text-[10px] text-[#bb9af7]">
-        <Loader2 className="size-2.5 animate-spin" />
-        Indexing (CPU)...
+        <Loader2 className="size-2.5 animate-spin shrink-0" />
+        <span className="truncate">{progress.label}</span>
       </span>
     )
   }
   if (file.status === "cached") {
     return (
-      <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold text-amber-400">
-        <Zap className="size-2.5" />
-        Cached ({file.chunks})
+      <span
+        title="Loaded instantly from existing vectors"
+        className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold text-emerald-400"
+      >
+        <span className="size-1.5 rounded-full bg-emerald-400" />
+        <span>{file.chunks} chunks</span>
+        <span className="inline-flex items-center gap-0.5 text-[#2ac3de] dark:text-[#7dcfff]">
+          <Zap className="size-2.5" />
+          Instant
+        </span>
+      </span>
+    )
+  }
+  if (file.status === "error") {
+    return (
+      <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold text-red-400">
+        <AlertCircle className="size-2.5" />
+        Error
       </span>
     )
   }
@@ -201,15 +278,18 @@ export function RagGroupsSidebar({
   activeGroup,
   nodeOptions,
   isProcessing,
+  isLoadingGroups = false,
   uploadError,
   onUploadFilesToActiveGroup,
   onAddSampleCourses,
   onToggleFileRole,
   onUpdateFilePins,
   onDeleteFile,
+  onRetryFile,
 }: RagGroupsSidebarProps) {
   const fileInputRef = React.useRef<HTMLInputElement>(null)
   const [isDragging, setIsDragging] = React.useState(false)
+  const [uploadRole, setUploadRole] = React.useState<RagFileRole>("lecture")
 
   const files = activeGroup?.files || []
   const hasRoadmap = Boolean(activeGroup?.roadmap && nodeOptions.length > 0)
@@ -223,7 +303,7 @@ export function RagGroupsSidebar({
         accept=".pdf,application/pdf"
         onChange={(e) => {
           if (e.target.files && e.target.files.length > 0) {
-            onUploadFilesToActiveGroup(e.target.files)
+            onUploadFilesToActiveGroup(e.target.files, uploadRole)
           }
           e.target.value = ""
         }}
@@ -241,7 +321,7 @@ export function RagGroupsSidebar({
             e.preventDefault()
             setIsDragging(false)
             if (!isProcessing && e.dataTransfer.files?.length) {
-              onUploadFilesToActiveGroup(e.dataTransfer.files)
+              onUploadFilesToActiveGroup(e.dataTransfer.files, uploadRole)
             }
           }}
           onClick={() => {
@@ -262,9 +342,37 @@ export function RagGroupsSidebar({
               ? `Add PDFs to "${activeGroup.name}"`
               : "Drop Syllabus or Lecture PDFs here"}
           </p>
-          <p className="text-[10.5px] text-[#4B5563] dark:text-[#787c99] mb-2.5">
+          <p className="text-[10.5px] text-[#4B5563] dark:text-[#787c99] mb-2">
             Isolated RAG per Course Group • Multi-file PDF
           </p>
+
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="mb-2 inline-flex items-center rounded-md border border-[#D1D8E3] dark:border-[#292e42] bg-[#FFFFFF]/80 dark:bg-[#1a1b26] p-0.5 font-mono text-[10px]"
+          >
+            <button
+              type="button"
+              onClick={() => setUploadRole("lecture")}
+              className={`cursor-pointer rounded px-2 py-0.5 font-semibold transition-colors ${
+                uploadRole === "lecture"
+                  ? "bg-[#4F46E5] text-white dark:bg-[#7aa2f7] dark:text-[#16161e]"
+                  : "text-[#4B5563] dark:text-[#787c99] hover:text-[#111827] dark:hover:text-white"
+              }`}
+            >
+              Lecture
+            </button>
+            <button
+              type="button"
+              onClick={() => setUploadRole("syllabus")}
+              className={`cursor-pointer rounded px-2 py-0.5 font-semibold transition-colors ${
+                uploadRole === "syllabus"
+                  ? "bg-[#7C3AED] text-white dark:bg-[#bb9af7] dark:text-[#16161e]"
+                  : "text-[#4B5563] dark:text-[#787c99] hover:text-[#111827] dark:hover:text-white"
+              }`}
+            >
+              Syllabus
+            </button>
+          </div>
 
           <div className="flex items-center justify-center gap-2">
             <button
@@ -312,7 +420,22 @@ export function RagGroupsSidebar({
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto space-y-2.5 pr-1 custom-description-scrollbar">
-        {files.length === 0 ? (
+        {isLoadingGroups ? (
+          <div className="space-y-2.5">
+            {[0, 1].map((idx) => (
+              <div
+                key={idx}
+                className="animate-pulse rounded-xl border border-[#D1D8E3] dark:border-[#292e42] bg-[#FFFFFF] dark:bg-[#16161e]/85 p-3 space-y-2"
+              >
+                <div className="flex items-center gap-2">
+                  <div className="size-4 rounded bg-[#E2E8F0] dark:bg-[#24283b]" />
+                  <div className="h-3 w-3/4 rounded bg-[#E2E8F0] dark:bg-[#24283b]" />
+                </div>
+                <div className="h-2 w-1/2 rounded bg-[#E2E8F0] dark:bg-[#24283b]" />
+              </div>
+            ))}
+          </div>
+        ) : files.length === 0 ? (
           <div className="rounded-xl border border-dashed border-[#D1D8E3] dark:border-[#292e42] bg-[#FFFFFF]/60 dark:bg-[#16161e]/40 p-5 text-center">
             <p className="text-xs font-semibold text-[#111827] dark:text-[#c0caf5]">
               {activeGroup ? `No PDFs in ${activeGroup.name}` : "No active course sources"}
@@ -346,7 +469,7 @@ export function RagGroupsSidebar({
                         {file.name}
                       </span>
                       <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[10px] text-[#4B5563] dark:text-[#565f89]">
-                        <span>{file.sizeLabel}</span>
+                        <span className="shrink-0">{file.sizeLabel}</span>
                         <span>•</span>
                         {renderFileStatusBadge(file)}
                       </div>
@@ -377,6 +500,26 @@ export function RagGroupsSidebar({
                     </button>
                   </div>
                 </div>
+
+                <FileProgressBar file={file} />
+
+                {file.status === "error" && (
+                  <div className="flex items-center justify-between gap-2 rounded-md border border-red-500/25 bg-red-500/10 px-2 py-1">
+                    <span className="truncate font-mono text-[10px] text-red-400" title={file.errorMessage || "Indexing failed"}>
+                      {file.errorMessage || "Embedding failed (check Ollama)."}
+                    </span>
+                    {onRetryFile && (
+                      <button
+                        type="button"
+                        onClick={() => onRetryFile(file.id)}
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded bg-red-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-red-300 hover:bg-red-500/30 transition-colors"
+                      >
+                        <RotateCcw className="size-2.5" />
+                        Retry
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 {hasRoadmap && (
                   <NodeScopeMultiSelect

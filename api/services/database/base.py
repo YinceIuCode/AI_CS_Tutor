@@ -16,7 +16,13 @@ ADMIN_TABLE_COLUMNS: dict[str, set[str]] = {
     "users": {"id", "email", "full_name", "role", "account_type", "created_at", "updated_at"},
     "knowledge_documents": {
         "id",
+        "group_id",
+        "user_id",
         "name",
+        "role",
+        "pinned_node_ids",
+        "file_hash",
+        "page_count",
         "file_url",
         "file_size",
         "status",
@@ -157,6 +163,17 @@ class _BaseDatabase:
             if _is_duplicate_error(exc):
                 raise DuplicateRecordError(f"Duplicate record in {operation_name}: {exc}") from exc
             raise DatabaseQueryError(f"Database query failed in {operation_name}: {exc}") from exc
+
+    def _rpc(
+        self,
+        operation_name: str,
+        fn_name: str,
+        params: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        return self._execute_query(
+            operation_name,
+            lambda client: client.rpc(fn_name, params),
+        )
 
     def _get_one(
         self,

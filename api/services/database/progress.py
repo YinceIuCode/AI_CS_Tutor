@@ -26,13 +26,13 @@ def _normalize_hints_map(raw_hints: Any) -> dict[str, int]:
 
 
 def _default_progress_payload(user_id: str) -> dict[str, Any]:
-    """Return a clean default `user_progress` row payload for a user."""
     return {
         "user_id": user_id,
         "completed_tasks": {},
         "quiz_answers": {},
         "code_drafts": {},
         "hints_remaining": {"default": _DEFAULT_HINT_QUOTA},
+        "roadmap_flow_state": {},
     }
 
 
@@ -49,14 +49,20 @@ class Progress(_BaseDatabase):
 
     @_ClassOrInstanceMethod
     def upsert_user_progress(self, progress_data: dict[str, Any]) -> bool:
-        """
-        Cập nhật hoặc chèn mới tiến độ học tập của sinh viên (Upsert dựa trên `user_id`).
-        Chuẩn hóa `hints_remaining` từ int (nếu caller cũ truyền số nguyên) sang `{"default": n}`.
-        """
         payload = dict(progress_data)
         hints = payload.get("hints_remaining")
         if isinstance(hints, int) and not isinstance(hints, bool):
             payload["hints_remaining"] = {"default": hints}
+
+        for col in (
+            "roadmap_flow_state",
+            "completed_tasks",
+            "quiz_answers",
+            "code_drafts",
+            "hints_remaining",
+        ):
+            if payload.get(col) is None:
+                payload[col] = {}
 
         return self._upsert_one(
             "upsert_user_progress",
@@ -133,6 +139,33 @@ class Progress(_BaseDatabase):
         return self._delete_one(
             "delete_user_progress_by_user_id",
             lambda client: client.table("user_progress").delete().eq("user_id", user_id),
+        )
+
+    @_ClassOrInstanceMethod
+    def clear_user_progress_for_group(self, user_id: str, group_id: str) -> bool:
+        if not user_id or not group_id:
+            return False
+        prefix = f"{str(group_id)[:8]}_"
+        progress = self.get_user_progress(user_id)
+        if not progress:
+            return True
+
+        def _strip_prefix(raw_map: Any) -> dict[str, Any]:
+            if not isinstance(raw_map, dict):
+                return {}
+            return {k: v for k, v in raw_map.items() if not str(k).startswith(prefix)}
+
+        updated_fields = {
+            "completed_tasks": _strip_prefix(progress.get("completed_tasks")),
+            "quiz_answers": _strip_prefix(progress.get("quiz_answers")),
+            "code_drafts": _strip_prefix(progress.get("code_drafts")),
+            "hints_remaining": _strip_prefix(progress.get("hints_remaining")),
+        }
+        return self._update_one(
+            "clear_user_progress_for_group",
+            lambda client: client.table("user_progress")
+            .update(updated_fields)
+            .eq("user_id", user_id),
         )
 
     @_ClassOrInstanceMethod

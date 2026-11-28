@@ -10,6 +10,7 @@ from modules.lecture.roadmap_generator import (
     generate_roadmap_skeleton,
 )
 from services.database import DatabaseService
+from services.rag.roadmap_pipeline import prefetch_unlocked_nodes_for_user
 
 router = APIRouter(prefix="/api", tags=["Roadmap & Lectures"])
 
@@ -50,7 +51,8 @@ def generate_module_detail_tier2(module_id: str, request: ModuleDetailGenerateRe
     if not request.forceRegenerate:
         existing_rows = DatabaseService.get_tasks_by_node_id(module_id)
         by_type = {row.get("task_type"): row for row in existing_rows if row.get("task_type")}
-        if {"theory", "quiz", "coding"}.issubset(by_type.keys()):
+        if {"theory", "quiz"}.issubset(by_type.keys()):
+            ordered_types = [t for t in ("theory", "quiz", "coding") if t in by_type]
             cached_tasks = {
                 t_type: {
                     "id": by_type[t_type]["id"],
@@ -58,7 +60,7 @@ def generate_module_detail_tier2(module_id: str, request: ModuleDetailGenerateRe
                     "title": by_type[t_type].get("title", ""),
                     **(by_type[t_type].get("content") or {}),
                 }
-                for t_type in ("theory", "quiz", "coding")
+                for t_type in ordered_types
             }
             return success_response(
                 {
@@ -133,7 +135,7 @@ def get_roadmap(document_id: Optional[str] = None):
             "description": n.get("description", ""),
             "complexity": n.get("target_complexity") or n.get("complexity", "O(N)"),
             "prerequisites": n.get("prerequisites", []),
-            "totalTasks": len(node_tasks) or 3,
+            "totalTasks": len(node_tasks),
             "completedTasks": 0,
             "progress": 0,
             "status": "locked",
@@ -152,17 +154,9 @@ def get_roadmap(document_id: Optional[str] = None):
     }
     return success_response(payload)
 
-@router.get("/tasks/{task_id}")
-def get_task_detail(task_id: str):
-    task = DatabaseService.get_task_by_id(task_id)
-    if not task:
-        return error_response(f"Task '{task_id}' không tồn tại.", status_code=status.HTTP_404_NOT_FOUND)
-
-    content = copy.deepcopy(task.get("content", {}))
-
-    # CRUCIAL SECURITY FILTERING:
-    # 1. If Quiz: Strip 'isCorrect' and 'explanation' from both single & multi-question quizzes
-    if task.get("task_type") == "quiz":
+def _sanitize_task_content(task_type: str, raw_content: Any) -> dict[str, Any]:
+    content = copy.deepcopy(raw_content) if isinstance(raw_content, dict) else {}
+    if task_type == "quiz":
         if "options" in content and isinstance(content["options"], list):
             for opt in content["options"]:
                 if isinstance(opt, dict):
@@ -177,24 +171,95 @@ def get_task_detail(task_id: str):
                             if isinstance(opt, dict):
                                 opt.pop("isCorrect", None)
         content.pop("explanation", None)
-
-    # 2. If Coding: Hide hidden test cases from public endpoint
-    elif task.get("task_type") == "coding":
+    elif task_type == "coding":
         if "testCases" in content and isinstance(content["testCases"], list):
             content["testCases"] = [
                 tc for tc in content["testCases"]
                 if tc.get("isPublic", True)
             ]
+    return content
 
-    dto = TaskDetailDTO(
-        id=task["id"],
-        nodeId=task.get("node_id"),
-        title=task.get("title") or "",
-        type=task.get("task_type") or "theory",
-        description=task.get("description") or content.get("description"),
-        **content,
+
+@router.get("/roadmap/nodes/{node_id}")
+def get_roadmap_node_detail(
+    node_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    node = DatabaseService.get_roadmap_node_by_id(node_id)
+    if not node:
+        return error_response(
+            f"Roadmap node '{node_id}' không tồn tại.",
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+
+    group_id = node.get("group_id")
+    if group_id and current_user.get("role") not in ("admin", "tutor"):
+        group = DatabaseService.get_group_by_id(str(group_id))
+        if group and str(group.get("user_id")) != str(current_user["id"]):
+            return error_response(
+                "Access denied. You do not own this course group.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+    raw_tasks = DatabaseService.get_tasks_by_node_id(node_id)
+    formatted_tasks = []
+    for idx, t in enumerate(raw_tasks):
+        t_type = str(t.get("task_type") or "theory")
+        sanitized = _sanitize_task_content(t_type, t.get("content"))
+        formatted_tasks.append(
+            {
+                **sanitized,
+                "id": t["id"],
+                "nodeId": t.get("node_id") or node_id,
+                "title": t.get("title") or sanitized.get("title") or f"Task {idx + 1}",
+                "description": t.get("description") or sanitized.get("description") or "",
+                "type": t_type,
+                "status": "current" if idx == 0 else "locked",
+            }
+        )
+
+    complexity = node.get("target_complexity") or node.get("complexity") or ""
+    return success_response(
+        {
+            "id": node["id"],
+            "groupId": node.get("group_id"),
+            "shortCode": node.get("short_code") or "01",
+            "label": node.get("label") or node_id,
+            "description": node.get("description") or "",
+            "complexity": complexity,
+            "target_complexity": complexity,
+            "prerequisites": node.get("prerequisites") if isinstance(node.get("prerequisites"), list) else [],
+            "groundingStatus": node.get("grounding_status") or "ungrounded",
+            "totalTasks": len(formatted_tasks),
+            "completedTasks": 0,
+            "progress": 0,
+            "status": "current",
+            "tasks": formatted_tasks,
+            "socraticProfile": node.get("socratic_profile") or {},
+        }
     )
+
+
+@router.get("/tasks/{task_id}")
+def get_task_detail(task_id: str):
+    task = DatabaseService.get_task_by_id(task_id)
+    if not task:
+        return error_response(f"Task '{task_id}' không tồn tại.", status_code=status.HTTP_404_NOT_FOUND)
+
+    t_type = str(task.get("task_type") or "theory")
+    content = _sanitize_task_content(t_type, task.get("content"))
+
+    merged_payload = {
+        **content,
+        "id": task["id"],
+        "nodeId": task.get("node_id"),
+        "title": task.get("title") or content.get("title") or "",
+        "type": t_type,
+        "description": task.get("description") or content.get("description"),
+    }
+    dto = TaskDetailDTO(**merged_payload)
     return success_response(dto)
+
 
 @router.post("/quiz/evaluate")
 def evaluate_quiz(request: QuizEvaluateRequest):
@@ -202,23 +267,31 @@ def evaluate_quiz(request: QuizEvaluateRequest):
     if not task:
         return error_response("Task không tồn tại.", status_code=status.HTTP_404_NOT_FOUND)
 
-    content = task.get("content", {})
-    options = content.get("options", [])
-    correct_opt = None
-    explanation = content.get("explanation", "Đáp án chính xác!")
+    content = task.get("content") if isinstance(task.get("content"), dict) else {}
+    questions = content.get("questions") if isinstance(content.get("questions"), list) else []
+    target_q: dict[str, Any] = content
+    if questions:
+        q_idx = request.questionIndex if request.questionIndex is not None else 0
+        if 0 <= q_idx < len(questions) and isinstance(questions[q_idx], dict):
+            target_q = questions[q_idx]
 
-    for opt in options:
-        if isinstance(opt, dict) and opt.get("isCorrect") is True:
-            correct_opt = opt.get("id")
-            break
+    options = target_q.get("options") if isinstance(target_q.get("options"), list) else []
+    correct_opt = target_q.get("correctOption")
+    explanation = target_q.get("explanation") or content.get("explanation") or "Đáp án chính xác!"
 
-    is_correct = (request.selectedOption == correct_opt)
+    if not correct_opt:
+        for opt in options:
+            if isinstance(opt, dict) and opt.get("isCorrect") is True:
+                correct_opt = opt.get("id")
+                break
+
+    is_correct = str(request.selectedOption).strip().upper() == str(correct_opt or "").strip().upper()
 
     result = {
         "isCorrect": is_correct,
         "selectedOption": request.selectedOption,
         "correctOption": correct_opt if is_correct else None,
-        "explanation": explanation if is_correct else "Chưa chính xác. Hãy xem xét lại định nghĩa và cấu trúc dữ liệu."
+        "explanation": explanation if is_correct else "Chưa chính xác. Hãy xem lại lý thuyết và trích dẫn từ slide bài giảng.",
     }
     return success_response(result)
 
@@ -262,11 +335,13 @@ def update_user_progress(user_id: str, payload: Dict[str, Any], current_user: di
 
     progress_data = {
         "user_id": user_id,
-        "completed_tasks": payload.get("completedTasks", {}),
-        "quiz_answers": payload.get("quizAnswers", {}),
-        "code_drafts": payload.get("codeDrafts", {}),
-        "hints_remaining": hints,
-        "roadmap_flow_state": payload.get("roadmapFlowState"),
+        "completed_tasks": payload.get("completedTasks") if payload.get("completedTasks") is not None else {},
+        "quiz_answers": payload.get("quizAnswers") if payload.get("quizAnswers") is not None else {},
+        "code_drafts": payload.get("codeDrafts") if payload.get("codeDrafts") is not None else {},
+        "hints_remaining": hints if hints is not None else {},
+        "roadmap_flow_state": payload.get("roadmapFlowState") if payload.get("roadmapFlowState") is not None else {},
     }
     synced = DatabaseService.upsert_user_progress(progress_data)
+    if synced and isinstance(progress_data.get("completed_tasks"), dict) and progress_data["completed_tasks"]:
+        prefetch_unlocked_nodes_for_user(user_id, progress_data["completed_tasks"])
     return success_response({"status": "synced" if synced else "skipped", "userId": user_id})

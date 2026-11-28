@@ -23,6 +23,59 @@ class Roadmap(_BaseDatabase):
         return self._get_many("get_roadmap_nodes", _build_query)
 
     @_ClassOrInstanceMethod
+    def get_roadmap_nodes_by_group(self, group_id: str) -> list[dict[str, Any]]:
+        nodes = self._get_many(
+            "get_roadmap_nodes_by_group",
+            lambda client: client.table("roadmap_nodes")
+            .select("*")
+            .eq("group_id", group_id)
+            .order("sequence_order"),
+        )
+        if not nodes:
+            return []
+
+        node_ids = [str(n["id"]) for n in nodes if n.get("id")]
+        tasks = self.get_tasks_by_node_ids(node_ids, include_content=False)
+        tasks_by_node: dict[str, list[dict[str, Any]]] = {}
+        for task in tasks:
+            nid = str(task.get("node_id") or "")
+            if nid:
+                tasks_by_node.setdefault(nid, []).append(task)
+
+        return [
+            {**node, "tasks": tasks_by_node.get(str(node.get("id")), [])}
+            for node in nodes
+        ]
+
+    @_ClassOrInstanceMethod
+    def delete_roadmap_nodes_by_group(self, group_id: str) -> bool:
+        return self._delete_one(
+            "delete_roadmap_nodes_by_group",
+            lambda client: client.table("roadmap_nodes")
+            .delete()
+            .eq("group_id", group_id),
+        )
+
+    @_ClassOrInstanceMethod
+    def bulk_update_nodes_grounding(
+        self,
+        group_id: str,
+        status_by_node_id: dict[str, str],
+    ) -> int:
+        updated = 0
+        for node_id, grounding_status in status_by_node_id.items():
+            ok = self._update_one(
+                "bulk_update_nodes_grounding",
+                lambda client, nid=node_id, st=grounding_status: client.table("roadmap_nodes")
+                .update({"grounding_status": st})
+                .eq("id", nid)
+                .eq("group_id", group_id),
+            )
+            if ok:
+                updated += 1
+        return updated
+
+    @_ClassOrInstanceMethod
     def get_roadmap_node_by_id(self, node_id: str) -> dict[str, Any] | None:
         """
         Lấy thông tin chi tiết 1 node (bao gồm `socratic_profile`, `prerequisites`)

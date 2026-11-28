@@ -7,6 +7,7 @@ from modules.authenticate.logout import router as logout_router
 from modules.judge.evaluate import router as judge_router
 from modules.lecture.roadmap import router as roadmap_router
 from modules.lecture.ocr import router as ocr_router
+from modules.lecture.groups import router as groups_router
 from modules.tutor import router as tutor_router
 from modules.admin import router as admin_router
 
@@ -32,6 +33,7 @@ app.include_router(logout_router)
 app.include_router(roadmap_router)
 app.include_router(judge_router)
 app.include_router(ocr_router)
+app.include_router(groups_router)
 app.include_router(tutor_router)
 app.include_router(admin_router)
 

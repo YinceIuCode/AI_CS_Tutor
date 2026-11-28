@@ -19,6 +19,7 @@ import {
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { getSocraticTutorProfile } from "@/mocks/socraticTutorData"
+import { TheoryInlineText } from "@/components/workspace/TheoryMarkdownView"
 
 export interface SocraticTutorPanelProps {
   className?: string
@@ -298,13 +299,15 @@ export function SocraticTutorPanel({
           </div>
 
           <p className="text-xs leading-relaxed text-[#111827] dark:text-slate-300">
-            {primaryGuidance.paragraph1}
+            <TheoryInlineText text={String(primaryGuidance.paragraph1 || "")} />
           </p>
 
           {primaryGuidance.paragraph2 && (
             <div className="mt-2 flex items-start gap-2 rounded-lg border border-[#C7D2FE] bg-[#EEF2FF] p-2.5 text-[11px] leading-relaxed text-[#3730A3] dark:border-slate-800 dark:bg-[#121520] dark:text-cyan-300">
               <CornerDownRight className="mt-0.5 size-3.5 shrink-0 text-[#4F46E5] dark:text-indigo-400" />
-              <span>{primaryGuidance.paragraph2}</span>
+              <span>
+                <TheoryInlineText text={String(primaryGuidance.paragraph2)} />
+              </span>
             </div>
           )}
         </div>
@@ -361,7 +364,7 @@ export function SocraticTutorPanel({
                 {activeTierObj.title}
               </div>
               <p className="text-[11.5px] leading-relaxed text-[#111827] dark:text-slate-300 pt-0.5">
-                {activeTierObj.content}
+                <TheoryInlineText text={String(activeTierObj.content || "")} />
               </p>
             </div>
           )}

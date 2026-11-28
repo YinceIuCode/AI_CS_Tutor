@@ -15,6 +15,17 @@ if ENV_PATH.exists():
             os.environ.setdefault(key.strip(), val.strip().strip("'\""))
 
 
+def _parse_bool(raw: str | None, default: bool = False) -> bool:
+    if raw is None:
+        return default
+    val = raw.strip().lower()
+    if val in ("1", "true", "yes", "on"):
+        return True
+    if val in ("0", "false", "no", "off"):
+        return False
+    return default
+
+
 class Settings(BaseModel):
     supabase_url: str = os.getenv("SUPABASE_URL", "").strip()
     supabase_key: str = os.getenv("SUPABASE_KEY", "").strip()
@@ -31,7 +42,20 @@ class Settings(BaseModel):
     llm_base_url: str = os.getenv("LLM_BASE_URL", "http://localhost:11434/v1").strip()
     llm_api_key: str = os.getenv("LLM_API_KEY", "ollama").strip()
     llm_model: str = os.getenv("LLM_MODEL", "qwen2.5-coder:7b").strip()
+    use_external_llm: bool = _parse_bool(os.getenv("USE_EXTERNAL_LLM"), False)
+    external_llm_base_url: str = os.getenv("EXTERNAL_LLM_BASE_URL", "").strip()
+    external_llm_api_key: str = os.getenv("EXTERNAL_LLM_API_KEY", "").strip()
+    external_llm_model: str = os.getenv("EXTERNAL_LLM_MODEL", "").strip()
+    external_llm_fallback_to_ollama: bool = _parse_bool(
+        os.getenv("EXTERNAL_LLM_FALLBACK_TO_OLLAMA"), True
+    )
+    external_llm_timeout: float = float(os.getenv("EXTERNAL_LLM_TIMEOUT", "180").strip() or "180")
     embedding_model: str = os.getenv("EMBEDDING_MODEL", "bge-m3").strip()
+    embedding_num_gpu: int | None = (
+        int(os.getenv("EMBEDDING_NUM_GPU", "").strip())
+        if os.getenv("EMBEDDING_NUM_GPU", "").strip().lstrip("-").isdigit()
+        else None
+    )
     allowed_origins: str = os.getenv(
         "ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"
     )
@@ -65,7 +89,14 @@ GEMINI_API_KEY = settings.gemini_api_key or settings.gemini_key
 LLM_BASE_URL = settings.llm_base_url
 LLM_API_KEY = settings.llm_api_key
 LLM_MODEL = settings.llm_model
+USE_EXTERNAL_LLM = settings.use_external_llm
+EXTERNAL_LLM_BASE_URL = settings.external_llm_base_url
+EXTERNAL_LLM_API_KEY = settings.external_llm_api_key
+EXTERNAL_LLM_MODEL = settings.external_llm_model
+EXTERNAL_LLM_FALLBACK_TO_OLLAMA = settings.external_llm_fallback_to_ollama
+EXTERNAL_LLM_TIMEOUT = settings.external_llm_timeout
 EMBEDDING_MODEL = settings.embedding_model
+EMBEDDING_NUM_GPU = settings.embedding_num_gpu
 
 ALLOWED_ORIGINS = [
     origin.strip()

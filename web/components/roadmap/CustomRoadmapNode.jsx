@@ -8,7 +8,18 @@ function CustomRoadmapNode({ data }) {
   const status = data?.status || "locked"
   const isSelected = Boolean(data?.isSelected)
   const completedTasks = data?.completedTasks ?? 0
-  const totalTasks = data?.totalTasks ?? 3
+  const totalTasks = Array.isArray(data?.tasks)
+    ? data.tasks.length
+    : (data?.totalTasks ?? 0)
+  const isPrefetching = Boolean(data?.isPrefetching) && totalTasks === 0
+  const taskCountLabel =
+    totalTasks > 0
+      ? `${completedTasks}/${totalTasks}`
+      : isPrefetching
+      ? "Preparing..."
+      : status === "locked"
+      ? "—"
+      : "Ready"
   const progress =
     data?.progress ??
     (totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0)
@@ -17,6 +28,8 @@ function CustomRoadmapNode({ data }) {
   const matchedFileCount = data?.matchedFileCount ?? 0
   const hasUpdateAvailable = groundingStatus === "update_available"
   const isUngrounded = groundingStatus === "ungrounded"
+  const highlightMode = data?.highlightMode || null
+  const dimLocked = Boolean(data?.dimLocked)
 
   // Delayed Hover Preview state (450ms delay)
   const [showHoverPreview, setShowHoverPreview] = React.useState(false)
@@ -110,8 +123,12 @@ function CustomRoadmapNode({ data }) {
     <div
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
-      className={`group relative flex w-[184px] cursor-pointer flex-col items-center select-none transition-opacity ${
-        status === "locked" ? "opacity-85" : "opacity-100"
+      className={`group relative flex w-[184px] cursor-pointer flex-col items-center select-none transition-opacity duration-300 ${
+        status === "locked"
+          ? dimLocked
+            ? "opacity-55 hover:opacity-85"
+            : "opacity-80 hover:opacity-95"
+          : "opacity-100"
       }`}
     >
       {/* ==================== HOVER PREVIEW CARD (450ms DELAY, COMPACT SUMMARY ONLY) ==================== */}
@@ -140,7 +157,7 @@ function CustomRoadmapNode({ data }) {
                 <span className="font-medium text-text-secondary">
                   Tasks:{" "}
                   <strong className="font-mono text-text-primary tabular-nums">
-                    {completedTasks}/{totalTasks}
+                    {taskCountLabel}
                   </strong>
                 </span>
                 <span className={`font-mono font-bold tabular-nums ${complexityColor}`}>
@@ -235,7 +252,9 @@ function CustomRoadmapNode({ data }) {
         </svg>
 
         <div
-          className={`relative z-10 flex size-[56px] items-center justify-center rounded-full transition-transform duration-200 group-hover:scale-105 ${coreStyle}`}
+          className={`relative z-10 flex size-[56px] items-center justify-center rounded-full transition-transform duration-200 group-hover:scale-105 ${coreStyle} ${
+            highlightMode === "pulse" ? "roadmap-node-pulse" : ""
+          }`}
         >
           {status === "completed" && (
             <Check className="size-6 text-[#34d399]" strokeWidth={2.5} />
@@ -251,7 +270,15 @@ function CustomRoadmapNode({ data }) {
         </div>
       </div>
 
-      <div className="relative z-10 mt-2 flex flex-col items-center rounded-lg border border-[#D1D8E3] dark:border-[#3b4261] bg-white dark:bg-[#1f2335] px-3 py-2 text-center shadow-sm dark:shadow-lg transition-colors w-[184px]">
+      <div
+        className={`relative z-10 mt-2 flex flex-col items-center rounded-lg border border-[#D1D8E3] dark:border-[#3b4261] bg-white dark:bg-[#1f2335] px-3 py-2 text-center shadow-sm dark:shadow-lg transition-colors w-[184px] ${
+          highlightMode === "pulse"
+            ? "roadmap-node-pulse"
+            : highlightMode === "return"
+            ? "roadmap-node-return-highlight"
+            : ""
+        }`}
+      >
         {hasUpdateAvailable && (
           <span
             title="New document available"
@@ -271,8 +298,14 @@ function CustomRoadmapNode({ data }) {
             {data?.target_complexity || data?.complexity || "O(N)"}
           </span>
           <span className="shrink-0 text-text-muted opacity-50">•</span>
-          <span className="shrink-0 rounded bg-[#E4E9F2] dark:bg-[#292e42] px-1.5 py-0.5 text-[10px] font-mono font-semibold text-[#4F46E5] dark:text-[#c0caf5]">
-            {completedTasks}/{totalTasks}
+          <span
+            className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-mono font-semibold ${
+              isPrefetching
+                ? "bg-[#bb9af7]/15 text-[#7c3aed] dark:bg-[#bb9af7]/20 dark:text-[#bb9af7] animate-pulse"
+                : "bg-[#E4E9F2] dark:bg-[#292e42] text-[#4F46E5] dark:text-[#c0caf5]"
+            }`}
+          >
+            {taskCountLabel}
           </span>
         </div>
 

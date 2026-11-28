@@ -16,6 +16,7 @@ import {
   Terminal,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { TheoryInlineText } from "@/components/workspace/TheoryMarkdownView"
 
 export interface ProblemExample {
   input: string
@@ -48,21 +49,7 @@ export interface ProblemDescriptionPanelProps {
  */
 function renderFormattedInlineText(text: string) {
   if (!text || typeof text !== "string") return null
-  const parts = text.split(/(`[^`]+`)/g)
-  return parts.map((part, index) => {
-    if (part.startsWith("`") && part.endsWith("`")) {
-      const code = part.slice(1, -1)
-      return (
-        <code
-          key={index}
-          className="rounded-md border border-border-subtle bg-surface px-1.5 py-0.5 font-mono text-[11px] font-semibold text-cyan selection:bg-cyan/20"
-        >
-          {code}
-        </code>
-      )
-    }
-    return <span key={index}>{part}</span>
-  })
+  return <TheoryInlineText text={text} />
 }
 
 /**
