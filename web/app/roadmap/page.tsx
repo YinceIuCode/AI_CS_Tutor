@@ -4,19 +4,15 @@ import * as React from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams, usePathname } from "next/navigation"
 import {
-  AlertTriangle,
   ArrowRight,
   BarChart2,
-  Check,
   CheckCircle2,
   CloudUpload,
   Database,
   FileText,
-  GitBranch,
   Loader2,
   Lock,
   Plus,
-  RefreshCw,
   RotateCcw,
   Search,
   Sparkles,
@@ -24,6 +20,7 @@ import {
   X,
 } from "lucide-react"
 import RoadmapCanvas from "@/components/roadmap/RoadmapCanvas"
+import { NodeInspectorPanel } from "@/components/roadmap/NodeInspectorPanel"
 import { CourseGroupSwitcher } from "@/components/roadmap/CourseGroupSwitcher"
 import { FileProgressBar, RagGroupsSidebar } from "@/components/roadmap/RagGroupsSidebar"
 import {
@@ -46,7 +43,6 @@ import { ThemeToggleButton } from "@/components/theme-toggle-button"
 import { useAuth, useUserProgress } from "@/hooks"
 import {
   clearWorkspaceCacheForGroup,
-  consumeRoadmapTransitionIntent,
   getRoadmapCache,
   invalidateRoadmapCache,
   setCachedActiveGroupId,
@@ -104,29 +100,6 @@ const PIPELINE_STEPS: {
   { id: "grounding", label: "Grounding nodes with RAG chunks" },
   { id: "preparing_first_node", label: "Preparing Lesson 01" },
 ]
-
-const NODE_TASK_PIPELINE_STEPS: {
-  id: Exclude<NodeTaskStreamStage, "done" | "error">
-  label: string
-}[] = [
-  { id: "retrieving", label: "Retrieving slide context (RAG)" },
-  { id: "generating", label: "Synthesizing lesson & quiz" },
-  { id: "saving", label: "Preparing Workspace" },
-]
-
-type RoadmapCameraDirective =
-  | { id: number; kind: "first_reveal"; nodeId: string }
-  | {
-      id: number
-      kind: "completed"
-      fromNodeId: string
-      nextNodeId: string | null
-      isCourseMastered: boolean
-      unlockedChildIds: string[]
-    }
-  | { id: number; kind: "return"; nodeId: string }
-  | { id: number; kind: "smart_resume"; nodeId: string }
-  | { id: number; kind: "pan_to"; nodeId: string }
 
 function RoadmapContent() {
   const router = useRouter()
@@ -187,8 +160,6 @@ function RoadmapContent() {
 
   const [updatedNodesByGroup, setUpdatedNodesByGroup] = React.useState<Record<string, string[]>>({})
   const [selectedNodeId, setSelectedNodeId] = React.useState<string | null>(null)
-  const [ungroundedModalNodeId, setUngroundedModalNodeId] = React.useState<string | null>(null)
-  const [showExistingLinkList, setShowExistingLinkList] = React.useState(false)
   const [selectedResumeNodeId, setSelectedResumeNodeId] = React.useState<string | null>(null)
   const [rightSidebarTab, setRightSidebarTab] = React.useState<"progress" | "rag">(() => {
     const cachedActiveId = initialCache?.activeGroupId || initialCache?.groups?.[0]?.id || null
@@ -201,14 +172,6 @@ function RoadmapContent() {
     () => urlFilter || "in_progress"
   )
   const [refreshToast, setRefreshToast] = React.useState<string | null>(null)
-  const [cameraDirective, setCameraDirective] = React.useState<RoadmapCameraDirective | null>(null)
-  const [dimLockedNodes, setDimLockedNodes] = React.useState<boolean>(false)
-  const cameraDirectedGroupRef = React.useRef<string | null>(null)
-  const directiveNonceRef = React.useRef<number>(1)
-  const nextDirectiveId = React.useCallback(() => {
-    directiveNonceRef.current += 1
-    return directiveNonceRef.current
-  }, [])
 
   React.useEffect(() => {
     if (!isInitializing && !isAuthenticated) {
@@ -696,19 +659,38 @@ function RoadmapContent() {
     )
   }, [mergedActiveNodes, selectedResumeNodeId, inProgressNodes])
 
-  const popupNode = React.useMemo(() => {
+  const inspectedNode = React.useMemo(() => {
     if (!isGeneratedReady || !selectedNodeId || !groundedNodes.length) return null
     const base = getRoadmapNodeById(groundedNodes, selectedNodeId)
     const enriched = groundedNodes.find((n: any) => n.id === selectedNodeId)
     return base ? { ...base, ...enriched } : null
   }, [isGeneratedReady, selectedNodeId, groundedNodes])
 
-  const ungroundedModalNode = React.useMemo(() => {
-    if (!isGeneratedReady || !ungroundedModalNodeId || !groundedNodes.length) return null
-    const base = getRoadmapNodeById(groundedNodes, ungroundedModalNodeId)
-    const enriched = groundedNodes.find((n: any) => n.id === ungroundedModalNodeId)
-    return base ? { ...base, ...enriched } : null
-  }, [isGeneratedReady, ungroundedModalNodeId, groundedNodes])
+  const inspectedPrerequisiteNodes = React.useMemo(() => {
+    if (!inspectedNode || !Array.isArray(inspectedNode.prerequisites)) return []
+    return inspectedNode.prerequisites
+      .map((prereqId: string) => groundedNodes.find((n: any) => n.id === prereqId))
+      .filter(Boolean)
+      .map((n: any) => ({
+        id: n.id,
+        shortCode: n.shortCode,
+        label: n.label,
+        status: n.status,
+      }))
+  }, [inspectedNode, groundedNodes])
+
+  const inspectedMatchedFileNames = React.useMemo(() => {
+    if (!inspectedNode || !activeGroup) return []
+    return activeGroup.files
+      .filter((f) => matchLectureFileToNode(f, inspectedNode))
+      .map((f) => f.name)
+  }, [inspectedNode, activeGroup])
+
+  const inspectedNeedsLazyGen = Boolean(
+    inspectedNode &&
+      isUuid(activeGroup?.id) &&
+      (!Array.isArray(inspectedNode.tasks) || inspectedNode.tasks.length < 2)
+  )
 
   const hasPrefetchingNodes = React.useMemo(() => {
     const nodes = activeGroup?.roadmap?.nodes
@@ -751,92 +733,28 @@ function RoadmapContent() {
 
   const handleSelectGroup = React.useCallback(
     (groupId: string) => {
-      cameraDirectedGroupRef.current = null
       setActiveGroupId(groupId)
       setCachedActiveGroupId(currentUser?.id, groupId)
       setSelectedNodeId(null)
-      setUngroundedModalNodeId(null)
       setUploadError(null)
     },
     [currentUser?.id]
   )
 
+  const handleDeselectNode = React.useCallback(() => {
+    setSelectedNodeId(null)
+  }, [])
+
   React.useEffect(() => {
-    if (!isGeneratedReady || !groundedNodes.length || !activeGroupId) return
-    if (cameraDirectedGroupRef.current === activeGroupId) return
-    cameraDirectedGroupRef.current = activeGroupId
-
-    const intent = consumeRoadmapTransitionIntent(activeGroupId)
-
-    if (
-      intent?.type === "completed" &&
-      groundedNodes.some((n: any) => n.id === intent.fromNodeId)
-    ) {
-      const isCourseMastered = groundedNodes.every((n: any) => n.status === "completed")
-      const unlockedChildren = groundedNodes.filter(
-        (n: any) =>
-          Array.isArray(n.prerequisites) &&
-          n.prerequisites.includes(intent.fromNodeId) &&
-          n.status !== "locked"
-      )
-      const nextPriorityNode =
-        unlockedChildren.find((n: any) => n.status === "current") ||
-        inProgressNodes.find((n: any) => n.id !== intent.fromNodeId) ||
-        inProgressNodes[0] ||
-        unlockedChildren[0] ||
-        null
-
-      setDimLockedNodes(!isCourseMastered)
-      setCameraDirective({
-        id: nextDirectiveId(),
-        kind: "completed",
-        fromNodeId: intent.fromNodeId,
-        nextNodeId: nextPriorityNode?.id || null,
-        isCourseMastered,
-        unlockedChildIds: unlockedChildren.map((n: any) => n.id),
-      })
-      return
+    if (!selectedNodeId) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setSelectedNodeId(null)
+      }
     }
-
-    if (
-      intent?.type === "return" &&
-      groundedNodes.some((n: any) => n.id === intent.nodeId)
-    ) {
-      setDimLockedNodes(true)
-      setCameraDirective({
-        id: nextDirectiveId(),
-        kind: "return",
-        nodeId: intent.nodeId,
-      })
-      return
-    }
-
-    if (
-      intent?.type === "first_reveal" &&
-      groundedNodes.some((n: any) => n.id === intent.nodeId)
-    ) {
-      setDimLockedNodes(false)
-      setCameraDirective({
-        id: nextDirectiveId(),
-        kind: "first_reveal",
-        nodeId: intent.nodeId,
-      })
-      return
-    }
-
-    const resumeNode =
-      inProgressNodes[0] ||
-      groundedNodes.find((n: any) => n.status !== "locked") ||
-      groundedNodes[0]
-    if (resumeNode?.id) {
-      setDimLockedNodes(true)
-      setCameraDirective({
-        id: nextDirectiveId(),
-        kind: "smart_resume",
-        nodeId: resumeNode.id,
-      })
-    }
-  }, [isGeneratedReady, groundedNodes, activeGroupId, inProgressNodes, nextDirectiveId])
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [selectedNodeId])
 
   const handleCreateGroup = React.useCallback(
     async (name: string) => {
@@ -850,7 +768,6 @@ function RoadmapContent() {
         setCourseGroups((prev) => [...prev, created])
         setActiveGroupId(created.id)
         setSelectedNodeId(null)
-        setUngroundedModalNodeId(null)
         setRightSidebarTab("rag")
         showToastNotice(`Created course group "${created.name}".`)
       } catch (err: any) {
@@ -881,7 +798,6 @@ function RoadmapContent() {
         if (activeGroupId === groupId) {
           setActiveGroupId(next[0]?.id || null)
           setSelectedNodeId(null)
-          setUngroundedModalNodeId(null)
         }
         if (next.length === 0) {
           saveRoadmapState({ roadmapFlowState: "empty" })
@@ -1054,18 +970,7 @@ function RoadmapContent() {
         )
       )
       setCachedRoadmap(currentUser?.id, targetGroupId, nextRoadmap)
-      const rootNode =
-        nodes.find((n: any) => !Array.isArray(n?.prerequisites) || n.prerequisites.length === 0) ||
-        nodes[0]
-      if (rootNode?.id) {
-        cameraDirectedGroupRef.current = targetGroupId
-        setDimLockedNodes(false)
-        setCameraDirective({
-          id: nextDirectiveId(),
-          kind: "first_reveal",
-          nodeId: rootNode.id,
-        })
-      }
+      setSelectedNodeId(null)
       setRightSidebarTab("progress")
       saveRoadmapState({
         roadmapFlowState: "ready",
@@ -1088,7 +993,7 @@ function RoadmapContent() {
       }
       setIsGenerating(false)
     }
-  }, [activeGroup, currentUser?.id, isGenerating, nextDirectiveId, saveRoadmapState, showToastNotice])
+  }, [activeGroup, currentUser?.id, isGenerating, saveRoadmapState, showToastNotice])
 
   React.useEffect(() => {
     if (!generatingNodeId) return
@@ -1118,8 +1023,6 @@ function RoadmapContent() {
         (!Array.isArray(node.tasks) || node.tasks.length < 2)
 
       if (!needsLazyGen) {
-        setUngroundedModalNodeId(null)
-        setShowExistingLinkList(false)
         const baseHref = node.workspaceHref || buildWorkspaceUrl(node.id, "theory")
         const suffix = querySuffix
           ? baseHref.includes("?")
@@ -1223,8 +1126,6 @@ function RoadmapContent() {
         )
 
         const firstTask = generatedTasks[0] || "theory"
-        setUngroundedModalNodeId(null)
-        setShowExistingLinkList(false)
         router.push(buildWorkspaceUrl(node.id, firstTask, querySuffix))
       } catch (err: any) {
         if (controller.signal.aborted || err?.name === "AbortError") return
@@ -1439,8 +1340,6 @@ function RoadmapContent() {
         )
       }
 
-      setUngroundedModalNodeId(null)
-      setRightSidebarTab("rag")
       const node = mergedActiveNodes.find((n: any) => n.id === nodeId)
       showToastNotice(`Pinned "${files[0].name}" to ${node?.label || nodeId}.`)
     },
@@ -1523,8 +1422,6 @@ function RoadmapContent() {
       if (!targetFile) return
       const nextPins = Array.from(new Set([...targetFile.pinnedNodeIds, nodeId]))
       handleUpdateFilePins(fileId, nextPins)
-      setUngroundedModalNodeId(null)
-      setShowExistingLinkList(false)
       showToastNotice(`Linked "${targetFile.name}" to this node.`)
     },
     [activeGroup, handleUpdateFilePins, showToastNotice]
@@ -1571,19 +1468,9 @@ function RoadmapContent() {
     [activeGroupId, activeGroup, handleDeleteFile, handleUploadFilesToActiveGroup]
   )
 
-  const handleSelectCanvasNode = React.useCallback(
-    (nodeId: string) => {
-      const target = groundedNodes.find((n: any) => n.id === nodeId)
-      if (target?.groundingStatus === "ungrounded") {
-        setSelectedNodeId(null)
-        setUngroundedModalNodeId(nodeId)
-      } else {
-        setUngroundedModalNodeId(null)
-        setSelectedNodeId(nodeId)
-      }
-    },
-    [groundedNodes]
-  )
+  const handleSelectCanvasNode = React.useCallback((nodeId: string) => {
+    setSelectedNodeId(nodeId)
+  }, [])
 
   const handleResetActiveGroup = () => {
     if (!activeGroupId) return
@@ -1592,7 +1479,6 @@ function RoadmapContent() {
     invalidateRoadmapCache(currentUser?.id, targetGroupId)
     clearWorkspaceCacheForGroup(currentUser?.id, targetGroupId)
     loadedRoadmapsRef.current.delete(targetGroupId)
-    cameraDirectedGroupRef.current = null
     if (isUuid(targetGroupId)) {
       resetGroupRoadmap(targetGroupId).catch(() => {})
     }
@@ -1602,7 +1488,6 @@ function RoadmapContent() {
       )
     )
     setSelectedNodeId(null)
-    setUngroundedModalNodeId(null)
     setUpdatedNodesByGroup((prev) => ({ ...prev, [targetGroupId]: [] }))
     setRightSidebarTab("rag")
   }
@@ -1718,13 +1603,10 @@ function RoadmapContent() {
             {isGeneratedReady && groundedNodes.length > 0 ? (
               <RoadmapCanvas
                 roadmapNodes={groundedNodes}
-                selectedNodeId={selectedNodeId || ungroundedModalNodeId}
+                activeGroupId={activeGroupId}
+                selectedNodeId={selectedNodeId}
                 onSelectNode={handleSelectCanvasNode}
-                cameraDirective={cameraDirective}
-                onCameraDirectiveConsumed={(consumedId: number) =>
-                  setCameraDirective((cur) => (cur?.id === consumedId ? null : cur))
-                }
-                dimLockedNodes={dimLockedNodes}
+                onDeselectNode={handleDeselectNode}
               />
             ) : (
               <div className="pointer-events-none absolute inset-0 select-none overflow-hidden">
@@ -2243,36 +2125,63 @@ function RoadmapContent() {
               </div>
             </div>
 
-            <div className="mt-3 grid grid-cols-2 rounded-lg border border-[#C5DCEF] bg-[#E3F0FA] dark:border-[#292e42] dark:bg-[#16161e] p-1 gap-1">
-              <button
-                type="button"
-                onClick={() => setRightSidebarTab("progress")}
-                className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-bold transition-all cursor-pointer ${
-                  rightSidebarTab === "progress"
-                    ? "bg-[#FFFFFF] text-[#1D6FA5] shadow-sm border border-[#8EC5E8] dark:bg-[#7aa2f7] dark:text-[#16161e] dark:border-transparent"
-                    : "text-[#4B6B88] hover:text-[#0F2942] dark:text-[#565f89] dark:hover:text-[#c0caf5]"
-                }`}
-              >
-                <BarChart2 className="size-3.5" />
-                <span>Learning Progress</span>
-              </button>
+            {!(isGeneratedReady && inspectedNode) && (
+              <div className="mt-3 grid grid-cols-2 rounded-lg border border-[#C5DCEF] bg-[#E3F0FA] dark:border-[#292e42] dark:bg-[#16161e] p-1 gap-1">
+                <button
+                  type="button"
+                  onClick={() => setRightSidebarTab("progress")}
+                  className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-bold transition-all cursor-pointer ${
+                    rightSidebarTab === "progress"
+                      ? "bg-[#FFFFFF] text-[#1D6FA5] shadow-sm border border-[#8EC5E8] dark:bg-[#7aa2f7] dark:text-[#16161e] dark:border-transparent"
+                      : "text-[#4B6B88] hover:text-[#0F2942] dark:text-[#565f89] dark:hover:text-[#c0caf5]"
+                  }`}
+                >
+                  <BarChart2 className="size-3.5" />
+                  <span>Learning Progress</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => setRightSidebarTab("rag")}
-                className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-bold transition-all cursor-pointer ${
-                  rightSidebarTab === "rag"
-                    ? "bg-[#FFFFFF] text-[#1D6FA5] shadow-sm border border-[#8EC5E8] dark:bg-[#bb9af7] dark:text-[#16161e] dark:border-transparent"
-                    : "text-[#4B6B88] hover:text-[#0F2942] dark:text-[#565f89] dark:hover:text-[#c0caf5]"
-                }`}
-              >
-                <Database className="size-3.5" />
-                <span>RAG Sources ({activeGroup?.files.length || 0})</span>
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => setRightSidebarTab("rag")}
+                  className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-bold transition-all cursor-pointer ${
+                    rightSidebarTab === "rag"
+                      ? "bg-[#FFFFFF] text-[#1D6FA5] shadow-sm border border-[#8EC5E8] dark:bg-[#bb9af7] dark:text-[#16161e] dark:border-transparent"
+                      : "text-[#4B6B88] hover:text-[#0F2942] dark:text-[#565f89] dark:hover:text-[#c0caf5]"
+                  }`}
+                >
+                  <Database className="size-3.5" />
+                  <span>RAG Sources ({activeGroup?.files.length || 0})</span>
+                </button>
+              </div>
+            )}
           </div>
 
-          {rightSidebarTab === "progress" && (
+          {isGeneratedReady && inspectedNode ? (
+            <NodeInspectorPanel
+              node={inspectedNode}
+              prerequisiteNodes={inspectedPrerequisiteNodes}
+              matchedFileNames={inspectedMatchedFileNames}
+              lectureFiles={(activeGroup?.files || [])
+                .filter((f) => f.role === "lecture")
+                .map((f) => ({ id: f.id, name: f.name }))}
+              needsLazyGen={inspectedNeedsLazyGen}
+              isGenerating={generatingNodeId === inspectedNode.id}
+              nodeGenStage={nodeGenStage}
+              nodeGenRagDetail={nodeGenRagDetail}
+              nodeGenChars={nodeGenChars}
+              nodeGenPercent={nodeGenPercent}
+              nodeGenElapsedSec={nodeGenElapsedSec}
+              onClose={handleDeselectNode}
+              onSelectNode={handleSelectCanvasNode}
+              onEnterWorkspace={handleEnterNodeWorkspace}
+              onCancelGeneration={handleCancelNodeGeneration}
+              onRefreshNode={handleRefreshNodeWithNewDoc}
+              onTriggerUploadSlide={() => pinUploadInputRef.current?.click()}
+              onLinkExistingFile={handleLinkExistingFileToNode}
+            />
+          ) : (
+            <>
+              {rightSidebarTab === "progress" && (
             <div className="flex flex-1 flex-col min-h-0 px-4 py-3 overflow-hidden bg-[#F8FBFE] dark:bg-transparent">
               <div className="shrink-0 mb-3 rounded-xl border border-[#C5DCEF] bg-[#FFFFFF] dark:border-[#292e42] dark:bg-[#16161e]/60 p-3">
                 <div className="flex items-center justify-between">
@@ -2336,11 +2245,7 @@ function RoadmapContent() {
                         key={node.id}
                         onClick={() => {
                           setSelectedResumeNodeId(node.id)
-                          setCameraDirective({
-                            id: nextDirectiveId(),
-                            kind: "pan_to",
-                            nodeId: node.id,
-                          })
+                          handleSelectCanvasNode(node.id)
                         }}
                         className={`group flex items-center justify-between rounded-xl p-3 transition-all cursor-pointer border ${
                           isSelected
@@ -2440,6 +2345,8 @@ function RoadmapContent() {
               </button>
             )}
           </div>
+            </>
+          )}
         </aside>
       </main>
 
@@ -2449,8 +2356,8 @@ function RoadmapContent() {
         multiple
         accept=".pdf,application/pdf"
         onChange={(e) => {
-          if (ungroundedModalNodeId && e.target.files && e.target.files.length > 0) {
-            handleUploadSlideForNode(ungroundedModalNodeId, e.target.files)
+          if (selectedNodeId && e.target.files && e.target.files.length > 0) {
+            handleUploadSlideForNode(selectedNodeId, e.target.files)
           }
           e.target.value = ""
         }}
@@ -2461,478 +2368,6 @@ function RoadmapContent() {
         <div className="fixed right-5 bottom-5 z-50 flex items-center gap-2 rounded-lg border border-[#bb9af7]/50 bg-[#16161e] px-3.5 py-2 font-mono text-xs text-[#c0caf5] shadow-xl">
           <CheckCircle2 className="size-4 text-emerald-400" />
           <span>{refreshToast}</span>
-        </div>
-      )}
-
-      {isGeneratedReady && ungroundedModalNode && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-4"
-          onClick={() => {
-            setUngroundedModalNodeId(null)
-            setShowExistingLinkList(false)
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[460px] overflow-hidden rounded-2xl border border-white/10 bg-[#0d1220]/95 backdrop-blur-md shadow-2xl"
-          >
-            <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3.5">
-              <div className="min-w-0">
-                <span className="inline-block font-mono text-[10.5px] font-medium text-amber-300/75">
-                  No slide linked · {ungroundedModalNode.shortCode || "01"}
-                </span>
-                <h2 className="mt-1 text-base font-bold tracking-tight text-white">
-                  {ungroundedModalNode.label}
-                </h2>
-                <p className="mt-1 text-xs leading-relaxed text-slate-400">
-                  Listed in your syllabus, but no lecture slide in{" "}
-                  <span className="text-slate-200 font-medium">{activeGroup?.name}</span>{" "}
-                  covers this topic yet.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setUngroundedModalNodeId(null)
-                  setShowExistingLinkList(false)
-                }}
-                aria-label="Close modal"
-                className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-white/10 bg-white/[0.03] text-slate-400 hover:bg-white/[0.08] hover:text-white transition-colors"
-              >
-                <X className="size-3.5" />
-              </button>
-            </div>
-
-            <div className="space-y-2.5 px-5 pb-4">
-              <button
-                type="button"
-                onClick={() => pinUploadInputRef.current?.click()}
-                className="flex w-full cursor-pointer items-start gap-3 rounded-xl border border-[#7aa2f7]/35 bg-[#7aa2f7]/12 hover:bg-[#7aa2f7]/20 p-3.5 text-left transition-colors"
-              >
-                <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border border-[#7aa2f7]/30 bg-[#7aa2f7]/15 text-[#7aa2f7]">
-                  <CloudUpload className="size-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-white">
-                    Upload Slide for this Node
-                  </div>
-                  <p className="mt-0.5 text-[11px] leading-snug text-slate-300/85">
-                    Attach a lecture PDF to generate grounded theory, quiz &amp; coding tasks.
-                  </p>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                disabled={generatingNodeId === ungroundedModalNode.id}
-                onClick={() => handleEnterNodeWorkspace(ungroundedModalNode, "?unverified=1")}
-                className="flex w-full cursor-pointer items-start gap-3 rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] hover:border-white/20 p-3.5 text-left transition-colors disabled:opacity-60"
-              >
-                <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-slate-300">
-                  {generatingNodeId === ungroundedModalNode.id ? (
-                    <Loader2 className="size-4 animate-spin text-[#7aa2f7]" />
-                  ) : (
-                    <Sparkles className="size-4" />
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-slate-100">
-                      {generatingNodeId === ungroundedModalNode.id
-                        ? "Generating Tasks..."
-                        : "Generate with AI Knowledge"}
-                    </span>
-                    <span className="shrink-0 rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[9.5px] text-amber-300/75">
-                      Unverified
-                    </span>
-                  </div>
-                  <p className="mt-0.5 text-[11px] leading-snug text-slate-400">
-                    Build temporary lessons from base model without slide citations.
-                  </p>
-                </div>
-              </button>
-
-              {showExistingLinkList && activeGroup && (
-                <div className="rounded-xl border border-white/10 bg-white/[0.02] p-2.5 space-y-1">
-                  <span className="block px-1.5 pb-1 font-mono text-[10px] uppercase tracking-wider text-slate-400">
-                    Select a PDF in {activeGroup.name} to link:
-                  </span>
-                  {activeGroup.files
-                    .filter((f) => f.role === "lecture")
-                    .map((file) => (
-                      <button
-                        key={file.id}
-                        type="button"
-                        onClick={() =>
-                          handleLinkExistingFileToNode(file.id, ungroundedModalNode.id)
-                        }
-                        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-slate-200 hover:bg-white/[0.06] transition-colors"
-                      >
-                        <span className="flex min-w-0 items-center gap-2">
-                          <FileText className="size-3.5 shrink-0 text-[#7aa2f7]" />
-                          <span className="truncate">{file.name}</span>
-                        </span>
-                        <span className="shrink-0 font-mono text-[10px] text-[#7aa2f7]">
-                          Link
-                        </span>
-                      </button>
-                    ))}
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center justify-between border-t border-white/10 bg-white/[0.02] px-5 py-2.5">
-              <button
-                type="button"
-                onClick={() => {
-                  const id = ungroundedModalNode.id
-                  setUngroundedModalNodeId(null)
-                  setShowExistingLinkList(false)
-                  setSelectedNodeId(id)
-                }}
-                className="cursor-pointer font-mono text-[10.5px] text-slate-400 hover:text-slate-200 transition-colors"
-              >
-                View full node details
-              </button>
-
-              {activeGroup &&
-                activeGroup.files.some((f) => f.role === "lecture") && (
-                  <button
-                    type="button"
-                    onClick={() => setShowExistingLinkList((prev) => !prev)}
-                    className="cursor-pointer font-mono text-[10.5px] text-[#7aa2f7]/85 hover:text-[#7aa2f7] transition-colors"
-                  >
-                    {showExistingLinkList
-                      ? "Hide existing PDFs"
-                      : "Or link an existing PDF in this group"}
-                  </button>
-                )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {isGeneratedReady && popupNode && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-overlay p-4"
-          onClick={() => setSelectedNodeId(null)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="popup-node-title"
-            onClick={(e) => e.stopPropagation()}
-            className={`w-full max-w-[540px] overflow-hidden rounded-xl border bg-surface shadow-2xl ${
-              popupNode.status === "locked" ? "border-border" : "border-primary/50"
-            }`}
-          >
-            <div className="flex items-start justify-between gap-4 border-b border-border-subtle bg-surface px-5 py-3.5">
-              <div className="flex items-center gap-3.5">
-                <div
-                  className={`flex size-11 shrink-0 items-center justify-center rounded-full border-2 bg-surface ${
-                    popupNode.status === "completed"
-                      ? "border-success text-success"
-                      : popupNode.status === "current"
-                      ? "border-cyan font-mono text-sm font-extrabold text-cyan"
-                      : "border-border text-text-muted"
-                  }`}
-                >
-                  {popupNode.status === "completed" && <Check className="size-5 stroke-[2.75]" />}
-                  {popupNode.status === "current" && (popupNode.shortCode || "01")}
-                  {popupNode.status === "locked" && <Lock className="size-4" />}
-                </div>
-
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2
-                      id="popup-node-title"
-                      className="text-lg font-bold tracking-tight text-text-primary"
-                    >
-                      {popupNode.label}
-                    </h2>
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
-                        popupNode.status === "completed"
-                          ? "bg-success/15 text-success"
-                          : popupNode.status === "current"
-                          ? "bg-cyan/15 text-cyan"
-                          : "bg-border/40 text-text-secondary"
-                      }`}
-                    >
-                      {popupNode.status}
-                    </span>
-                    {(popupNode.target_complexity || popupNode.complexity) && (
-                      <span className="rounded-md border border-border-subtle bg-surface-secondary px-2 py-0.5 font-mono text-[10px] text-cyan">
-                        {popupNode.target_complexity || popupNode.complexity}
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-1 text-xs leading-relaxed text-text-secondary">
-                    {popupNode.description}
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setSelectedNodeId(null)}
-                aria-label="Close pop-up"
-                className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border-subtle bg-surface-secondary text-text-secondary transition-colors hover:border-primary hover:text-text-primary"
-              >
-                <X className="size-4" />
-              </button>
-            </div>
-
-            <div className="px-6 py-4">
-              {popupNode.groundingStatus === "update_available" && (
-                <div className="mb-3 flex items-center justify-between gap-2 rounded-lg border border-[#bb9af7]/50 bg-[#bb9af7]/10 px-3 py-2 text-xs">
-                  <span className="font-medium text-[#bb9af7]">
-                    New Lecture document added for this topic.
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => handleRefreshNodeWithNewDoc(popupNode.id)}
-                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md bg-[#bb9af7] px-2.5 py-1 font-mono text-[10.5px] font-bold text-[#16161e] hover:bg-[#bb9af7]/90"
-                  >
-                    <RefreshCw className="size-3" />
-                    <span>Refresh with new doc</span>
-                  </button>
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 gap-3 rounded-xl border border-border-subtle bg-surface-secondary/85 p-3 sm:grid-cols-2">
-                <div className="flex flex-col justify-between">
-                  <span className="flex items-center gap-1.5 text-[11px] font-semibold text-text-muted">
-                    <GitBranch className="size-3.5 text-primary" />
-                    <span>Prerequisites</span>
-                  </span>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                    {popupNode.prerequisiteLabels && popupNode.prerequisiteLabels.length > 0 ? (
-                      popupNode.prerequisiteLabels.map((prereqLabel: string) => (
-                        <span
-                          key={prereqLabel}
-                          className="rounded-md border border-border-subtle bg-surface px-2 py-0.5 font-mono text-[10px] font-medium text-primary"
-                        >
-                          {prereqLabel}
-                        </span>
-                      ))
-                    ) : (
-                      <span className="font-mono text-[11px] font-medium text-success">
-                        None (Foundation Topic)
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex flex-col justify-between">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-semibold text-text-secondary">
-                      {popupNode.totalTasks > 0
-                        ? `Learning Progress (${popupNode.completedTasks}/${popupNode.totalTasks} Tasks)`
-                        : "Learning Progress (Ready)"}
-                    </span>
-                    <span className="font-mono font-bold text-cyan">{popupNode.progress}%</span>
-                  </div>
-                  <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-surface p-0.5">
-                    <div
-                      className="h-full rounded-full bg-[#7AA2F7] transition-all duration-300"
-                      style={{ width: `${popupNode.progress}%` }}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {generatingNodeId === popupNode.id ? (
-                <div className="mt-3.5 rounded-xl border border-[#292e42] bg-[#16161e] p-4 text-[#c0caf5] space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Sparkles className="size-4 shrink-0 text-[#7aa2f7] animate-spin" />
-                      <span className="text-xs font-bold text-white truncate">
-                        Building Lesson &amp; Quiz
-                      </span>
-                    </div>
-                    <span className="shrink-0 rounded-md border border-[#292e42] bg-[#1a1b26] px-2 py-0.5 font-mono text-[10.5px] text-[#a9b1d6]">
-                      Elapsed: {nodeGenElapsedSec}s
-                    </span>
-                  </div>
-
-                  <div>
-                    <div className="mb-1.5 flex items-center justify-between font-mono text-[10.5px] text-[#787c99]">
-                      <span className="truncate pr-2 text-[#a9b1d6]">
-                        {nodeGenStage === "retrieving"
-                          ? nodeGenRagDetail || "Searching relevant slide chunks..."
-                          : nodeGenStage === "generating"
-                          ? nodeGenChars > 0
-                            ? `Generating content... ${nodeGenChars} chars`
-                            : "Synthesizing Theory & Quiz..."
-                          : nodeGenStage === "saving"
-                          ? "Saving lesson & quiz to workspace..."
-                          : "Workspace ready!"}
-                      </span>
-                      <span className="shrink-0 font-semibold text-[#7aa2f7]">
-                        {nodeGenPercent}%
-                      </span>
-                    </div>
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-[#24283b]">
-                      <div
-                        className={`h-full rounded-full bg-gradient-to-r from-[#7aa2f7] to-[#7dcfff] transition-[width] duration-500 ease-out ${
-                          nodeGenStage === "generating" ? "animate-pulse" : ""
-                        }`}
-                        style={{ width: `${Math.max(6, Math.min(100, nodeGenPercent))}%` }}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    {NODE_TASK_PIPELINE_STEPS.map((step, idx) => {
-                      const activeIdx =
-                        nodeGenStage === "done"
-                          ? NODE_TASK_PIPELINE_STEPS.length
-                          : NODE_TASK_PIPELINE_STEPS.findIndex((s) => s.id === nodeGenStage)
-                      const isDone = activeIdx > idx
-                      const isActive = activeIdx === idx
-                      const subText =
-                        step.id === "retrieving" && nodeGenRagDetail
-                          ? nodeGenRagDetail
-                          : step.id === "generating" && nodeGenChars > 0
-                          ? `Generating content... ${nodeGenChars} chars`
-                          : ""
-                      return (
-                        <div
-                          key={step.id}
-                          className={`rounded-lg border px-3 py-2 font-mono text-[11.5px] transition-colors ${
-                            isDone
-                              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                              : isActive
-                              ? "border-[#7aa2f7]/50 bg-[#7aa2f7]/10 text-[#c0caf5]"
-                              : "border-[#292e42] bg-[#1a1b26]/60 text-[#565f89]"
-                          }`}
-                        >
-                          <div className="flex items-center gap-2">
-                            {isDone ? (
-                              <CheckCircle2 className="size-3.5 shrink-0 text-emerald-400" />
-                            ) : isActive ? (
-                              <Loader2 className="size-3.5 shrink-0 animate-spin text-[#7aa2f7]" />
-                            ) : (
-                              <span className="size-3.5 shrink-0 rounded-full border border-[#3b4261]" />
-                            )}
-                            <span className="truncate">{step.label}</span>
-                          </div>
-                          {subText && (isActive || isDone) && (
-                            <p className="mt-0.5 pl-5.5 truncate text-[10px] opacity-80">
-                              {subText}
-                            </p>
-                          )}
-                        </div>
-                      )
-                    })}
-                  </div>
-
-                  <div className="flex justify-end pt-1">
-                    <button
-                      type="button"
-                      onClick={handleCancelNodeGeneration}
-                      className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[#3b4261] bg-[#1a1b26] px-3 font-mono text-[11px] font-medium text-[#a9b1d6] transition-colors hover:border-red-400/50 hover:bg-red-500/10 hover:text-red-300"
-                    >
-                      <X className="size-3.5" />
-                      <span>Cancel</span>
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="mt-3.5 space-y-2 select-none">
-                  {popupNode.tasks.map(
-                    (
-                      task: {
-                        id: string
-                        title: string
-                        description: string
-                        status: string
-                        type: string
-                      },
-                      idx: number
-                    ) => (
-                      <div
-                        key={task.id}
-                        className="flex items-center justify-between gap-3 rounded-xl border border-border-subtle bg-surface-secondary/75 px-3.5 py-2.5"
-                      >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <span
-                            className={`flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
-                              task.status === "completed"
-                                ? "bg-success text-surface-secondary"
-                                : task.status === "current"
-                                ? "bg-cyan text-surface-secondary"
-                                : "border border-border bg-surface text-text-muted"
-                            }`}
-                          >
-                            {task.status === "locked" ? <Lock className="size-3" /> : idx + 1}
-                          </span>
-                          <div className="min-w-0">
-                            <div
-                              className={`truncate text-xs font-bold sm:text-[13px] ${
-                                task.status === "locked" ? "text-text-secondary" : "text-text-primary"
-                              }`}
-                            >
-                              {task.title}
-                            </div>
-                            <p className="mt-0.5 truncate text-[11px] text-text-muted">
-                              {task.description?.replace(
-                                "Core concepts and invariants for ",
-                                "Core concepts and key takeaways for "
-                              )}
-                            </p>
-                          </div>
-                        </div>
-
-                        <span className="shrink-0 rounded-md border border-border-subtle bg-surface px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-cyan">
-                          {task.type}
-                        </span>
-                      </div>
-                    )
-                  )}
-                </div>
-              )}
-
-              {popupNode.status === "locked" ? (
-                <button
-                  type="button"
-                  disabled
-                  className="mt-4 flex h-11 w-full cursor-not-allowed items-center justify-center gap-2 rounded-xl border border-border-subtle bg-surface-secondary px-4 text-xs font-semibold text-text-muted select-none sm:text-sm"
-                >
-                  <Lock className="size-4 shrink-0 text-text-muted" />
-                  <span className="truncate">
-                    Locked — Complete{" "}
-                    {popupNode.prerequisiteLabels && popupNode.prerequisiteLabels.length > 0
-                      ? popupNode.prerequisiteLabels.join(" & ")
-                      : "Prerequisites"}{" "}
-                    to Unlock
-                  </span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={generatingNodeId === popupNode.id}
-                  onClick={() => handleEnterNodeWorkspace(popupNode)}
-                  className="mt-4 flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-primary text-sm font-bold text-surface-secondary transition-all hover:bg-primary-hover disabled:opacity-60"
-                >
-                  {generatingNodeId === popupNode.id ? (
-                    <>
-                      <Loader2 className="size-4 animate-spin" />
-                      <span>Generating Tasks...</span>
-                    </>
-                  ) : (
-                    <>
-                      <ArrowRight className="size-4 stroke-[2.5]" />
-                      <span>Enter Workspace</span>
-                    </>
-                  )}
-                </button>
-              )}
-            </div>
-          </div>
         </div>
       )}
     </div>

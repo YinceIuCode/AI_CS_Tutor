@@ -21,44 +21,29 @@ const nodeTypes = {
 
 const NODE_CENTER_OFFSET_X = 92
 const NODE_CENTER_OFFSET_Y = 82
+const CAMERA_DURATION_MS = 450
 
 function RoadmapFlowInner({
   roadmapNodes = [],
+  activeGroupId = null,
   selectedNodeId = null,
   onSelectNode,
-  cameraDirective = null,
-  onCameraDirectiveConsumed,
-  dimLockedNodes = false,
+  onDeselectNode,
 }) {
   const { fitView, setCenter, zoomIn, zoomOut } = useReactFlow()
   const containerRef = React.useRef(null)
-  const consumedDirectiveIdRef = React.useRef(null)
   const layoutedNodesRef = React.useRef([])
-  const activeTimersRef = React.useRef([])
-  const activeCancelRef = React.useRef(null)
-
-  const [highlightedNodeId, setHighlightedNodeId] = React.useState(null)
-  const [highlightMode, setHighlightMode] = React.useState(null)
-  const [energizedEdgeIds, setEnergizedEdgeIds] = React.useState([])
+  const lastFittedKeyRef = React.useRef(null)
+  const prevSelectedNodeIdRef = React.useRef(null)
+  const activeTimerRef = React.useRef(null)
 
   const layouted = React.useMemo(
     () =>
       buildLayoutedRoadmapGraph(roadmapNodes, {
         direction: "LR",
         selectedNodeId,
-        highlightedNodeId,
-        highlightMode,
-        energizedEdgeIds,
-        dimLockedNodes,
       }),
-    [
-      roadmapNodes,
-      selectedNodeId,
-      highlightedNodeId,
-      highlightMode,
-      energizedEdgeIds,
-      dimLockedNodes,
-    ]
+    [roadmapNodes, selectedNodeId]
   )
   layoutedNodesRef.current = layouted.nodes
 
@@ -70,204 +55,94 @@ function RoadmapFlowInner({
     setEdges(layouted.edges)
   }, [layouted, setNodes, setEdges])
 
-  const clearScheduledTimers = React.useCallback(() => {
-    activeTimersRef.current.forEach((t) => window.clearTimeout(t))
-    activeTimersRef.current = []
+  const cancelPendingCamera = React.useCallback(() => {
+    if (activeTimerRef.current) {
+      window.clearTimeout(activeTimerRef.current)
+      activeTimerRef.current = null
+    }
   }, [])
 
-  const cancelActiveCameraSequence = React.useCallback(() => {
-    if (activeCancelRef.current) {
-      activeCancelRef.current()
-      activeCancelRef.current = null
+  React.useEffect(() => {
+    const container = containerRef.current
+    if (!container) return
+    const onUserInteract = () => cancelPendingCamera()
+    container.addEventListener("pointerdown", onUserInteract, { passive: true })
+    container.addEventListener("wheel", onUserInteract, { passive: true })
+    container.addEventListener("touchstart", onUserInteract, { passive: true })
+    return () => {
+      container.removeEventListener("pointerdown", onUserInteract)
+      container.removeEventListener("wheel", onUserInteract)
+      container.removeEventListener("touchstart", onUserInteract)
+      cancelPendingCamera()
     }
-    clearScheduledTimers()
-  }, [clearScheduledTimers])
+  }, [cancelPendingCamera])
 
   const nodeSignature = React.useMemo(
     () => roadmapNodes.map((n) => n.id).join(","),
     [roadmapNodes]
   )
 
+  const fitKey = `${activeGroupId || "default"}::${nodeSignature}`
+
   React.useEffect(() => {
-    const directiveId = cameraDirective?.id
-    if (!directiveId || !cameraDirective?.kind) return
-    if (consumedDirectiveIdRef.current === directiveId) return
-    if (!layoutedNodesRef.current.length) return
+    if (!roadmapNodes.length) return
+    if (lastFittedKeyRef.current === fitKey) return
+    lastFittedKeyRef.current = fitKey
+    prevSelectedNodeIdRef.current = selectedNodeId
 
-    const findNode = (id) => layoutedNodesRef.current.find((n) => n.id === id)
-    const centerOnNode = (nodeObj, zoom, duration) => {
-      if (!nodeObj) return
-      setCenter(
-        nodeObj.position.x + NODE_CENTER_OFFSET_X,
-        nodeObj.position.y + NODE_CENTER_OFFSET_Y,
-        { zoom, duration }
-      )
-    }
+    cancelPendingCamera()
+    activeTimerRef.current = window.setTimeout(() => {
+      activeTimerRef.current = null
+      fitView({
+        padding: 0.12,
+        minZoom: 0.35,
+        maxZoom: 1.05,
+        duration: CAMERA_DURATION_MS,
+      })
+    }, 40)
+  }, [fitKey, roadmapNodes.length, selectedNodeId, fitView, cancelPendingCamera])
 
-    if (
-      (cameraDirective.kind === "first_reveal" ||
-        cameraDirective.kind === "return" ||
-        cameraDirective.kind === "smart_resume" ||
-        cameraDirective.kind === "pan_to") &&
-      cameraDirective.nodeId &&
-      !findNode(cameraDirective.nodeId)
-    ) {
-      return
-    }
-    if (
-      cameraDirective.kind === "completed" &&
-      cameraDirective.fromNodeId &&
-      !findNode(cameraDirective.fromNodeId)
-    ) {
-      return
-    }
+  React.useEffect(() => {
+    if (prevSelectedNodeIdRef.current === selectedNodeId) return
+    prevSelectedNodeIdRef.current = selectedNodeId
 
-    cancelActiveCameraSequence()
-    consumedDirectiveIdRef.current = directiveId
-    onCameraDirectiveConsumed?.(directiveId)
-
-    let cancelled = false
-    const schedule = (fn, delayMs) => {
-      const id = window.setTimeout(() => {
-        if (!cancelled) fn()
-      }, delayMs)
-      activeTimersRef.current.push(id)
-      return id
-    }
-
-    const handleUserOverride = () => {
-      cancelled = true
-      clearScheduledTimers()
-    }
-    activeCancelRef.current = handleUserOverride
-
-    const container = containerRef.current
-    if (container) {
-      container.addEventListener("pointerdown", handleUserOverride, { passive: true })
-      container.addEventListener("wheel", handleUserOverride, { passive: true })
-      container.addEventListener("touchstart", handleUserOverride, { passive: true })
-    }
-
-    const cleanupListeners = () => {
-      if (container) {
-        container.removeEventListener("pointerdown", handleUserOverride)
-        container.removeEventListener("wheel", handleUserOverride)
-        container.removeEventListener("touchstart", handleUserOverride)
-      }
-    }
-
-    if (cameraDirective.kind === "first_reveal") {
-      const targetNode = findNode(cameraDirective.nodeId) || layoutedNodesRef.current[0]
-      schedule(() => {
+    cancelPendingCamera()
+    if (selectedNodeId) {
+      const targetNode = layoutedNodesRef.current.find((n) => n.id === selectedNodeId)
+      if (!targetNode) return
+      activeTimerRef.current = window.setTimeout(() => {
+        activeTimerRef.current = null
+        setCenter(
+          targetNode.position.x + NODE_CENTER_OFFSET_X,
+          targetNode.position.y + NODE_CENTER_OFFSET_Y,
+          { zoom: 1.12, duration: CAMERA_DURATION_MS }
+        )
+      }, 20)
+    } else if (layoutedNodesRef.current.length > 0) {
+      activeTimerRef.current = window.setTimeout(() => {
+        activeTimerRef.current = null
         fitView({
           padding: 0.12,
           minZoom: 0.35,
           maxZoom: 1.05,
-          duration: 240,
+          duration: CAMERA_DURATION_MS,
         })
-        schedule(() => {
-          centerOnNode(targetNode, 1.08, 750)
-          if (targetNode?.id) {
-            setHighlightedNodeId(targetNode.id)
-            setHighlightMode("pulse")
-            schedule(() => {
-              setHighlightedNodeId((cur) => (cur === targetNode.id ? null : cur))
-              setHighlightMode(null)
-              cleanupListeners()
-            }, 1350)
-          } else {
-            cleanupListeners()
-          }
-        }, 1000)
-      }, 40)
-    } else if (cameraDirective.kind === "completed") {
-      const fromNode = findNode(cameraDirective.fromNodeId)
-      const nextNode = cameraDirective.nextNodeId ? findNode(cameraDirective.nextNodeId) : null
-      const childIds = Array.isArray(cameraDirective.unlockedChildIds)
-        ? cameraDirective.unlockedChildIds
-        : []
-      const edgeIds = childIds.map((cid) => `edge-${cameraDirective.fromNodeId}-${cid}`)
-
-      schedule(() => {
-        if (fromNode) {
-          centerOnNode(fromNode, 1.06, 0)
-        }
-        schedule(() => {
-          if (cameraDirective.isCourseMastered) {
-            fitView({
-              padding: 0.12,
-              minZoom: 0.35,
-              maxZoom: 1.05,
-              duration: 850,
-            })
-            schedule(() => cleanupListeners(), 900)
-          } else if (nextNode) {
-            if (edgeIds.length > 0) {
-              setEnergizedEdgeIds(edgeIds)
-            }
-            centerOnNode(nextNode, 1.06, 750)
-            schedule(() => {
-              setEnergizedEdgeIds([])
-              cleanupListeners()
-            }, 1600)
-          } else {
-            cleanupListeners()
-          }
-        }, 350)
-      }, 30)
-    } else if (cameraDirective.kind === "return") {
-      const targetNode = findNode(cameraDirective.nodeId)
-      schedule(() => {
-        centerOnNode(targetNode, 1.05, 0)
-        if (targetNode?.id) {
-          setHighlightedNodeId(targetNode.id)
-          setHighlightMode("return")
-          schedule(() => {
-            setHighlightedNodeId((cur) => (cur === targetNode.id ? null : cur))
-            setHighlightMode(null)
-            cleanupListeners()
-          }, 1100)
-        } else {
-          cleanupListeners()
-        }
-      }, 30)
-    } else if (cameraDirective.kind === "smart_resume") {
-      const targetNode = findNode(cameraDirective.nodeId) || layoutedNodesRef.current[0]
-      schedule(() => {
-        centerOnNode(targetNode, 1.05, 0)
-        cleanupListeners()
-      }, 30)
-    } else if (cameraDirective.kind === "pan_to") {
-      const targetNode = findNode(cameraDirective.nodeId)
-      if (targetNode) {
-        centerOnNode(targetNode, 1.06, 550)
-      }
-      schedule(() => cleanupListeners(), 600)
+      }, 20)
     }
-
-    return () => {
-      handleUserOverride()
-      cleanupListeners()
-    }
-  }, [
-    cameraDirective,
-    nodeSignature,
-    fitView,
-    setCenter,
-    onCameraDirectiveConsumed,
-    cancelActiveCameraSequence,
-    clearScheduledTimers,
-  ])
+  }, [selectedNodeId, setCenter, fitView, cancelPendingCamera])
 
   const handleNodeClick = React.useCallback(
     (_event, node) => {
-      cancelActiveCameraSequence()
-      if (onSelectNode) {
-        onSelectNode(node.id)
-      }
+      onSelectNode?.(node.id)
     },
-    [onSelectNode, cancelActiveCameraSequence]
+    [onSelectNode]
   )
+
+  const handlePaneClick = React.useCallback(() => {
+    if (selectedNodeId) {
+      onDeselectNode?.()
+    }
+  }, [selectedNodeId, onDeselectNode])
 
   const handleNodeMouseEnter = React.useCallback(
     (_event, hoveredNode) => {
@@ -299,9 +174,10 @@ function RoadmapFlowInner({
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onNodeClick={handleNodeClick}
+        onPaneClick={handlePaneClick}
         onNodeMouseEnter={handleNodeMouseEnter}
         onNodeMouseLeave={handleNodeMouseLeave}
-        minZoom={0.4}
+        minZoom={0.35}
         maxZoom={1.85}
         nodesDraggable={false}
         nodesConnectable={false}
@@ -330,7 +206,7 @@ function RoadmapFlowInner({
           <button
             type="button"
             onClick={() => {
-              cancelActiveCameraSequence()
+              cancelPendingCamera()
               zoomIn({ duration: 180 })
             }}
             title="Zoom In"
@@ -342,7 +218,7 @@ function RoadmapFlowInner({
           <button
             type="button"
             onClick={() => {
-              cancelActiveCameraSequence()
+              cancelPendingCamera()
               zoomOut({ duration: 180 })
             }}
             title="Zoom Out"
@@ -355,12 +231,12 @@ function RoadmapFlowInner({
           <button
             type="button"
             onClick={() => {
-              cancelActiveCameraSequence()
+              cancelPendingCamera()
               fitView({
-                padding: 0.1,
+                padding: 0.12,
                 minZoom: 0.35,
                 maxZoom: 1.05,
-                duration: 240,
+                duration: CAMERA_DURATION_MS,
               })
             }}
             title="Fit View"

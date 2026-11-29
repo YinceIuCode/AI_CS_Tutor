@@ -13,63 +13,8 @@ export interface RoadmapCacheSnapshot {
 }
 
 const SESSION_KEY_PREFIX = "offbyone_roadmap_cache_v1_"
-const TRANSITION_INTENT_KEY = "offbyone_roadmap_transition_intent_v1"
 const memoryCache = new Map<string, RoadmapCacheSnapshot>()
 const workspaceNodeCache = new Map<string, any>()
-
-export type RoadmapTransitionIntent =
-  | { type: "completed"; fromNodeId: string; groupId?: string | null; createdAt?: number }
-  | { type: "return"; nodeId: string; groupId?: string | null; createdAt?: number }
-  | { type: "first_reveal"; nodeId: string; groupId?: string | null; createdAt?: number }
-
-let memoryTransitionIntent: RoadmapTransitionIntent | null = null
-
-export function setRoadmapTransitionIntent(intent: RoadmapTransitionIntent | null): void {
-  const stamped = intent ? { ...intent, createdAt: intent.createdAt ?? Date.now() } : null
-  memoryTransitionIntent = stamped
-  if (typeof window === "undefined") return
-  try {
-    if (stamped) {
-      window.sessionStorage.setItem(TRANSITION_INTENT_KEY, JSON.stringify(stamped))
-    } else {
-      window.sessionStorage.removeItem(TRANSITION_INTENT_KEY)
-    }
-  } catch {}
-}
-
-export function consumeRoadmapTransitionIntent(
-  expectedGroupId?: string | null
-): RoadmapTransitionIntent | null {
-  let intent = memoryTransitionIntent
-  if (!intent && typeof window !== "undefined") {
-    try {
-      const raw = window.sessionStorage.getItem(TRANSITION_INTENT_KEY)
-      if (raw) {
-        intent = JSON.parse(raw) as RoadmapTransitionIntent
-      }
-    } catch {
-      intent = null
-    }
-  }
-
-  memoryTransitionIntent = null
-  if (typeof window !== "undefined") {
-    try {
-      window.sessionStorage.removeItem(TRANSITION_INTENT_KEY)
-    } catch {}
-  }
-
-  if (!intent || typeof intent !== "object") return null
-  if (intent.createdAt && Date.now() - intent.createdAt > 5 * 60 * 1000) return null
-  if (
-    expectedGroupId &&
-    intent.groupId &&
-    intent.groupId !== expectedGroupId
-  ) {
-    return null
-  }
-  return intent
-}
 
 function workspaceCacheKey(userId: string | null | undefined, nodeId: string): string {
   return `${userId || "anon"}::${nodeId}`

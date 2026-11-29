@@ -1,0 +1,506 @@
+"use client"
+
+import * as React from "react"
+import Link from "next/link"
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  CloudUpload,
+  FileText,
+  GitBranch,
+  Loader2,
+  Lock,
+  RefreshCw,
+  Sparkles,
+  X,
+} from "lucide-react"
+import { buildWorkspaceUrl } from "@/lib/workspaceUrl"
+import type { NodeTaskStreamStage } from "@/services"
+
+export interface InspectorPrerequisite {
+  id: string
+  shortCode?: string
+  label: string
+  status?: string
+}
+
+export interface NodeInspectorPanelProps {
+  node: any
+  prerequisiteNodes: InspectorPrerequisite[]
+  matchedFileNames: string[]
+  lectureFiles: { id: string; name: string }[]
+  needsLazyGen: boolean
+  isGenerating: boolean
+  nodeGenStage: NodeTaskStreamStage
+  nodeGenRagDetail: string
+  nodeGenChars: number
+  nodeGenPercent: number
+  nodeGenElapsedSec: number
+  onClose: () => void
+  onSelectNode: (nodeId: string) => void
+  onEnterWorkspace: (node: any, querySuffix?: string) => void
+  onCancelGeneration: () => void
+  onRefreshNode: (nodeId: string) => void
+  onTriggerUploadSlide: () => void
+  onLinkExistingFile: (fileId: string, nodeId: string) => void
+}
+
+const NODE_TASK_PIPELINE_STEPS: {
+  id: Exclude<NodeTaskStreamStage, "done" | "error">
+  label: string
+}[] = [
+  { id: "retrieving", label: "Retrieving slide context (RAG)" },
+  { id: "generating", label: "Synthesizing lesson & quiz" },
+  { id: "saving", label: "Preparing Workspace" },
+]
+
+export function NodeInspectorPanel({
+  node,
+  prerequisiteNodes,
+  matchedFileNames,
+  lectureFiles,
+  needsLazyGen,
+  isGenerating,
+  nodeGenStage,
+  nodeGenRagDetail,
+  nodeGenChars,
+  nodeGenPercent,
+  nodeGenElapsedSec,
+  onClose,
+  onSelectNode,
+  onEnterWorkspace,
+  onCancelGeneration,
+  onRefreshNode,
+  onTriggerUploadSlide,
+  onLinkExistingFile,
+}: NodeInspectorPanelProps) {
+  const [showLinkList, setShowLinkList] = React.useState(false)
+
+  React.useEffect(() => {
+    setShowLinkList(false)
+  }, [node?.id])
+
+  if (!node) return null
+
+  const tasks: any[] = Array.isArray(node.tasks) ? node.tasks : []
+  const totalTasks = tasks.length || node.totalTasks || 0
+  const completedTasks = node.completedTasks ?? 0
+  const progress = node.progress ?? 0
+  const isLocked = node.status === "locked"
+  const isCompleted = node.status === "completed"
+  const isPrefetching = Boolean(node.isPrefetching) && tasks.length === 0
+  const isUngrounded = node.groundingStatus === "ungrounded"
+  const hasUpdateAvailable = node.groundingStatus === "update_available"
+
+  return (
+    <div className="flex flex-1 min-h-0 flex-col overflow-hidden bg-[#F8FBFE] dark:bg-transparent">
+      <div className="flex shrink-0 items-center justify-between border-b border-[#C5DCEF] dark:border-[#292e42] bg-[#F5FAFE]/90 dark:bg-[#16161e]/80 px-3.5 py-2.5">
+        <button
+          type="button"
+          onClick={onClose}
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold text-[#1D6FA5] hover:bg-[#D8EEFA] dark:text-[#7aa2f7] dark:hover:bg-[#24283b] transition-colors"
+        >
+          <ArrowLeft className="size-3.5" />
+          <span>Tổng quan</span>
+        </button>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close Inspector"
+          className="flex size-7 cursor-pointer items-center justify-center rounded-md border border-[#C5DCEF] bg-[#FFFFFF] text-[#4B6B88] hover:text-[#0F2942] dark:border-[#292e42] dark:bg-[#16161e] dark:text-[#565f89] dark:hover:text-[#c0caf5] transition-colors"
+        >
+          <X className="size-3.5" />
+        </button>
+      </div>
+
+      <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3.5 space-y-4 custom-description-scrollbar">
+        <div className="space-y-2.5">
+          <div className="flex items-start gap-3">
+            <div
+              className={`flex size-10 shrink-0 items-center justify-center rounded-xl border-2 font-mono text-xs font-extrabold ${
+                isCompleted
+                  ? "border-[#15803D] bg-[#DCFCE7] text-[#15803D] dark:border-emerald-500/50 dark:bg-emerald-500/15 dark:text-emerald-400"
+                  : !isLocked
+                  ? "border-[#1D6FA5] bg-[#D8EEFA] text-[#0F4C75] dark:border-[#60a5fa]/60 dark:bg-[#60a5fa]/15 dark:text-[#60a5fa]"
+                  : "border-[#C5DCEF] bg-[#F1F5F9] text-[#6B8DAA] dark:border-[#3b4261] dark:bg-[#24283b] dark:text-[#565f89]"
+              }`}
+            >
+              {isCompleted ? (
+                <Check className="size-4.5 stroke-[2.75]" />
+              ) : isLocked ? (
+                <Lock className="size-4" />
+              ) : (
+                node.shortCode || "01"
+              )}
+            </div>
+
+            <div className="min-w-0 flex-1">
+              <h3 className="text-sm font-bold leading-snug text-[#0F2942] dark:text-white">
+                {node.label}
+              </h3>
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                <span
+                  className={`inline-flex items-center rounded-full px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${
+                    isCompleted
+                      ? "bg-emerald-500/15 text-[#15803D] dark:text-emerald-400"
+                      : !isLocked
+                      ? "bg-[#1D6FA5]/15 text-[#1D6FA5] dark:bg-[#60a5fa]/15 dark:text-[#60a5fa]"
+                      : "bg-slate-500/15 text-[#6B8DAA] dark:text-[#787c99]"
+                  }`}
+                >
+                  {isCompleted ? "Completed" : !isLocked ? "Current" : "Locked"}
+                </span>
+                {(node.target_complexity || node.complexity) && (
+                  <span className="rounded-md border border-[#C5DCEF] bg-[#FFFFFF] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#1D6FA5] dark:border-[#292e42] dark:bg-[#16161e] dark:text-[#7dcfff]">
+                    {node.target_complexity || node.complexity}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {node.description && (
+            <p className="text-xs leading-relaxed text-[#4B6B88] dark:text-[#a9b1d6]">
+              {node.description}
+            </p>
+          )}
+
+          {matchedFileNames.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {matchedFileNames.map((fileName) => (
+                <span
+                  key={fileName}
+                  title={fileName}
+                  className="inline-flex max-w-full items-center gap-1 rounded-md border border-[#7aa2f7]/35 bg-[#7aa2f7]/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#1d4ed8] dark:text-[#7aa2f7]"
+                >
+                  <FileText className="size-2.5 shrink-0" />
+                  <span className="truncate">{fileName}</span>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {hasUpdateAvailable && (
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-[#bb9af7]/50 bg-[#bb9af7]/10 px-3 py-2 text-xs">
+            <span className="font-medium text-[#7c3aed] dark:text-[#bb9af7]">
+              New slide available
+            </span>
+            <button
+              type="button"
+              onClick={() => onRefreshNode(node.id)}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md bg-[#bb9af7] px-2 py-1 font-mono text-[10px] font-bold text-[#16161e] hover:bg-[#bb9af7]/90"
+            >
+              <RefreshCw className="size-3" />
+              <span>Refresh</span>
+            </button>
+          </div>
+        )}
+
+        {isUngrounded && !isLocked && (
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/8 p-3 space-y-2">
+            <p className="text-[11px] leading-relaxed text-amber-800 dark:text-amber-200/85">
+              No lecture slide is linked to this topic yet. Attach a PDF for grounded citations, or generate with base AI.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={onTriggerUploadSlide}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#7aa2f7]/40 bg-[#7aa2f7]/15 px-2.5 py-1 text-[11px] font-semibold text-[#1d4ed8] dark:text-[#7aa2f7] hover:bg-[#7aa2f7]/25 transition-colors"
+              >
+                <CloudUpload className="size-3" />
+                <span>Upload Slide</span>
+              </button>
+              {lectureFiles.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowLinkList((prev) => !prev)}
+                  className="cursor-pointer font-mono text-[10.5px] text-[#1D6FA5] dark:text-[#7aa2f7] hover:underline"
+                >
+                  {showLinkList ? "Hide PDFs" : "Link existing PDF"}
+                </button>
+              )}
+            </div>
+            {showLinkList && lectureFiles.length > 0 && (
+              <div className="mt-1 space-y-1 rounded-lg border border-[#C5DCEF] dark:border-[#292e42] bg-[#FFFFFF] dark:bg-[#16161e] p-1.5">
+                {lectureFiles.map((file) => (
+                  <button
+                    key={file.id}
+                    type="button"
+                    onClick={() => {
+                      onLinkExistingFile(file.id, node.id)
+                      setShowLinkList(false)
+                    }}
+                    className="flex w-full cursor-pointer items-center justify-between gap-2 rounded px-2 py-1 text-left text-[11px] text-[#0F2942] dark:text-slate-200 hover:bg-[#E3F0FA] dark:hover:bg-[#24283b] transition-colors"
+                  >
+                    <span className="truncate">{file.name}</span>
+                    <span className="shrink-0 font-mono text-[10px] font-semibold text-[#1D6FA5] dark:text-[#7aa2f7]">
+                      Link
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="rounded-xl border border-[#C5DCEF] bg-[#FFFFFF] dark:border-[#292e42] dark:bg-[#16161e]/70 p-3 space-y-2">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#4B6B88] dark:text-[#787c99]">
+            <GitBranch className="size-3.5 text-[#1D6FA5] dark:text-[#7aa2f7]" />
+            <span>Prerequisites</span>
+          </div>
+          {prerequisiteNodes.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {prerequisiteNodes.map((prereq) => (
+                <button
+                  key={prereq.id}
+                  type="button"
+                  onClick={() => onSelectNode(prereq.id)}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#C5DCEF] bg-[#F5FAFE] px-2.5 py-1 font-mono text-[10.5px] font-semibold text-[#0F4C75] hover:border-[#1D6FA5] hover:bg-[#D8EEFA] dark:border-[#3b4261] dark:bg-[#1a1b26] dark:text-[#7aa2f7] dark:hover:border-[#7aa2f7] dark:hover:bg-[#24283b] transition-colors"
+                >
+                  {prereq.shortCode && (
+                    <span className="opacity-70">{prereq.shortCode}</span>
+                  )}
+                  <span className="truncate max-w-[180px]">{prereq.label}</span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <span className="block font-mono text-[11px] font-medium text-[#15803D] dark:text-emerald-400">
+              None (Foundation Topic)
+            </span>
+          )}
+        </div>
+
+        <div className="rounded-xl border border-[#C5DCEF] bg-[#FFFFFF] dark:border-[#292e42] dark:bg-[#16161e]/70 p-3 space-y-2">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-semibold text-[#4B6B88] dark:text-[#a9b1d6]">
+              {totalTasks > 0 ? `${completedTasks}/${totalTasks} Tasks` : isPrefetching ? "Preparing..." : "Ready"}
+            </span>
+            <span className="font-mono font-bold text-[#1D6FA5] dark:text-[#7aa2f7] tabular-nums">
+              {progress}%
+            </span>
+          </div>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E3F0FA] dark:bg-[#24283b]">
+            <div
+              className={`h-full rounded-full transition-all duration-300 ${
+                isCompleted ? "bg-emerald-500" : "bg-[#1D6FA5] dark:bg-[#7aa2f7]"
+              }`}
+              style={{ width: `${progress}%` }}
+            />
+          </div>
+        </div>
+
+        {isGenerating ? (
+          <div className="rounded-xl border border-[#292e42] bg-[#16161e] p-3.5 text-[#c0caf5] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Sparkles className="size-3.5 shrink-0 text-[#7aa2f7] animate-spin" />
+                <span className="text-xs font-bold text-white truncate">
+                  Building Lesson &amp; Quiz
+                </span>
+              </div>
+              <span className="shrink-0 rounded border border-[#292e42] bg-[#1a1b26] px-1.5 py-0.5 font-mono text-[10px] text-[#a9b1d6]">
+                {nodeGenElapsedSec}s
+              </span>
+            </div>
+
+            <div>
+              <div className="mb-1 flex items-center justify-between font-mono text-[10px] text-[#787c99]">
+                <span className="truncate pr-2 text-[#a9b1d6]">
+                  {nodeGenStage === "retrieving"
+                    ? nodeGenRagDetail || "Searching slide chunks..."
+                    : nodeGenStage === "generating"
+                    ? nodeGenChars > 0
+                      ? `Generating... ${nodeGenChars} chars`
+                      : "Synthesizing Theory & Quiz..."
+                    : nodeGenStage === "saving"
+                    ? "Saving to workspace..."
+                    : "Workspace ready!"}
+                </span>
+                <span className="shrink-0 font-semibold text-[#7aa2f7]">
+                  {nodeGenPercent}%
+                </span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#24283b]">
+                <div
+                  className={`h-full rounded-full bg-gradient-to-r from-[#7aa2f7] to-[#7dcfff] transition-[width] duration-500 ${
+                    nodeGenStage === "generating" ? "animate-pulse" : ""
+                  }`}
+                  style={{ width: `${Math.max(6, Math.min(100, nodeGenPercent))}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              {NODE_TASK_PIPELINE_STEPS.map((step, idx) => {
+                const activeIdx =
+                  nodeGenStage === "done"
+                    ? NODE_TASK_PIPELINE_STEPS.length
+                    : NODE_TASK_PIPELINE_STEPS.findIndex((s) => s.id === nodeGenStage)
+                const isDone = activeIdx > idx
+                const isActive = activeIdx === idx
+                return (
+                  <div
+                    key={step.id}
+                    className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 font-mono text-[10.5px] ${
+                      isDone
+                        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                        : isActive
+                        ? "border-[#7aa2f7]/50 bg-[#7aa2f7]/10 text-[#c0caf5]"
+                        : "border-[#292e42] bg-[#1a1b26]/60 text-[#565f89]"
+                    }`}
+                  >
+                    {isDone ? (
+                      <CheckCircle2 className="size-3.5 shrink-0 text-emerald-400" />
+                    ) : isActive ? (
+                      <Loader2 className="size-3.5 shrink-0 animate-spin text-[#7aa2f7]" />
+                    ) : (
+                      <span className="size-3.5 shrink-0 rounded-full border border-[#3b4261]" />
+                    )}
+                    <span className="truncate">{step.label}</span>
+                  </div>
+                )
+              })}
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={onCancelGeneration}
+                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-[#3b4261] bg-[#1a1b26] px-2.5 font-mono text-[10.5px] text-[#a9b1d6] hover:border-red-400/50 hover:bg-red-500/10 hover:text-red-300 transition-colors"
+              >
+                <X className="size-3" />
+                <span>Cancel</span>
+              </button>
+            </div>
+          </div>
+        ) : isLocked ? (
+          <div className="rounded-xl border border-[#C5DCEF] dark:border-[#292e42] bg-[#FFFFFF] dark:bg-[#16161e]/60 p-3.5 text-xs text-[#4B6B88] dark:text-[#787c99] space-y-1.5">
+            <div className="flex items-center gap-1.5 font-semibold text-[#0F2942] dark:text-[#c0caf5]">
+              <Lock className="size-3.5 text-[#6B8DAA] dark:text-[#565f89]" />
+              <span>Node Locked</span>
+            </div>
+            <p className="leading-relaxed">
+              Complete{" "}
+              <span className="font-semibold text-[#1D6FA5] dark:text-[#7aa2f7]">
+                {prerequisiteNodes.length > 0
+                  ? prerequisiteNodes.map((p) => p.label).join(" & ")
+                  : "Prerequisites"}
+              </span>{" "}
+              first to unlock this lesson.
+            </p>
+          </div>
+        ) : isPrefetching ? (
+          <div className="flex items-center gap-2.5 rounded-xl border border-[#bb9af7]/35 bg-[#bb9af7]/10 px-3.5 py-3 text-xs text-[#7c3aed] dark:text-[#bb9af7]">
+            <Loader2 className="size-4 shrink-0 animate-spin" />
+            <span>Preparing lesson tasks in background...</span>
+          </div>
+        ) : tasks.length > 0 ? (
+          <div className="space-y-2">
+            <span className="block font-mono text-[10px] font-bold uppercase tracking-wider text-[#4B6B88] dark:text-[#565f89]">
+              Tasks ({completedTasks}/{tasks.length})
+            </span>
+            {tasks.map((task: any, idx: number) => {
+              const taskLocked = task.status === "locked"
+              const taskDone = task.status === "completed"
+              const taskHref = buildWorkspaceUrl(node.id, task)
+              const rowClass = `flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 transition-colors ${
+                taskLocked
+                  ? "border-[#C5DCEF]/70 bg-[#F1F5F9]/70 opacity-65 dark:border-[#292e42] dark:bg-[#16161e]/40 cursor-not-allowed"
+                  : "border-[#C5DCEF] bg-[#FFFFFF] hover:border-[#1D6FA5] hover:bg-[#F5FAFE] dark:border-[#292e42] dark:bg-[#16161e]/80 dark:hover:border-[#7aa2f7]/60 dark:hover:bg-[#24283b] cursor-pointer"
+              }`
+
+              const inner = (
+                <>
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span
+                      className={`flex size-6 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-bold ${
+                        taskDone
+                          ? "bg-emerald-500 text-white dark:text-[#0b0d14]"
+                          : !taskLocked
+                          ? "bg-[#1D6FA5] text-white dark:bg-[#7aa2f7] dark:text-[#16161e]"
+                          : "border border-[#C5DCEF] bg-[#FFFFFF] text-[#6B8DAA] dark:border-[#3b4261] dark:bg-[#1a1b26] dark:text-[#565f89]"
+                      }`}
+                    >
+                      {taskDone ? (
+                        <Check className="size-3.5 stroke-[3]" />
+                      ) : taskLocked ? (
+                        <Lock className="size-3" />
+                      ) : (
+                        idx + 1
+                      )}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-bold text-[#0F2942] dark:text-[#c0caf5]">
+                        {task.title}
+                      </div>
+                      <span className="font-mono text-[10px] uppercase text-[#1D6FA5] dark:text-[#7dcfff]">
+                        {task.type}
+                      </span>
+                    </div>
+                  </div>
+                  {!taskLocked && (
+                    <ArrowRight className="size-3.5 shrink-0 text-[#6B8DAA] dark:text-[#565f89]" />
+                  )}
+                </>
+              )
+
+              return taskLocked ? (
+                <div key={task.id} className={rowClass}>
+                  {inner}
+                </div>
+              ) : (
+                <Link key={task.id} href={taskHref} className={rowClass}>
+                  {inner}
+                </Link>
+              )
+            })}
+          </div>
+        ) : null}
+      </div>
+
+      <div className="shrink-0 p-3.5 border-t border-[#D1D8E3] bg-[#F8FAFC] dark:border-[#292e42] dark:bg-[#16161e]/90">
+        {isLocked ? (
+          <button
+            type="button"
+            disabled
+            className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[#E4E9F2] px-3 text-xs font-semibold text-[#94A3B8] opacity-70 cursor-not-allowed dark:bg-[#24283b] dark:text-[#565f89]"
+          >
+            <Lock className="size-3.5 shrink-0" />
+            <span>Complete Prerequisites First</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={isGenerating}
+            onClick={() =>
+              onEnterWorkspace(node, isUngrounded ? "?unverified=1" : "")
+            }
+            className="flex h-9 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] px-3 text-xs font-bold text-white shadow-sm transition-all disabled:opacity-60 dark:bg-[#7aa2f7] dark:hover:bg-[#89b4fa] dark:text-[#16161e]"
+          >
+            {isGenerating ? (
+              <>
+                <Loader2 className="size-3.5 animate-spin" />
+                <span>Generating Lesson...</span>
+              </>
+            ) : needsLazyGen ? (
+              <>
+                <Sparkles className="size-3.5" />
+                <span>Generate &amp; Start Lesson</span>
+                <ArrowRight className="size-3.5 stroke-[2.2]" />
+              </>
+            ) : (
+              <>
+                <span>Enter Workspace</span>
+                <ArrowRight className="size-4 stroke-[2.2]" />
+              </>
+            )}
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}

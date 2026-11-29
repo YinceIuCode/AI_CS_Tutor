@@ -71,7 +71,6 @@ import {
   getCachedWorkspaceNode,
   markCachedWorkspaceTaskCompleted,
   setCachedWorkspaceNode,
-  setRoadmapTransitionIntent,
 } from "@/lib/roadmapCache"
 import {
   buildWorkspaceUrl,
@@ -1167,38 +1166,12 @@ function WorkspaceViewInner({
 
   const isTask1Completed = isTaskCompleted(node.tasks[0]?.id || "", node.tasks[0]?.status)
 
-  const resolvedGroupId = (dynamicNode?.groupId || (node as any)?.groupId || null) as string | null
-
-  const recordBackToRoadmapIntent = React.useCallback(
-    (forceCompleted: boolean = false) => {
-      if (!node?.id) return
-      const allDone =
-        forceCompleted ||
-        (node.tasks.length > 0 && completedTasksCount >= node.tasks.length)
-      if (allDone) {
-        setRoadmapTransitionIntent({
-          type: "completed",
-          fromNodeId: node.id,
-          groupId: resolvedGroupId,
-        })
-      } else {
-        setRoadmapTransitionIntent({
-          type: "return",
-          nodeId: node.id,
-          groupId: resolvedGroupId,
-        })
-      }
-    },
-    [node?.id, node.tasks.length, completedTasksCount, resolvedGroupId]
-  )
-
   const handleCompleteTask1AndProceed = React.useCallback(() => {
     completeTask(activeTask.id)
     markCachedWorkspaceTaskCompleted(currentUser?.id, node.id, activeTask.id)
     if (nextTask) {
       handleCompleteAndAdvance(nextTask.id)
     } else {
-      recordBackToRoadmapIntent(true)
       router.push("/roadmap")
     }
   }, [
@@ -1208,7 +1181,6 @@ function WorkspaceViewInner({
     completeTask,
     nextTask,
     handleCompleteAndAdvance,
-    recordBackToRoadmapIntent,
     router,
   ])
 
@@ -1219,7 +1191,6 @@ function WorkspaceViewInner({
     if (nextTask) {
       handleCompleteAndAdvance(nextTask.id)
     } else {
-      recordBackToRoadmapIntent(true)
       router.push("/roadmap")
     }
   }, [
@@ -1231,7 +1202,6 @@ function WorkspaceViewInner({
     quizQuestionsMap,
     nextTask,
     handleCompleteAndAdvance,
-    recordBackToRoadmapIntent,
     router,
   ])
 
@@ -1440,7 +1410,6 @@ function WorkspaceViewInner({
         <div className="flex items-center gap-3 min-w-0">
           <Link
             href={WORKSPACE_LINKS.backToSkillTree}
-            onClick={() => recordBackToRoadmapIntent(false)}
             className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#D1D8E3] dark:border-slate-800 bg-[#FFFFFF] dark:bg-[#121520] px-2.5 text-xs font-semibold text-[#111827] dark:text-slate-300 transition-colors hover:border-[#CBD5E1] dark:hover:border-slate-700 hover:text-black dark:hover:text-white hover:bg-[#F1F5F9] dark:hover:bg-[#181d2c]"
             title="Back to Learning Roadmap"
           >

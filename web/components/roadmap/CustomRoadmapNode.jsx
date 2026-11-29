@@ -28,8 +28,6 @@ function CustomRoadmapNode({ data }) {
   const matchedFileCount = data?.matchedFileCount ?? 0
   const hasUpdateAvailable = groundingStatus === "update_available"
   const isUngrounded = groundingStatus === "ungrounded"
-  const highlightMode = data?.highlightMode || null
-  const dimLocked = Boolean(data?.dimLocked)
 
   // Delayed Hover Preview state (450ms delay)
   const [showHoverPreview, setShowHoverPreview] = React.useState(false)
@@ -123,11 +121,9 @@ function CustomRoadmapNode({ data }) {
     <div
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
-      className={`group relative flex w-[184px] cursor-pointer flex-col items-center select-none transition-opacity duration-300 ${
-        status === "locked"
-          ? dimLocked
-            ? "opacity-55 hover:opacity-85"
-            : "opacity-80 hover:opacity-95"
+      className={`group relative flex w-[184px] cursor-pointer flex-col items-center select-none transition-opacity duration-200 ${
+        status === "locked" && !isSelected
+          ? "opacity-75 hover:opacity-100"
           : "opacity-100"
       }`}
     >
@@ -210,11 +206,10 @@ function CustomRoadmapNode({ data }) {
           className={`!size-2.5 !rounded-full !border-2 ${portColor}`}
         />
 
-        {/* Selection Ring when Node Detail Pop-up is open */}
         {isSelected && (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute -inset-2 rounded-full border-2 border-primary shadow-sm"
+            className="pointer-events-none absolute -inset-2.5 rounded-full border-2 border-[#4F46E5] dark:border-[#7aa2f7] shadow-[0_0_22px_rgba(79,70,229,0.45)] dark:shadow-[0_0_24px_rgba(122,162,247,0.55)]"
           />
         )}
 
@@ -253,7 +248,7 @@ function CustomRoadmapNode({ data }) {
 
         <div
           className={`relative z-10 flex size-[56px] items-center justify-center rounded-full transition-transform duration-200 group-hover:scale-105 ${coreStyle} ${
-            highlightMode === "pulse" ? "roadmap-node-pulse" : ""
+            isSelected ? "scale-105" : ""
           }`}
         >
           {status === "completed" && (
@@ -271,12 +266,10 @@ function CustomRoadmapNode({ data }) {
       </div>
 
       <div
-        className={`relative z-10 mt-2 flex flex-col items-center rounded-lg border border-[#D1D8E3] dark:border-[#3b4261] bg-white dark:bg-[#1f2335] px-3 py-2 text-center shadow-sm dark:shadow-lg transition-colors w-[184px] ${
-          highlightMode === "pulse"
-            ? "roadmap-node-pulse"
-            : highlightMode === "return"
-            ? "roadmap-node-return-highlight"
-            : ""
+        className={`relative z-10 mt-2 flex flex-col items-center rounded-lg border bg-white dark:bg-[#1f2335] px-3 py-2 text-center transition-all w-[184px] ${
+          isSelected
+            ? "border-[#4F46E5] dark:border-[#7aa2f7] ring-2 ring-[#4F46E5]/30 dark:ring-[#7aa2f7]/35 shadow-[0_0_20px_rgba(79,70,229,0.28)] dark:shadow-[0_0_22px_rgba(122,162,247,0.35)]"
+            : "border-[#D1D8E3] dark:border-[#3b4261] shadow-sm dark:shadow-lg"
         }`}
       >
         {hasUpdateAvailable && (

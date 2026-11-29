@@ -37,10 +37,6 @@ type EdgeVisualState = "completed" | "active" | "locked"
 export interface LayoutRoadmapOptions {
   direction?: "LR" | "TB"
   selectedNodeId?: string | null
-  highlightedNodeId?: string | null
-  highlightMode?: "pulse" | "return" | null
-  energizedEdgeIds?: string[]
-  dimLockedNodes?: boolean
 }
 
 function resolveEdgeState(sourceStatus?: string, targetStatus?: string): EdgeVisualState {
@@ -171,16 +167,8 @@ export function buildLayoutedRoadmapGraph(
   roadmapNodes: any[] = [],
   options: LayoutRoadmapOptions = {}
 ): { nodes: Node[]; edges: Edge[] } {
-  const {
-    direction = "LR",
-    selectedNodeId = null,
-    highlightedNodeId = null,
-    highlightMode = null,
-    energizedEdgeIds = [],
-    dimLockedNodes = false,
-  } = options
+  const { direction = "LR", selectedNodeId = null } = options
   const isHorizontal = direction === "LR"
-  const energizedSet = new Set(energizedEdgeIds)
 
   const nodeMap = new Map<string, any>()
   roadmapNodes.forEach((node) => {
@@ -217,20 +205,16 @@ export function buildLayoutedRoadmapGraph(
       const strokeOpacity =
         edgeState === "completed" ? 0.9 : edgeState === "active" ? 0.95 : 0.75
 
-      const edgeId = `edge-${sourceId}-${targetNode.id}`
-      const isEnergized = energizedSet.has(edgeId)
-
       rawEdges.push({
-        id: edgeId,
+        id: `edge-${sourceId}-${targetNode.id}`,
         source: sourceId,
         target: targetNode.id,
         type: "default",
-        animated: edgeState === "active" || isEnergized,
-        className: isEnergized ? "roadmap-edge-energized" : undefined,
+        animated: edgeState === "active",
         style: {
           stroke: strokeColor,
           strokeWidth: 2.25,
-          opacity: isEnergized ? 1 : strokeOpacity,
+          opacity: strokeOpacity,
           strokeDasharray:
             edgeState === "locked" || edgeState === "active" ? "5 5" : undefined,
         },
@@ -272,8 +256,6 @@ export function buildLayoutedRoadmapGraph(
         ...node,
         shortCode: resolvedShortCode,
         isSelected: node.id === selectedNodeId,
-        highlightMode: node.id === highlightedNodeId ? highlightMode : null,
-        dimLocked: dimLockedNodes,
       },
     }
   })
