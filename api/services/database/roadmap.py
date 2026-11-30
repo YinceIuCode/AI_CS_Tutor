@@ -30,11 +30,15 @@ class Roadmap(_BaseDatabase):
         """
         return self._get_one(
             "get_roadmap_node_by_id",
-            lambda client: client.table("roadmap_nodes").select("*").eq("id", node_id).limit(1),
+            lambda client: (
+                client.table("roadmap_nodes").select("*").eq("id", node_id).limit(1)
+            ),
         )
 
     @_ClassOrInstanceMethod
-    def create_roadmap_nodes(self, nodes_data: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def create_roadmap_nodes(
+        self, nodes_data: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
         if not nodes_data:
             return []
 
@@ -56,21 +60,27 @@ class Roadmap(_BaseDatabase):
         Lấy danh sách tasks thuộc các `node_ids` chỉ định, tránh tải thừa dữ liệu
         của các giáo trình khác. Sắp xếp theo `sequence_order`.
         """
-        unique_node_ids = list(dict.fromkeys(node_id for node_id in node_ids if node_id))
+        unique_node_ids = list(
+            dict.fromkeys(node_id for node_id in node_ids if node_id)
+        )
         if not unique_node_ids:
             return []
 
         columns = "*" if include_content else _TASK_ROADMAP_COLUMNS
         return self._get_many(
             "get_tasks_by_node_ids",
-            lambda client: client.table("tasks")
-            .select(columns)
-            .in_("node_id", unique_node_ids)
-            .order("sequence_order"),
+            lambda client: (
+                client.table("tasks")
+                .select(columns)
+                .in_("node_id", unique_node_ids)
+                .order("sequence_order")
+            ),
         )
 
     @_ClassOrInstanceMethod
-    def get_tasks_for_roadmap(self, document_id: str | None = None) -> list[dict[str, Any]]:
+    def get_tasks_for_roadmap(
+        self, document_id: str | None = None
+    ) -> list[dict[str, Any]]:
         """
         Lấy danh sách tóm tắt các task để map vào từng Node trên cây Roadmap.
         Nếu truyền `document_id`, chỉ truy vấn các task thuộc giáo trình đó.
@@ -78,18 +88,22 @@ class Roadmap(_BaseDatabase):
         if document_id is not None:
             node_rows = self._get_many(
                 "get_tasks_for_roadmap.nodes",
-                lambda client: client.table("roadmap_nodes")
-                .select("id")
-                .eq("document_id", document_id),
+                lambda client: (
+                    client.table("roadmap_nodes")
+                    .select("id")
+                    .eq("document_id", document_id)
+                ),
             )
             node_ids = [row["id"] for row in node_rows if row.get("id")]
             return self.get_tasks_by_node_ids(node_ids, include_content=False)
 
         return self._get_many(
             "get_tasks_for_roadmap",
-            lambda client: client.table("tasks")
-            .select(_TASK_ROADMAP_COLUMNS)
-            .order("sequence_order"),
+            lambda client: (
+                client.table("tasks")
+                .select(_TASK_ROADMAP_COLUMNS)
+                .order("sequence_order")
+            ),
         )
 
     @_ClassOrInstanceMethod

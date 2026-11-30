@@ -1,5 +1,16 @@
+import pytest
+
+from modules.common.config import settings
 from modules.common.response import Verdict
 from modules.exercise.evaluate import Judge
+
+
+@pytest.fixture(autouse=True)
+def _force_process_backend(monkeypatch, tmp_path):
+    """Keep this suite independent of host user-namespace support."""
+    monkeypatch.setattr(settings, "api_judge_backend", "process")
+    monkeypatch.setattr(settings, "api_judge_temp_dir", tmp_path / "judge")
+
 
 PRIME_CPP = r"""
 #include <iostream>

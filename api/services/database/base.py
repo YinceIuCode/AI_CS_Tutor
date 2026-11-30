@@ -30,7 +30,11 @@ def _is_duplicate_error(exc: Exception) -> bool:
     if code == "23505":
         return True
     message = str(exc).lower()
-    return "23505" in message or "duplicate key" in message or "unique constraint" in message
+    return (
+        "23505" in message
+        or "duplicate key" in message
+        or "unique constraint" in message
+    )
 
 
 class _ClassOrInstanceMethod:
@@ -54,7 +58,9 @@ class _BaseDatabase:
         """Ensure a database client is available, otherwise raise DatabaseUnavailableError."""
         if self._client is None:
             logger.error("Database operation attempted without an initialized client.")
-            raise DatabaseUnavailableError("Database client is not initialized or unavailable.")
+            raise DatabaseUnavailableError(
+                "Database client is not initialized or unavailable."
+            )
         return self._client
 
     def _execute_query(
@@ -72,8 +78,12 @@ class _BaseDatabase:
         except Exception as exc:
             logger.exception("Database error during %s", operation_name)
             if _is_duplicate_error(exc):
-                raise DuplicateRecordError(f"Duplicate record in {operation_name}: {exc}") from exc
-            raise DatabaseQueryError(f"Database query failed in {operation_name}: {exc}") from exc
+                raise DuplicateRecordError(
+                    f"Duplicate record in {operation_name}: {exc}"
+                ) from exc
+            raise DatabaseQueryError(
+                f"Database query failed in {operation_name}: {exc}"
+            ) from exc
 
     def _get_one(
         self,
@@ -149,7 +159,9 @@ class _BaseDatabase:
             return []
         return self._execute_query(
             operation_name,
-            lambda client: client.table(table).upsert(payloads, on_conflict=on_conflict),
+            lambda client: client.table(table).upsert(
+                payloads, on_conflict=on_conflict
+            ),
         )
 
     def _delete_one(

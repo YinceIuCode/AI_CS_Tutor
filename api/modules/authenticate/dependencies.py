@@ -1,42 +1,27 @@
-from typing import Optional, Dict, Any, Callable
-from fastapi import Request, HTTPException, status, Depends
+"""FastAPI authentication and authorization dependencies."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Annotated, Any
+
+from fastapi import Depends, Request
+
 from modules.authenticate.security import verify_token
+from modules.common.error import ForbiddenException, UnauthorizedException
 
 
-def get_current_user(request: Request) -> Dict[str, Any]:
-    """
-    Dependency trích xuất Access Token từ Header 'Authorization: Bearer <token>'
-    hoặc HttpOnly Cookie 'accessToken' / 'access_token'.
-    Giải mã và xác thực JWT, trả về payload thông tin user cho các router được bảo vệ.
-    """
-    token: Optional[str] = None
-
-    # Step 1: Lấy token từ header Authorization
+def _extract_token(request: Request) -> str | None:
     auth_header = request.headers.get("Authorization")
-    if auth_header and auth_header.startswith("Bearer "):
+    if auth_header and auth_header.lower().startswith("bearer "):
         token = auth_header[7:].strip()
+        if token:
+            return token
 
-    # Step 2: Nếu không có trong header, đọc từ cookie (hỗ trợ cả accessToken và access_token)
-    if not token:
-        token = request.cookies.get("accessToken") or request.cookies.get("access_token")
+    return request.cookies.get("accessToken") or request.cookies.get("access_token")
 
-    if not token:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authentication required. Missing token.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
 
-    # Step 3: Xác thực JWT token
-    payload = verify_token(token, expected_type="access")
-    if not payload:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired access token.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-
-    # Step 4: Trả về payload chuẩn
+def _payload_to_user(payload: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": payload.get("sub"),
         "email": payload.get("email"),
@@ -45,18 +30,75 @@ def get_current_user(request: Request) -> Dict[str, Any]:
     }
 
 
-def require_role(*allowed_roles: str) -> Callable:
+def get_current_user(request: Request) -> dict[str, Any]:
+    """Resolve and validate the current user from a bearer token or cookie."""
+    token = _extract_token(request)
+    if not token:
+        raise UnauthorizedException(
+            "Authentication required. Missing token.",
+        )
+
+    payload = verify_token(token, expected_type="access")
+    if not payload:
+        raise UnauthorizedException("Invalid or expired access token.")
+
+    user = _payload_to_user(payload)
+    if not user["id"]:
+        raise UnauthorizedException("Access token does not contain a user id.")
+    return user
+
+
+def get_optional_current_user(request: Request) -> dict[str, Any] | None:
+    """Return the current user when a valid token is supplied, otherwise ``None``.
+
+    An explicitly supplied but invalid token is rejected rather than silently
+    treated as an anonymous request.
     """
-    Factory function tạo dependency kiểm tra quyền (Role-Based Access Control - RBAC).
-    Đảm bảo người dùng phải có vai trò nằm trong danh sách allowed_roles.
-    """
-    def role_checker(current_user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
-        user_role = current_user.get("role")
-        if user_role not in allowed_roles:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Access denied. Requires one of roles: {list(allowed_roles)}",
+    token = _extract_token(request)
+    if not token:
+        return None
+
+    payload = verify_token(token, expected_type="access")
+    if not payload:
+        raise UnauthorizedException("Invalid or expired access token.")
+    return _payload_to_user(payload)
+
+
+def require_role(*allowed_roles: str) -> Callable[[dict[str, Any]], dict[str, Any]]:
+    """Build a dependency that requires one of the supplied roles."""
+
+    def role_checker(
+        current_user: Annotated[dict[str, Any], Depends(get_current_user)],
+    ) -> dict[str, Any]:
+        if current_user.get("role") not in allowed_roles:
+            raise ForbiddenException(
+                f"Access denied. Requires one of roles: {list(allowed_roles)}"
             )
         return current_user
 
     return role_checker
+
+
+def require_self_or_admin(user_id: str, current_user: dict[str, Any]) -> None:
+    """Ensure the caller owns the resource or is an administrator."""
+    if current_user.get("role") == "admin":
+        return
+    if current_user.get("id") != user_id:
+        raise ForbiddenException("You may only access your own resources.")
+
+
+def ensure_authenticated(user: dict[str, Any] | None) -> dict[str, Any]:
+    """Convert an optional user into a required user or raise 401."""
+    if user is None:
+        raise UnauthorizedException("Authentication required.")
+    return user
+
+
+__all__ = [
+    "UnauthorizedException",
+    "ensure_authenticated",
+    "get_current_user",
+    "get_optional_current_user",
+    "require_role",
+    "require_self_or_admin",
+]

@@ -66,9 +66,14 @@ cp .env.example .env
 
 #### Docker Image Code Judge
 
+The judge runs inside the backend container using bubblewrap, so there is no
+separate per-evaluation image:
+
 ```bash
 cd api
-docker build -t judge sandbox 
+docker build -t offbyone-api .
+docker run --rm -p 8000:8000 --env-file .env \
+  --security-opt seccomp=unconfined offbyone-api
 ```
 
 #### Vercel Sanbox Code Judge

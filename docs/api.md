@@ -1,275 +1,341 @@
-# TÀI LIỆU ĐẶC TẢ API & PHÂN CÔNG NHIỆM VỤ BACKEND (FASTAPI + SUPABASE)
-**Dự án:** Nền tảng Hỗ trợ Học tập Thông minh OffByOne  
-**Người lập:** Team Lead & Frontend Lead  
-**Đối tượng bàn giao:** Backend Lead & Nhóm phát triển Backend API  
-**Cơ sở dữ liệu:** 6 Bảng Lean Supabase (`users`, `knowledge_documents`, `roadmap_nodes`, `tasks`, `user_progress`, `code_submissions`)
+# OffByOne API Reference
 
----
+Status: **implemented** (this document supersedes the earlier Vietnamese draft,
+which described a forward-looking contract). Every endpoint below was verified
+against `api/modules/**` and the backend test suite.
 
-## 1. TỔNG QUAN KIẾN TRÚC & QUY ƯỚC CHUNG
+Base URL: `http://localhost:8000` (development) — the OpenAPI schema is served at
+`/openapi.json` and Swagger UI at `/docs`.
 
-1. **Giao thức & Định dạng:** Toàn bộ API sử dụng chuẩn **RESTful JSON**, giao tiếp qua giao thức HTTP/HTTPS.
-2. **Cổng chạy (Port):** Backend FastAPI chạy mặc định tại cổng `http://localhost:8000`.
-3. **CORS:** Bắt buộc cấu hình middleware cho phép Frontend Next.js (`http://localhost:3000`) gọi dữ liệu kèm Cookie:
-   ```python
-   app.add_middleware(
-       CORSMiddleware,
-       allow_origins=["http://localhost:3000"],
-       allow_credentials=True,
-       allow_methods=["*"],
-       allow_headers=["*"],
-   )
-   ```
-4. **Mã trạng thái HTTP chuẩn:**
-   - `200 OK`: Truy vấn hoặc xử lý thành công.
-   - `201 Created`: Tạo mới bản ghi thành công (đăng ký, nộp bài).
-   - `400 Bad Request`: Dữ liệu đầu vào sai định dạng hoặc thiếu trường bắt buộc.
-   - `401 Unauthorized`: Chưa đăng nhập hoặc Token hết hạn / không hợp lệ.
-   - `404 Not Found`: Không tìm thấy tài nguyên (User, Node, Task).
-   - `500 Internal Server Error`: Lỗi logic máy chủ (kèm log chi tiết ở terminal).
+## Conventions
 
----
-
-## 2. PHÂN CHIA MODULE & ĐẶC TẢ CHI TIẾT TỪNG API
-
----
-
-### MODULE 1: AUTHENTICATION & TÀI KHOẢN (Gợi ý: Dev 1)
-> **Mục tiêu:** Xóa bỏ hoàn toàn việc so khớp mật khẩu ở Frontend, chuyển việc băm mật khẩu và cấp Token an toàn về Backend.
-
-#### API 1.1: Đăng nhập tài khoản (`POST /api/auth/login`)
-- **Phục vụ màn hình:** Trang đăng nhập [`/auth`](file:///d:/HCMUS_Subject/CT/AI_CS_Tutor/web/app/auth/page.tsx).
-- **Bảng Database:** `users`.
-- **Request Body (JSON):**
+- **Transport:** REST over HTTP/HTTPS, JSON bodies except PDF upload.
+- **Envelope:** every JSON response uses one of these shapes:
   ```json
-  {
+  { "success": true,  "message": "…", "...": "payload fields are merged at top level" }
+  { "success": false, "message": "…", "details": { "...": "optional" } }
+  ```
+  Mapping payloads are merged into the top level for backward compatibility with
+  the Next.js client; non-mapping payloads are nested under `data`.
+- **Authentication:** send `Authorization: Bearer <accessToken>` or rely on the
+  `accessToken` HttpOnly cookie. Access tokens default to 15 minutes; refresh
+  tokens default to 7 days.
+- **Request id:** every response carries `X-Request-Id`; clients may supply one.
+- **Validation errors:** `422` with `details` from Pydantic.
+- **Status codes:** `200` success, `201` registration, `400` bad input, `401`
+  unauthenticated, `403` forbidden/ownership failure, `404` not found, `409`
+  duplicate, `413` upload too large, `422` unprocessable content, `429` login
+  rate-limited, `500` unexpected error, `503` database/judge unavailable.
+
+## Endpoint status
+
+| Endpoint | Status | Notes |
+| --- | --- | --- |
+| `GET /` | Implemented | Service metadata |
+| `GET /health` | Implemented | Liveness + config flags |
+| `POST /api/auth/login` | Implemented | Rate limited, bcrypt, JWT |
+| `POST /api/auth/register` (alias `/signup`) | Implemented | Atomic user + progress |
+| `POST /api/auth/refresh` | Implemented | Cookie or body refresh token |
+| `GET /api/auth/me` | Implemented | Requires auth |
+| `POST /api/auth/guest` | Implemented | Temporary guest account |
+| `POST /api/auth/logout` | Implemented | Clears cookies |
+| `GET /api/roadmap` | Implemented | Sanitized node/task tree |
+| `GET /api/tasks/{task_id}` | Implemented | Hides quiz keys + private tests |
+| `POST /api/quiz/evaluate` | Implemented | Server-side grading |
+| `POST /api/code/run` | Implemented | Public tests only |
+| `POST /api/code/submit` | Implemented | All tests, persisted |
+| `GET /api/progress/{user_id}` | Implemented | Self or admin |
+| `PUT /api/progress/{user_id}` | Implemented | Self or admin |
+| `POST /api/documents/upload` | Implemented | Admin/tutor PDF OCR |
+| `POST /api/tutor/chat` | Implemented | Gemini + Socratic fallback |
+| `POST /api/progress/draft` | Planned | Use `PUT /api/progress/{user_id}` with `codeDrafts` |
+| `GET /api/progress` | Planned | User id is required in the path |
+
+---
+
+## Health
+
+### `GET /`
+```json
+{ "status": "online", "service": "OffByOne AI CS Tutor Backend", "version": "2.0.0", "docs_url": "/docs" }
+```
+
+### `GET /health`
+```json
+{ "status": "healthy", "databaseConfigured": true, "judgeConfigured": "bubblewrap" }
+```
+
+---
+
+## Authentication
+
+### `POST /api/auth/login`
+Request:
+```json
+{ "email": "student@offbyone.demo", "password": "Demo1234" }
+```
+Response `200`:
+```json
+{
+  "success": true,
+  "message": "Login successful.",
+  "accessToken": "<jwt>",
+  "user": {
+    "id": "uuid",
     "email": "student@offbyone.demo",
-    "password": "Demo1234"
+    "fullName": "Demo Student",
+    "role": "student",
+    "accountType": "registered"
   }
-  ```
-- **Xử lý nghiệp vụ bên trong (Logic):**
-  1. Validate email và password không được để trống.
-  2. Query Supabase: `SELECT * FROM users WHERE email = :email`. Nếu không tìm thấy $\to$ trả về lỗi `401` ("Email hoặc mật khẩu không chính xác").
-  3. So khớp mật khẩu: Sử dụng `passlib.context` hoặc `bcrypt` để đối chiếu `password` gửi lên với `password_hash` trong database. (Hỗ trợ định dạng demo `offbyone_demo_hash::...` nếu có).
-  4. Nếu khớp: Sinh mã JWT `access_token` có hạn dùng (ví dụ: 7 ngày).
-  5. Đóng gói JWT vào **HttpOnly Cookie** (`Set-Cookie: access_token=...; HttpOnly; SameSite=Lax; Path=/`).
-- **Response Thành công (`200 OK`):**
-  ```json
-  {
-    "success": true,
-    "user": {
-      "id": "00000001-0000-4000-8000-000000000001",
-      "email": "student@offbyone.demo",
-      "fullName": "Demo Student",
-      "role": "student",
-      "accountType": "registered"
+}
+```
+Sets `accessToken` and `refreshToken` HttpOnly cookies. After 5 failures for the
+same IP+email, returns `429` with `details.retryAfter` for 300 seconds (both
+configurable). Unknown users still perform a bcrypt comparison to reduce timing
+leakage.
+
+### `POST /api/auth/register` (alias `POST /api/auth/signup`)
+Request:
+```json
+{ "fullName": "Nguyen Van B", "email": "b@offbyone.demo", "password": "MyPassword123", "confirmPassword": "MyPassword123" }
+```
+`confirmPassword` is optional. Password must be 8–72 bytes. Response `201` with
+the same `accessToken`/`user` shape as login, and both auth cookies.
+
+### `POST /api/auth/refresh`
+Uses the `refreshToken` cookie or `{ "refreshToken": "…" }`. Returns a new
+`accessToken` and the current `user`, and refreshes the access cookie.
+
+### `GET /api/auth/me`
+Requires authentication. Returns `{ "success": true, "user": { … } }`.
+
+### `POST /api/auth/guest`
+Creates a `guest` account with an initialized progress row and returns an access
+token. Guest accounts have no password hash.
+
+### `POST /api/auth/logout`
+Clears the auth cookies. Safe to call without a session.
+
+---
+
+## Roadmap and tasks
+
+### `GET /api/roadmap?document_id=<uuid>` (optional query)
+Returns the roadmap for the selected document (falls back to the first document
+or a default id). Response payload (merged at top level):
+```json
+{
+  "success": true,
+  "message": "Roadmap retrieved.",
+  "courseTitle": "CS101 - Data Structures & Algorithms (HCMUS)",
+  "title": "CS101 - Data Structures & Algorithms (HCMUS)",
+  "completionPercent": 0,
+  "unlockedCount": 1,
+  "totalCount": 2,
+  "totalTasks": 4,
+  "documentMeta": { "id": "…", "name": "…", "size": "2.4 MB", "chunks": 48, "status": "indexed", "indexedAt": "…" },
+  "knowledgeBase": { "documents": [ … ], "totalDocuments": 1, "ragStatus": "RAG Citations Active" },
+  "nodes": [
+    {
+      "id": "dsa-foundations",
+      "shortCode": "01",
+      "label": "DSA Foundations",
+      "description": "…",
+      "complexity": "O(1) / O(N)",
+      "prerequisites": [],
+      "sequenceOrder": 1,
+      "documentId": "…",
+      "document_id": "…",
+      "socraticProfile": { "…": "…" },
+      "status": "current",
+      "totalTasks": 2,
+      "completedTasks": 0,
+      "progress": 0,
+      "tasks": [
+        { "id": "…", "title": "…", "description": "…", "type": "theory", "status": "current", "sequenceOrder": 1 }
+      ]
     }
-  }
-  ```
+  ]
+}
+```
+`completionPercent`, `completedTasks` and `progress` are currently `0` because
+per-user roadmap progress is not aggregated server-side (partial: the data is
+available through `GET /api/progress/{user_id}`).
 
-#### API 1.2: Đăng ký tài khoản (`POST /api/auth/register`)
-- **Phục vụ màn hình:** Tab Đăng ký tại [`/auth`](file:///d:/HCMUS_Subject/CT/AI_CS_Tutor/web/app/auth/page.tsx).
-- **Bảng Database:** `users`, `user_progress`.
-- **Request Body (JSON):**
-  ```json
-  {
-    "fullName": "Nguyen Van B",
-    "email": "student_b@offbyone.demo",
-    "password": "MyPassword123"
-  }
-  ```
-- **Xử lý nghiệp vụ bên trong (Logic):**
-  1. Kiểm tra email đã tồn tại trong bảng `users` chưa. Nếu có $\to$ trả về `400` ("Email đã được đăng ký").
-  2. Băm mật khẩu bằng bcrypt: `password_hash = bcrypt.hash(password)`.
-  3. Chèn dòng mới vào bảng `users`.
-  4. Khởi tạo ngay 1 dòng tiến độ mặc định trong bảng `user_progress` với `user_id` mới tạo (`completed_tasks = {}`, `code_drafts = {}`).
-  5. Sinh token và tự động đăng nhập (Set-Cookie).
-- **Response Thành công (`201 Created`):**
-  ```json
-  {
-    "success": true,
-    "message": "Đăng ký thành công",
-    "user": {
-      "id": "generated-uuid",
-      "email": "student_b@offbyone.demo",
-      "fullName": "Nguyen Van B",
-      "role": "student"
-    }
-  }
-  ```
+### `GET /api/tasks/{task_id}`
+Returns task `content` merged with metadata. Task `type` is one of `theory`,
+`quiz`, `coding`.
 
-#### API 1.3: Lấy thông tin phiên hiện tại (`GET /api/auth/me`)
-- **Phục vụ:** Tự động giữ trạng thái đăng nhập khi người dùng F5 tải lại trang.
-- **Logic:** Đọc `access_token` từ Cookie, giải mã lấy `user_id`. Truy vấn thông tin cơ bản từ `users` và trả về `user` object.
+- **Quiz:** `explanation`, `correctAnswer`, `correctOption`, `answer`, and every
+  `isCorrect` option flag are removed. Grade through `/api/quiz/evaluate`.
+- **Coding:** non-public test cases are removed from `testCases`; hidden tests
+  stay server-side. `visualization`, `initialCode` and other fields are preserved
+  unchanged so the client visualization integration keeps working.
+- **Theory:** returned as stored.
 
----
-
-### MODULE 2: ROADMAP & NỘI DUNG BÀI HỌC (Gợi ý: Dev 2)
-> **Mục tiêu:** Cung cấp dữ liệu cây kỹ năng 10 node DSA và nội dung 30 bài học; bảo vệ đáp án trắc nghiệm không bị lộ ra Frontend.
-
-#### API 2.1: Lấy Cây kỹ năng DSA (`GET /api/roadmap`)
-- **Phục vụ màn hình:** Trang Cây kỹ năng [`/roadmap`](file:///d:/HCMUS_Subject/CT/AI_CS_Tutor/web/app/roadmap/page.tsx).
-- **Bảng Database:** `roadmap_nodes`, `tasks`, `knowledge_documents`.
-- **Logic:**
-  1. Query toàn bộ 10 dòng trong bảng `roadmap_nodes`, sắp xếp theo `sequence_order ASC`.
-  2. Query toàn bộ các bài học trong bảng `tasks` (chỉ lấy các trường hiển thị: `id`, `node_id`, `task_type`, `title`, `description`).
-  3. Ghép các task vào đúng `node` tương ứng.
-- **Response Thành công (`200 OK`):**
-  ```json
-  {
-    "courseTitle": "Data Structures & Algorithms",
-    "nodes": [
-      {
-        "id": "avl-tree",
-        "shortCode": "08",
-        "label": "AVL Tree",
-        "description": "Self-balancing binary search trees...",
-        "complexity": "O(log N)",
-        "prerequisites": ["binary-search-tree"],
-        "totalTasks": 3,
-        "tasks": [
-          { "id": "avl-tree-task-1", "title": "Core Theory & Big-O", "type": "theory" },
-          { "id": "avl-tree-task-2", "title": "Quiz: Balance Factor", "type": "quiz" },
-          { "id": "avl-tree-task-3", "title": "Code: Right Rotation", "type": "coding" }
-        ]
-      }
-    ],
-    "documentMeta": {
-      "name": "CS101_DSA_Syllabus_HCMUS.pdf",
-      "size": "2.4 MB",
-      "status": "indexed"
-    }
-  }
-  ```
-
-#### API 2.2: Lấy chi tiết nội dung bài học (`GET /api/tasks/{task_id}`)
-- **Phục vụ màn hình:** Màn hình học tập [`/workspace`](file:///d:/HCMUS_Subject/CT/AI_CS_Tutor/web/app/workspace/page.tsx).
-- **Bảng Database:** `tasks`.
-- **ĐIỀU KIỆN BẢO MẬT BẮT BUỘC:**
-  - Nếu `task_type == "quiz"`: Backend đọc cột `content` JSONB, **PHẢI XÓA BỎ TRƯỜNG `isCorrect`** trong danh sách options trước khi trả về!
-  - Nếu `task_type == "coding"`: Chỉ trả về các **Sample Test Cases công khai** (`isPublic: true`), **giấu toàn bộ các Hidden Test Cases**!
-- **Response Thành công (`200 OK`):**
-  Trả về toàn bộ object trong cột `content: JSONB` đã được lọc an toàn.
-
-#### API 2.3: Chấm điểm bài trắc nghiệm (`POST /api/quiz/evaluate`)
-- **Phục vụ:** Bắt sự kiện khi sinh viên bấm chọn đáp án A, B, C, D trên Quiz Panel.
-- **Request Body (JSON):**
-  ```json
-  {
-    "taskId": "avl-tree-task-2",
-    "selectedOption": "A"
-  }
-  ```
-- **Logic:**
-  1. Backend đọc đáp án chuẩn được lưu trong `tasks.content.options`.
-  2. So sánh `selectedOption == correctOption`.
-  3. Nếu đúng: Trả về `{ "isCorrect": true, "explanation": "Chính xác! Balance factor = +2..." }`.
-  4. Nếu sai: Trả về `{ "isCorrect": false, "socraticGuidance": "Gợi ý: Cây con bên trái đang cao hơn bên phải..." }`.
+### `POST /api/quiz/evaluate`
+Request:
+```json
+{ "taskId": "quiz-1", "selectedOption": "A" }
+```
+Response:
+```json
+{
+  "success": true,
+  "isCorrect": true,
+  "selectedOption": "A",
+  "correctOption": "A",
+  "explanation": "A is correct because…",
+  "socraticHint": "…"
+}
+```
+Supports both flat `options` and nested `questions[].options`. `422` when the
+answer key is missing; `400` when the task is not a quiz.
 
 ---
 
-### MODULE 3: CHẤM BÀI LẬP TRÌNH & RUN SANDBOX (Gợi ý: Dev 3 - Kỹ thuật cao)
-> **Mục tiêu:** Thay thế engine giả lập ở Frontend bằng việc biên dịch và chạy code C++ thật trên server.
+## Code judge
 
-#### API 3.1: Chạy thử code nhanh (`POST /api/code/run`)
-- **Phục vụ:** Nút **"Run Code"** ở Coding Workspace (chạy với 2-3 sample test case công khai).
-- **Request Body (JSON):**
-  ```json
-  {
-    "taskId": "avl-tree-task-3",
-    "code": "#include <iostream>...",
-    "language": "C++"
-  }
-  ```
-- **Xử lý bên trong:**
-  1. Lưu code của sinh viên vào file tạm `/tmp/submission_{uuid}.cpp`.
-  2. Chạy lệnh biên dịch: `g++ -O2 -std=c++17 /tmp/submission_{uuid}.cpp -o /tmp/solution_{uuid}` với giới hạn thời gian (Timeout 3s).
-  3. Nếu lỗi biên dịch: Bắt `stderr` trả về `errorType: "Compilation Error"`.
-  4. Nếu biên dịch thành công: Chạy chương trình với từng `input` của sample test cases, so sánh `stdout` thực tế với `expected_output`. Đo thời gian chạy (ms).
-- **Response (`200 OK`):**
-  ```json
-  {
-    "status": "success",
-    "metrics": { "runtimeMs": 14, "memoryMb": "4.2 MB" },
-    "passedCount": 2,
-    "totalCount": 2,
-    "testCases": [
-      { "id": 1, "label": "Test Case #1", "passed": true, "actual": "x = 20" },
-      { "id": 2, "label": "Test Case #2", "passed": true, "actual": "x = 5" }
-    ],
-    "stdout": "All 2 sample test cases passed."
-  }
-  ```
+Both endpoints accept `{ "taskId", "code", "language" }` where `language` is
+`C++`/`cpp`/`c++` or `Python`/`python`/`python3`. Source is capped at 64 KiB.
 
-#### API 3.2: Nộp bài chấm điểm chính thức (`POST /api/code/submit`)
-- **Phục vụ:** Nút **"Submit"** ở Coding Workspace.
-- **Bảng Database:** `code_submissions`, `user_progress`.
-- **Logic:**
-  1. Xác thực sinh viên từ Cookie JWT (`user_id`).
-  2. Lấy toàn bộ bộ test case (gồm cả Sample và Hidden Test Cases) từ `tasks.content.testCases`.
-  3. Chạy chấm toàn bộ bài làm.
-  4. Tính điểm và trạng thái (`success` nếu pass 100%, hoặc `failed`).
-  5. **Lưu lịch sử nộp bài vào bảng `code_submissions`** trên Supabase.
-  6. Nếu đạt 100% điểm: Tự động cập nhật `completed_tasks[taskId] = true` vào bảng `user_progress` của học viên đó!
-- **Response (`200 OK`):**
-  ```json
-  {
-    "status": "success",
-    "passedCount": 8,
-    "totalCount": 8,
-    "metrics": { "runtimeMs": 16, "memoryMb": "4.3 MB" },
-    "isCompleted": true,
-    "message": "Chúc mừng! Bạn đã giải thành công bài tập này."
-  }
-  ```
+### `POST /api/code/run`
+Runs only public/sample tests for fast feedback. No authentication is required.
+
+### `POST /api/code/submit`
+Requires authentication. Runs every test (public + hidden), stores a
+`code_submissions` row, and marks the task complete on `AC`.
+
+Shared response payload:
+```json
+{
+  "success": true,
+  "action": "submit",
+  "verdict": "WA",
+  "status": "failed",
+  "metrics": { "runtimeMs": 42, "memoryMb": "98.9 MB" },
+  "passedCount": 3,
+  "totalCount": 5,
+  "testCases": [
+    { "id": 1, "label": "sample", "passed": true, "input": "…", "expected": "…", "actual": "…" },
+    { "id": 4, "label": "hidden-1", "passed": false, "input": "", "expected": "", "actual": "", "hidden": true, "error": "WA" }
+  ],
+  "stdout": "…",
+  "errorType": "Wrong Answer",
+  "errorTitle": "Wrong Answer on hidden-1",
+  "errorMessage": "WA on hidden-1",
+  "complexity": { "timeComplexity": "", "spaceComplexity": "", "optimal": true, "optimalNote": "" },
+  "submissionId": "uuid",
+  "recorded": true
+}
+```
+Verdicts: `AC`, `WA`, `TLE`, `MLE`, `CE`, `RE`. Hidden cases never leak
+input/expected/actual. Output comparison is token-based by default
+(`API_JUDGE_OUTPUT_COMPARISON`).
+
+Errors: `400` unsupported language/non-coding task, `404` task not found, `422`
+empty source or no test cases, `503` no secure sandbox or all judge workers busy.
 
 ---
 
-### MODULE 4: SOCRATIC AI & ĐỒNG BỘ TIẾN ĐỘ (Gợi ý: Dev 4)
-> **Mục tiêu:** Tích hợp LLM sinh gợi ý sư phạm không tiết lộ đáp án và quản lý lưu vết tiến độ.
+## Progress
 
-#### API 4.1: Chat với Trợ giảng Socratic AI (`POST /api/tutor/chat`)
-- **Phục vụ:** Cửa sổ nổi Socratic Tutor Panel khi sinh viên hỏi bài hoặc bị lỗi code.
-- **Request Body (JSON):**
-  ```json
-  {
-    "nodeId": "avl-tree",
-    "taskId": "avl-tree-task-3",
-    "studentCode": "#include <iostream>...",
-    "studentMessage": "Sao code của em bị segmentation fault ở test case 5 vậy?",
-    "errorLog": "Signal 11: Invalid memory access at address 0x0"
-  }
-  ```
-- **Xử lý bên trong (AI Prompting):**
-  1. Lấy ngữ cảnh bài học từ bảng `roadmap_nodes.socratic_profile` (Slide citation, bất biến cấu trúc).
-  2. Gửi prompt đến **Google Gemini API**:
-     *"Bạn là Trợ giảng Socratic AI cho môn DSA. Sinh viên đang gặp lỗi null pointer tại hàm rotateRight. Hãy hướng dẫn bằng 1 câu hỏi gợi mở, tuyệt đối KHÔNG đưa ra code sửa mẫu, hướng sinh viên kiểm tra con trỏ y trước khi truy cập y->left."*
-  3. Nhận câu trả lời từ Gemini.
-- **Response (`200 OK`):**
-  ```json
-  {
-    "reply": "Quan sát kỹ con trỏ y trước dòng 19: nếu hàm nhận vào một cây rỗng (nullptr), điều gì sẽ xảy ra khi bạn truy cập y->left?",
-    "suggestedLine": 19
-  }
-  ```
+Both endpoints require authentication. A student may only access their own
+`user_id`; `admin` may access any user.
 
-#### API 4.2: Lưu bản nháp code (Auto-save) (`POST /api/progress/draft`)
-- **Phục vụ:** Tự động lưu code sinh viên đang gõ dở trong Monaco Editor.
-- **Bảng Database:** `user_progress`.
-- **Request Body:** `{ "taskId": "avl-tree-task-3", "code": "...", "language": "C++" }`.
-- **Logic:** Cập nhật trường `code_drafts[taskId]` trong bảng `user_progress` của sinh viên.
+### `GET /api/progress/{user_id}`
+```json
+{
+  "success": true,
+  "userId": "uuid",
+  "completedTasks": { "task-1": true },
+  "quizAnswers": { "quiz-1": { "selectedOption": "A" } },
+  "codeDrafts": { "task-2": { "code": "…" } },
+  "hintsRemaining": { "default": 3 },
+  "roadmapFlowState": "ready",
+  "accountType": "registered",
+  "updatedAt": "…"
+}
+```
 
-#### API 4.3: Lấy tiến độ học viên (`GET /api/progress`)
-- **Phục vụ:** Khi học viên vào lại trang web, khôi phục các node đã hoàn thành và code nháp.
-- **Bảng Database:** `user_progress`.
-- **Logic:** Đọc từ `user_progress` theo `user_id` và trả về toàn bộ `{ completedTasks, quizAnswers, codeDrafts, hintsRemaining }`.
+### `PUT /api/progress/{user_id}`
+Accepts any subset of `completedTasks`, `quizAnswers`, `codeDrafts`,
+`hintsRemaining`, `roadmapFlowState`. `roadmapFlowState` accepts `empty`,
+`loading`, `ready`, or `populated`. Unknown fields are ignored. Returns
+`{ "status": "synced", "userId": "…" }`.
+
+### Client contract change (required)
+`web/services/progressService.js` currently calls the old unauthenticated
+progress route without credentials. It must:
+1. Send `credentials: "include"` or an `Authorization: Bearer` header.
+2. Use `/api/progress/{userId}` with the authenticated user's id.
 
 ---
 
-## 3. CHECKLIST KIỂM TRA BÀN GIAO (DEFINITION OF DONE)
+## Document ingestion (PDF + selective OCR)
 
-Một API được coi là hoàn tất khi:
-1. [ ] Có schema Pydantic rõ ràng cho cả Request Body và Response Body.
-2. [ ] Có try/catch xử lý ngoại lệ và trả về HTTP status code phù hợp (không trả 200 khi có lỗi).
-3. [ ] Đã test thử trên giao diện Swagger UI tự động của FastAPI tại: `http://localhost:8000/docs`.
-4. [ ] Dữ liệu đọc/ghi kiểm tra thấy xuất hiện chính xác trên **Supabase Table Editor**.
+### `POST /api/documents/upload`
+Requires `admin` or `tutor`. `multipart/form-data` field `file` must be a PDF up
+to `API_OCR_MAX_FILE_MB` (25 MB default).
+
+Processing:
+1. Validate the `%PDF-` magic bytes and page count (≤ 500).
+2. Extract native text with `pypdf` for every page.
+3. OCR **only** pages whose native text is shorter than
+   `API_OCR_MIN_TEXT_CHARS` (40 default), rendering with `pypdfium2` and running
+   Tesseract.
+4. Chunk text (~1000 chars, 100-char overlap) while preserving page numbers.
+5. Deduplicate by SHA-256. Persist metadata/chunks to the database when
+   `document_chunks` exists; always write a local JSON index under
+   `API_OCR_STORAGE_DIR` as fallback.
+
+Response:
+```json
+{
+  "success": true,
+  "fileName": "CS101_DSA.pdf",
+  "fileSize": "2.4 MB",
+  "status": "ready",
+  "extractedTopicsCount": 12,
+  "courseTitle": "CS101 - Data Structures & Algorithms (HCMUS)",
+  "documentId": "uuid",
+  "pageCount": 48,
+  "chunkCount": 120,
+  "ocrUsed": true,
+  "duplicate": false,
+  "topics": ["Chapter 1 …"],
+  "warnings": [],
+  "message": "Syllabus extracted and indexed."
+}
+```
+`duplicate: true` is returned when the same content hash was already ingested.
+Errors: `400` invalid/non-PDF, `401`/`403` missing role, `413` too large, `422`
+scanned PDF with no OCR engine, `500` unexpected failure.
+
+> Roadmap/task generation from the extracted outline is **planned**. This
+> endpoint currently stores the document, chunks and detected topic headings; it
+> does not create `roadmap_nodes`/`tasks`.
+
+---
+
+## Socratic tutor
+
+### `POST /api/tutor/chat`
+Request:
+```json
+{
+  "taskId": "task-1",
+  "nodeId": "linked-list",
+  "studentCode": "int main(){}",
+  "studentMessage": "Why does my traversal loop forever?",
+  "errorLog": "optional compiler/runtime output"
+}
+```
+Response:
+```json
+{ "success": true, "reply": "What happens to your pointer when …?", "source": "gemini" }
+```
+`source` is `gemini` when `GEMINI_KEY` is configured and the call succeeds, or
+`socratic_engine` for the deterministic zero-spoiler fallback (built from the
+node's `socratic_profile` progressive hints / invariants). The tutor never
+returns a full solution. `404` unknown task; `503` database unavailable.

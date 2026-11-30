@@ -1,24 +1,22 @@
-from fastapi import APIRouter, Response, status
+"""Logout endpoint."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, status
+
+from modules.authenticate.service import clear_auth_cookies
 from modules.common.response import success_response
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
 
 @router.post("/logout")
-def logout(response: Response):
-    """
-    Xử lý đăng xuất phiên làm việc của người dùng:
-    - Xóa HttpOnly Cookies (refreshToken và accessToken) trên trình duyệt.
-    - Trả về thông báo thành công để Frontend dọn dẹp state và chuyển hướng về /auth.
-    """
-    # Xóa cả hai định dạng cookie có thể có (camelCase hoặc snake_case)
-    response.delete_cookie(key="refreshToken", path="/")
-    response.delete_cookie(key="refresh_token", path="/")
-    response.delete_cookie(key="accessToken", path="/")
-    response.delete_cookie(key="access_token", path="/")
-
-    return success_response(
+def logout():
+    """Clear authentication cookies and let the client discard its session."""
+    response = success_response(
         data=None,
-        message="Đăng xuất thành công.",
+        message="Logged out successfully.",
         status_code=status.HTTP_200_OK,
     )
+    clear_auth_cookies(response)
+    return response

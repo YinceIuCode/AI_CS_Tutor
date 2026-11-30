@@ -5,8 +5,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from modules.api.__main__ import app
-from modules.authenticate import security
 from modules.authenticate.security import hash_password, login_limiter
+from modules.common.config import settings
 from services.database import (
     DatabaseService,
     DatabaseUnavailableError,
@@ -18,8 +18,8 @@ from services.database import (
 def _reset_auth_state(monkeypatch):
     DatabaseService.reset_default_instance()
     login_limiter._records.clear()
-    monkeypatch.setattr(security, "JWT_SECRET_KEY", "test-secret-key-for-auth-tests-32b")
-    monkeypatch.setattr(security, "JWT_ALGORITHM", "HS256")
+    monkeypatch.setattr(settings, "api_jwt_key", "test-secret-key-for-auth-tests-32b")
+    monkeypatch.setattr(settings, "api_jwt_algorithm", "HS256")
     yield
     DatabaseService.reset_default_instance()
     login_limiter._records.clear()
@@ -38,7 +38,9 @@ def test_signup_creates_user_and_progress_atomically(client, monkeypatch):
         captured["initial_progress"] = initial_progress
         return dict(user_data)
 
-    monkeypatch.setattr(DatabaseService, "get_user_by_email", staticmethod(lambda email: None))
+    monkeypatch.setattr(
+        DatabaseService, "get_user_by_email", staticmethod(lambda email: None)
+    )
     monkeypatch.setattr(
         DatabaseService,
         "create_user_with_progress",
@@ -68,11 +70,15 @@ def test_signup_creates_user_and_progress_atomically(client, monkeypatch):
 
 
 def test_signup_handles_duplicate_race_and_db_unavailable(client, monkeypatch):
-    monkeypatch.setattr(DatabaseService, "get_user_by_email", staticmethod(lambda email: None))
+    monkeypatch.setattr(
+        DatabaseService, "get_user_by_email", staticmethod(lambda email: None)
+    )
     monkeypatch.setattr(
         DatabaseService,
         "create_user_with_progress",
-        staticmethod(lambda *args, **kwargs: (_ for _ in ()).throw(DuplicateRecordError("23505"))),
+        staticmethod(
+            lambda *args, **kwargs: (_ for _ in ()).throw(DuplicateRecordError("23505"))
+        ),
     )
 
     dup_resp = client.post(
@@ -89,7 +95,9 @@ def test_signup_handles_duplicate_race_and_db_unavailable(client, monkeypatch):
     monkeypatch.setattr(
         DatabaseService,
         "get_user_by_email",
-        staticmethod(lambda email: (_ for _ in ()).throw(DatabaseUnavailableError("down"))),
+        staticmethod(
+            lambda email: (_ for _ in ()).throw(DatabaseUnavailableError("down"))
+        ),
     )
     down_resp = client.post(
         "/api/auth/signup",
@@ -158,7 +166,9 @@ def test_guest_login_persists_user_and_works_with_me_endpoint(client, monkeypatc
         return query
 
     mock_client.table.side_effect = _table
-    monkeypatch.setattr("services.database.client._create_supabase_client", lambda: mock_client)
+    monkeypatch.setattr(
+        "services.database.client._create_supabase_client", lambda: mock_client
+    )
 
     guest_resp = client.post("/api/auth/guest")
     assert guest_resp.status_code == 200
@@ -188,8 +198,12 @@ def test_login_and_refresh_handle_success_and_db_unavailable(client, monkeypatch
         "account_type": "registered",
     }
 
-    monkeypatch.setattr(DatabaseService, "get_user_by_email", staticmethod(lambda email: stored_user))
-    monkeypatch.setattr(DatabaseService, "get_user_by_id", staticmethod(lambda uid: stored_user))
+    monkeypatch.setattr(
+        DatabaseService, "get_user_by_email", staticmethod(lambda email: stored_user)
+    )
+    monkeypatch.setattr(
+        DatabaseService, "get_user_by_id", staticmethod(lambda uid: stored_user)
+    )
 
     login_resp = client.post(
         "/api/auth/login",
@@ -200,17 +214,33 @@ def test_login_and_refresh_handle_success_and_db_unavailable(client, monkeypatch
     refresh_cookie = login_resp.cookies.get("refreshToken")
     assert refresh_cookie
 
-    refresh_resp = client.post("/api/auth/refresh", json={"refreshToken": refresh_cookie})
+    refresh_resp = client.post(
+        "/api/auth/refresh", json={"refreshToken": refresh_cookie}
+    )
     assert refresh_resp.status_code == 200
     assert refresh_resp.json()["accessToken"]
 
     monkeypatch.setattr(
         DatabaseService,
         "get_user_by_email",
-        staticmethod(lambda email: (_ for _ in ()).throw(DatabaseUnavailableError("down"))),
+        staticmethod(
+            lambda email: (_ for _ in ()).throw(DatabaseUnavailableError("down"))
+        ),
     )
     unavailable_resp = client.post(
         "/api/auth/login",
         json={"email": "alice@example.com", "password": "Secret123"},
     )
     assert unavailable_resp.status_code == 503
+
+
+def test_logout_clears_all_auth_cookies(client):
+    response = client.post("/api/auth/logout")
+    assert response.status_code == 200
+    assert response.json()["success"] is True
+
+    set_cookies = response.headers.get_list("set-cookie")
+    joined = " ".join(set_cookies)
+    for name in ("accessToken", "refreshToken"):
+        assert name in joined
+    assert "Max-Age=0" in joined or "max-age=0" in joined

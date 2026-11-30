@@ -1,8 +1,18 @@
+"""Data access layer facade.
+
+The service is composed of small domain mixins.  It can be used either as a
+class-level facade (``DatabaseService.get_user_by_id(...)``) which lazily creates
+a default instance, or as an injected instance (``DatabaseService(client=...)``)
+inside tests and services.
+"""
+
+from __future__ import annotations
+
 import logging
 import threading
-from typing import Any, Optional
+from typing import Any
 
-from modules.common.config import SUPABASE_KEY, SUPABASE_URL
+from modules.common.config import settings
 from services.database.base import (
     _UNSET,
     DatabaseError,
@@ -10,6 +20,8 @@ from services.database.base import (
     DatabaseUnavailableError,
     DuplicateRecordError,
 )
+from services.database.course_groups import CourseGroups
+from services.database.document_chunks import DocumentChunks
 from services.database.documents import Documents
 from services.database.progress import Progress
 from services.database.roadmap import Roadmap
@@ -20,17 +32,19 @@ logger = logging.getLogger(__name__)
 
 
 def _create_supabase_client() -> Any | None:
-    """Lazily initialize and return a Supabase client from configuration."""
-    if not SUPABASE_URL or not SUPABASE_KEY:
-        logger.warning("Supabase credentials are not configured; database client is unavailable.")
+    """Lazily create a Supabase client from validated settings."""
+    if not settings.is_database_configured:
+        logger.warning(
+            "Supabase credentials are not configured; database client is unavailable."
+        )
         return None
 
     try:
         from supabase import create_client
 
-        return create_client(SUPABASE_URL, SUPABASE_KEY)
+        return create_client(settings.supabase_url, settings.supabase_key)
     except Exception:
-        logger.exception("Failed to initialize Supabase client")
+        logger.exception("Failed to initialize the Supabase client")
         return None
 
 
@@ -40,33 +54,20 @@ class DatabaseService(
     Roadmap,
     Progress,
     Submissions,
+    CourseGroups,
+    DocumentChunks,
 ):
-    """
-    Data Access Layer (DAL) Facade kết nối tới Cơ sở dữ liệu Supabase.
-    Hỗ trợ Dependency Injection qua `DatabaseService(client=...)` để dễ kiểm thử,
-    đồng thời giữ tương thích gọi trực tiếp qua class `DatabaseService.<method>(...)`
-    thông qua một instance mặc định được khởi tạo lười (lazy-init).
+    """Facade over the Supabase tables used by the backend."""
 
-    Tổ chức theo mô hình  + Facade trên 6 bảng dữ liệu cốt lõi:
-    1. public.users (Users)
-    2. public.knowledge_documents (Documents)
-    3. public.roadmap_nodes & 4. public.tasks (Roadmap)
-    5. public.user_progress (Progress)
-    6. public.code_submissions (Submissions)
-    """
-
-    _default_instance: Optional["DatabaseService"] = None
+    _default_instance: DatabaseService | None = None
     _default_lock = threading.Lock()
 
     def __init__(self, client: Any = _UNSET) -> None:
-        if client is _UNSET:
-            self._client = _create_supabase_client()
-        else:
-            self._client = client
+        self._client = _create_supabase_client() if client is _UNSET else client
 
     @classmethod
-    def _get_default_instance(cls) -> "DatabaseService":
-        """Return the lazily-initialized default DatabaseService instance."""
+    def _get_default_instance(cls) -> DatabaseService:
+        """Return the lazily-initialized default instance."""
         if cls._default_instance is None:
             with cls._default_lock:
                 if cls._default_instance is None:
@@ -75,7 +76,7 @@ class DatabaseService(
 
     @classmethod
     def reset_default_instance(cls) -> None:
-        """Reset the cached default instance (primarily for testing)."""
+        """Reset the cached default instance (primarily for tests)."""
         with cls._default_lock:
             cls._default_instance = None
 
