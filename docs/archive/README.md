@@ -5,8 +5,8 @@ proposals and audits that no longer match the implemented backend.
 
 Current documentation:
 
-- [`../architecture.md`](../architecture.md) — implemented architecture.
-- [`../api.md`](../api.md) — implemented HTTP API.
+- [`../architecture/README.md`](../architecture/README.md) — implemented architecture.
+- [`../api/README.md`](../api/README.md) — implemented HTTP API.
 - [`../database/`](../database/README.md) — deployed schema, optional
   extensions, migrations and audit findings.
 

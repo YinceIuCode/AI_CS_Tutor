@@ -28,7 +28,7 @@ from modules.common.error import (
     NoTestFound,
     UnsupportedLanguage,
 )
-from modules.common.request import CodeRunRequest, CodeSubmitRequest
+from modules.common.request import ExerciseRunRequest, ExerciseSubmissionRequest
 from modules.common.response import (
     CodeJudgeResponse,
     Verdict,
@@ -40,7 +40,7 @@ from services.database import DatabaseError, DatabaseService
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/code", tags=["Code Judge"])
+router = APIRouter(prefix="/exercise", tags=["Exercise"])
 
 _EXT = {"python": "py", "c": "c", "cpp": "cpp"}
 _LANGUAGE_ALIASES = {
@@ -449,8 +449,8 @@ def _aggregate_message(verdict: Verdict, outcomes: list[TestOutcome]) -> str:
 # ====================================================================
 
 
-@router.post("/run")
-def run_code(payload: CodeRunRequest):
+@router.post("/runs")
+def run_code(payload: ExerciseRunRequest):
     """Run the public/sample test cases only (fast feedback)."""
     try:
         task = _load_coding_task(payload.taskId)
@@ -469,9 +469,9 @@ def run_code(payload: CodeRunRequest):
     )
 
 
-@router.post("/submit")
+@router.post("/submissions")
 def submit_code(
-    payload: CodeSubmitRequest,
+    payload: ExerciseSubmissionRequest,
     current_user: Annotated[dict[str, Any], Depends(get_current_user)],
 ):
     """Grade all test cases, persist the submission and update progress."""

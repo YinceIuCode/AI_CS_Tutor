@@ -1,6 +1,6 @@
 # AI CS Tutor - Automated DSA Learning Pathway
 
-AI CS Tutor is an educational project developed as part of the Computational Thinking course. The system supports Data Structures and Algorithms (DSA) learning by turning course materials into a roadmap, evaluating student code in a sandbox, and providing Socratic hints instead of full solutions.
+AI CS Tutor is an educational project developed as part of the Computational Thinking course. The system supports Data Structures and Algorithms (DSA) learning by presenting course materials and practice tasks as a roadmap, evaluating student code in a sandbox, and providing Socratic hints instead of full solutions.
 
 The backend is a FastAPI service in `api/`. The Next.js client lives in `web/`.
 
@@ -26,7 +26,10 @@ The system:
 - grades quizzes and hides answer keys from the client;
 - provides Socratic tutoring through Gemini, with a deterministic fallback when no API key is configured.
 
-Implemented API details are in [`docs/api.md`](docs/api.md). Architecture, judge isolation, OCR and database design are in [`docs/architecture.md`](docs/architecture.md) and [`docs/database/`](docs/database/README.md).
+Implemented API details are in [`docs/api/`](docs/api/README.md). Architecture,
+judge isolation, OCR, AI tutoring and database design are in
+[`docs/architecture/`](docs/architecture/README.md) and
+[`docs/database/`](docs/database/README.md).
 
 ## Installation
 
@@ -99,7 +102,11 @@ All backend settings are typed in `api/modules/common/config.py` and loaded from
 
 Invalid enum values (JWT algorithm, judge backend, output comparison, cookie `SameSite`) fail fast at startup.
 
-Without Supabase credentials the application still starts and serves `/`, `/health`, the judge and the tutor, but auth, progress, roadmap and database-backed document persistence return `503`. Without `GEMINI_KEY` the tutor uses its local fallback.
+Without Supabase credentials the application still starts and serves `/` and
+`/health`. Routes that read tasks, roadmaps, users or progress return `503`,
+including the judge and tutor routes, because they need a task from the
+database. Without `GEMINI_KEY` the tutor uses its local fallback once a task has
+been loaded.
 
 ## Database setup
 
@@ -229,7 +236,7 @@ AI_CS_Tutor/
 │   │   ├── api/             # app factory, health, middleware wiring
 │   │   ├── authenticate/    # login, signup, refresh, guest, logout, JWT, deps
 │   │   ├── common/          # config, errors, responses, requests, observability
-│   │   ├── exercise/        # judge engine, sandbox, /api/code endpoints
+│   │   ├── exercise/        # judge engine, sandbox, /exercise endpoints
 │   │   └── lecture/         # roadmap/tasks/quiz/progress, OCR upload, tutor
 │   ├── services/
 │   │   ├── ai/              # Gemini client + deterministic fallback
@@ -243,8 +250,8 @@ AI_CS_Tutor/
 │   ├── Dockerfile
 │   └── pyproject.toml
 ├── docs/
-│   ├── api.md               # implemented HTTP API reference
-│   ├── architecture.md      # system and backend architecture
+│   ├── api/                 # HTTP conventions, resources and client migration
+│   ├── architecture/        # implemented backend architecture and lifecycles
 │   ├── database/            # schema, migrations, audit findings
 │   └── archive/             # historical design documents (not current)
 ├── scripts/                 # cross-platform dev runners
@@ -269,7 +276,7 @@ AI_CS_Tutor/
 
 - Ensure Node.js 20+ is installed and `npm install` completed.
 - Ensure port 3000 is free and `NEXT_PUBLIC_API_URL` points to the backend.
-- Progress sync requires credentials or an `Authorization` header; see the client contract notes in [`docs/api.md`](docs/api.md).
+- Progress sync requires credentials or an `Authorization` header; see the client migration notes in [`docs/api/client-migration.md`](docs/api/client-migration.md).
 
 ## Contributing
 

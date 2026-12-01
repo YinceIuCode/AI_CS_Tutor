@@ -68,7 +68,7 @@ def test_code_run_uses_public_cases_only(client, monkeypatch):
     )
 
     response = client.post(
-        "/api/code/run",
+        "/exercise/runs",
         json={
             "taskId": "task-1",
             "code": "a, b = map(int, input().split())\nprint(a + b)\n",
@@ -91,7 +91,7 @@ def test_code_run_reports_wrong_answer(client, monkeypatch):
         staticmethod(lambda _id: _coding_task(include_hidden=False)),
     )
     response = client.post(
-        "/api/code/run",
+        "/exercise/runs",
         json={
             "taskId": "task-1",
             "code": "print(0)\n",
@@ -109,7 +109,7 @@ def test_code_run_returns_404_and_400(client, monkeypatch):
         DatabaseService, "get_task_by_id", staticmethod(lambda _id: None)
     )
     response = client.post(
-        "/api/code/run",
+        "/exercise/runs",
         json={"taskId": "missing", "code": "print(1)", "language": "python"},
     )
     assert response.status_code == 404
@@ -126,7 +126,7 @@ def test_code_run_returns_404_and_400(client, monkeypatch):
         ),
     )
     response = client.post(
-        "/api/code/run",
+        "/exercise/runs",
         json={"taskId": "t", "code": "print(1)", "language": "python"},
     )
     assert response.status_code == 400
@@ -139,13 +139,13 @@ def test_code_run_rejects_unsupported_language_and_empty_source(client, monkeypa
         staticmethod(lambda _id: _coding_task()),
     )
     response = client.post(
-        "/api/code/run",
+        "/exercise/runs",
         json={"taskId": "task-1", "code": "print(1)", "language": "rust"},
     )
     assert response.status_code == 400
 
     response = client.post(
-        "/api/code/run",
+        "/exercise/runs",
         json={"taskId": "task-1", "code": "   ", "language": "python"},
     )
     assert response.status_code == 422
@@ -158,7 +158,7 @@ def test_code_run_requires_test_cases(client, monkeypatch):
         DatabaseService, "get_task_by_id", staticmethod(lambda _id: task)
     )
     response = client.post(
-        "/api/code/run",
+        "/exercise/runs",
         json={"taskId": "task-1", "code": "print(1)", "language": "python"},
     )
     assert response.status_code == 422
@@ -171,7 +171,7 @@ def test_code_submit_requires_authentication(client, monkeypatch):
         staticmethod(lambda _id: _coding_task()),
     )
     response = client.post(
-        "/api/code/submit",
+        "/exercise/submissions",
         json={"taskId": "task-1", "code": "print(1)", "language": "python"},
     )
     assert response.status_code == 401
@@ -197,7 +197,7 @@ def test_code_submit_masks_hidden_cases_and_persists(client, monkeypatch):
     )
 
     response = client.post(
-        "/api/code/submit",
+        "/exercise/submissions",
         headers=_auth(),
         json={
             "taskId": "task-1",
@@ -244,7 +244,7 @@ def test_code_submit_does_not_complete_task_on_failure(client, monkeypatch):
     monkeypatch.setattr(DatabaseService, "mark_task_completed", staticmethod(_mark))
 
     response = client.post(
-        "/api/code/submit",
+        "/exercise/submissions",
         headers=_auth(),
         json={"taskId": "task-1", "code": "print(0)", "language": "python"},
     )
@@ -267,7 +267,7 @@ def test_code_submit_tolerates_persistence_failure(client, monkeypatch):
 
     monkeypatch.setattr(DatabaseService, "record_submission", staticmethod(_fail))
     response = client.post(
-        "/api/code/submit",
+        "/exercise/submissions",
         headers=_auth(),
         json={
             "taskId": "task-1",

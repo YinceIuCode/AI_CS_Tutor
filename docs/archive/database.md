@@ -8,9 +8,9 @@
 > triển khai. Backend hiện định nghĩa thêm hai bảng mở rộng tùy chọn
 > (`course_groups`, `document_chunks`) cùng các cột tùy chọn cho
 > `knowledge_documents`/`roadmap_nodes` phục vụ chống trùng lặp và RAG. Xem
-> [`docs/database/README.md`](database/README.md),
-> [`schema.md`](database/schema.md), [`migrations.md`](database/migrations.md)
-> và [`findings.md`](database/findings.md) để biết trạng thái
+> [`docs/database/README.md`](../database/README.md),
+> [`schema.md`](../database/schema.md), [`migrations.md`](../database/migrations.md)
+> và [`findings.md`](../database/findings.md) để biết trạng thái
 > implemented/partial/planned. Ứng dụng vẫn hoạt động nếu chưa chạy migration.
 
 ---

@@ -39,13 +39,13 @@ class RefreshRequest(_RequestModel):
 # ====================================================================
 
 
-class CodeRunRequest(_RequestModel):
+class ExerciseRunRequest(_RequestModel):
     taskId: str = Field(..., min_length=1, max_length=200)
     code: str = Field(..., min_length=1, max_length=64 * 1024)
     language: str = Field(default="C++", max_length=32)
 
 
-class CodeSubmitRequest(_RequestModel):
+class ExerciseSubmissionRequest(_RequestModel):
     taskId: str = Field(..., min_length=1, max_length=200)
     code: str = Field(..., min_length=1, max_length=64 * 1024)
     language: str = Field(default="C++", max_length=32)
@@ -56,8 +56,7 @@ class CodeSubmitRequest(_RequestModel):
 # ====================================================================
 
 
-class QuizEvaluateRequest(_RequestModel):
-    taskId: str = Field(..., min_length=1, max_length=200)
+class QuizAttemptRequest(_RequestModel):
     selectedOption: str = Field(..., min_length=1, max_length=16)
 
 
@@ -66,9 +65,8 @@ class QuizEvaluateRequest(_RequestModel):
 # ====================================================================
 
 
-class TutorChatRequest(_RequestModel):
+class TutorGuidanceRequest(_RequestModel):
     nodeId: str | None = Field(default=None, max_length=200)
-    taskId: str = Field(..., min_length=1, max_length=200)
     studentCode: str = Field(default="", max_length=64 * 1024)
     studentMessage: str = Field(..., min_length=1, max_length=8000)
     errorLog: str | None = Field(default=None, max_length=8000)

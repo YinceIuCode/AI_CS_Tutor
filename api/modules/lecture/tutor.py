@@ -1,4 +1,4 @@
-"""Socratic tutor chat endpoint."""
+"""Socratic tutor guidance endpoint."""
 
 from __future__ import annotations
 
@@ -6,21 +6,21 @@ import logging
 
 from fastapi import APIRouter
 
-from modules.common.request import TutorChatRequest
+from modules.common.request import TutorGuidanceRequest
 from modules.common.response import error_response, success_response
 from services.ai.client import AIService
 from services.database import DatabaseError, DatabaseService
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/tutor", tags=["Socratic Tutor"])
+router = APIRouter(prefix="/lecture", tags=["Lecture"])
 
 
-@router.post("/chat")
-def tutor_chat(payload: TutorChatRequest):
+@router.post("/tasks/{task_id}/guidance")
+def create_task_guidance(task_id: str, payload: TutorGuidanceRequest):
     """Return Socratic guidance for a task without leaking the solution."""
     try:
-        task = DatabaseService.get_task_by_id(payload.taskId)
+        task = DatabaseService.get_task_by_id(task_id)
     except DatabaseError:
         logger.exception("Database error during tutor task lookup")
         return error_response(

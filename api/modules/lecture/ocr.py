@@ -31,10 +31,10 @@ from services.document.pdf import (
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/documents", tags=["Lecture & Syllabus OCR"])
+router = APIRouter(prefix="/lecture/documents", tags=["Lecture"])
 
 
-@router.post("/upload")
+@router.post("")
 async def upload_syllabus_document(
     file: Annotated[UploadFile, File(...)],
     current_user: Annotated[dict[str, Any], Depends(require_role("admin", "tutor"))],

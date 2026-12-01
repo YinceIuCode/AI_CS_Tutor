@@ -30,7 +30,7 @@ from services.database import (
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/auth", tags=["Authentication"])
+router = APIRouter(prefix="/authenticate", tags=["Authentication"])
 
 EMAIL_REGEX = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 
@@ -55,8 +55,7 @@ def _validate_signup(request: SignupRequest) -> tuple[str, str, str] | None:
     return full_name, email, password
 
 
-@router.post("/register")
-@router.post("/signup")
+@router.post("/users")
 def signup(request: SignupRequest):
     """Register a new student account and initialize its progress row."""
     validated = _validate_signup(request)

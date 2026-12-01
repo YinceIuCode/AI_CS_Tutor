@@ -41,7 +41,7 @@ def test_signup_creates_user_and_progress_atomically(client, monkeypatch):
     )
 
     resp = client.post(
-        "/api/auth/signup",
+        "/authenticate/users",
         json={
             "fullName": "Nguyen Van A",
             "email": "Student@HCMUS.edu.vn",
@@ -75,7 +75,7 @@ def test_signup_handles_duplicate_race_and_db_unavailable(client, monkeypatch):
     )
 
     dup_resp = client.post(
-        "/api/auth/signup",
+        "/authenticate/users",
         json={
             "fullName": "Dup User",
             "email": "dup@example.com",
@@ -93,7 +93,7 @@ def test_signup_handles_duplicate_race_and_db_unavailable(client, monkeypatch):
         ),
     )
     down_resp = client.post(
-        "/api/auth/signup",
+        "/authenticate/users",
         json={
             "fullName": "User",
             "email": "user@example.com",
@@ -163,7 +163,7 @@ def test_guest_login_persists_user_and_works_with_me_endpoint(client, monkeypatc
         "services.database.client._create_supabase_client", lambda: mock_client
     )
 
-    guest_resp = client.post("/api/auth/guest")
+    guest_resp = client.post("/authenticate/guests")
     assert guest_resp.status_code == 200
     guest_body = guest_resp.json()
     guest_id = guest_body["user"]["id"]
@@ -174,7 +174,9 @@ def test_guest_login_persists_user_and_works_with_me_endpoint(client, monkeypatc
     assert users_store[guest_id]["password_hash"] is None
     assert guest_id in progress_store
 
-    me_resp = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+    me_resp = client.get(
+        "/authenticate/users/me", headers={"Authorization": f"Bearer {token}"}
+    )
     assert me_resp.status_code == 200
     assert me_resp.json()["user"]["id"] == guest_id
     assert me_resp.json()["user"]["accountType"] == "guest"
@@ -199,7 +201,7 @@ def test_login_and_refresh_handle_success_and_db_unavailable(client, monkeypatch
     )
 
     login_resp = client.post(
-        "/api/auth/login",
+        "/authenticate/sessions",
         json={"email": "Alice@Example.com", "password": "Secret123"},
     )
     assert login_resp.status_code == 200
@@ -207,8 +209,8 @@ def test_login_and_refresh_handle_success_and_db_unavailable(client, monkeypatch
     refresh_cookie = login_resp.cookies.get("refreshToken")
     assert refresh_cookie
 
-    refresh_resp = client.post(
-        "/api/auth/refresh", json={"refreshToken": refresh_cookie}
+    refresh_resp = client.patch(
+        "/authenticate/sessions/current", json={"refreshToken": refresh_cookie}
     )
     assert refresh_resp.status_code == 200
     assert refresh_resp.json()["accessToken"]
@@ -221,14 +223,14 @@ def test_login_and_refresh_handle_success_and_db_unavailable(client, monkeypatch
         ),
     )
     unavailable_resp = client.post(
-        "/api/auth/login",
+        "/authenticate/sessions",
         json={"email": "alice@example.com", "password": "Secret123"},
     )
     assert unavailable_resp.status_code == 503
 
 
 def test_logout_clears_all_auth_cookies(client):
-    response = client.post("/api/auth/logout")
+    response = client.delete("/authenticate/sessions/current")
     assert response.status_code == 200
     assert response.json()["success"] is True
 

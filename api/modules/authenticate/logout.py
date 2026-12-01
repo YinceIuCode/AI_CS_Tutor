@@ -7,10 +7,10 @@ from fastapi import APIRouter, status
 from modules.authenticate.service import clear_auth_cookies
 from modules.common.response import success_response
 
-router = APIRouter(prefix="/api/auth", tags=["Authentication"])
+router = APIRouter(prefix="/authenticate", tags=["Authentication"])
 
 
-@router.post("/logout")
+@router.delete("/sessions/current")
 def logout():
     """Clear authentication cookies and let the client discard its session."""
     response = success_response(

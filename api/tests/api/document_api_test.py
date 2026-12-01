@@ -87,7 +87,7 @@ def _fake_extraction(filename: str = "syllabus.pdf") -> PdfExtraction:
 
 def test_upload_requires_admin_or_tutor(client):
     response = client.post(
-        "/api/documents/upload",
+        "/lecture/documents",
         files={
             "file": ("syllabus.pdf", _make_text_pdf("Chapter 1"), "application/pdf")
         },
@@ -95,7 +95,7 @@ def test_upload_requires_admin_or_tutor(client):
     assert response.status_code == 401
 
     response = client.post(
-        "/api/documents/upload",
+        "/lecture/documents",
         headers=_auth("student"),
         files={
             "file": ("syllabus.pdf", _make_text_pdf("Chapter 1"), "application/pdf")
@@ -111,7 +111,7 @@ def test_upload_persists_index_and_detects_duplicates(client, monkeypatch):
     )
 
     response = client.post(
-        "/api/documents/upload",
+        "/lecture/documents",
         headers=_auth(),
         files={"file": ("syllabus.pdf", b"%PDF-1.4 fake", "application/pdf")},
     )
@@ -125,7 +125,7 @@ def test_upload_persists_index_and_detects_duplicates(client, monkeypatch):
     assert Path(settings.api_ocr_storage_dir, "a" * 64 + ".json").is_file()
 
     duplicate = client.post(
-        "/api/documents/upload",
+        "/lecture/documents",
         headers=_auth(),
         files={"file": ("syllabus.pdf", b"%PDF-1.4 fake", "application/pdf")},
     )
@@ -135,7 +135,7 @@ def test_upload_persists_index_and_detects_duplicates(client, monkeypatch):
 
 def test_upload_rejects_non_pdf_and_oversized_files(client, monkeypatch):
     response = client.post(
-        "/api/documents/upload",
+        "/lecture/documents",
         headers=_auth(),
         files={"file": ("notes.txt", b"hello", "text/plain")},
     )
@@ -143,7 +143,7 @@ def test_upload_rejects_non_pdf_and_oversized_files(client, monkeypatch):
 
     monkeypatch.setattr(settings, "api_ocr_max_file_mb", 1)
     response = client.post(
-        "/api/documents/upload",
+        "/lecture/documents",
         headers=_auth(),
         files={
             "file": (
@@ -158,7 +158,7 @@ def test_upload_rejects_non_pdf_and_oversized_files(client, monkeypatch):
 
 def test_upload_returns_400_for_invalid_pdf(client):
     response = client.post(
-        "/api/documents/upload",
+        "/lecture/documents",
         headers=_auth(),
         files={"file": ("broken.pdf", b"not really a pdf", "application/pdf")},
     )
@@ -194,7 +194,7 @@ def test_upload_persists_to_database_when_configured(client, monkeypatch):
     )
 
     response = client.post(
-        "/api/documents/upload",
+        "/lecture/documents",
         headers=_auth(),
         files={"file": ("syllabus.pdf", b"%PDF-1.4 fake", "application/pdf")},
     )

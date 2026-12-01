@@ -14,7 +14,7 @@ def _settings(monkeypatch):
     DatabaseService.reset_default_instance()
 
 
-def test_tutor_chat_returns_guidance(client, monkeypatch):
+def test_tutor_guidance_returns_guidance(client, monkeypatch):
     task = {"id": "task-1", "node_id": "node-1", "title": "Rotate"}
     node = {
         "id": "node-1",
@@ -29,9 +29,8 @@ def test_tutor_chat_returns_guidance(client, monkeypatch):
     )
 
     response = client.post(
-        "/api/tutor/chat",
+        "/lecture/tasks/task-1/guidance",
         json={
-            "taskId": "task-1",
             "studentCode": "int main(){}",
             "studentMessage": "Why does my tree break?",
         },
@@ -42,30 +41,30 @@ def test_tutor_chat_returns_guidance(client, monkeypatch):
     assert "balance factor" in body["reply"]
 
 
-def test_tutor_chat_returns_404_for_unknown_task(client, monkeypatch):
+def test_tutor_guidance_returns_404_for_unknown_task(client, monkeypatch):
     monkeypatch.setattr(
         DatabaseService, "get_task_by_id", staticmethod(lambda _id: None)
     )
     response = client.post(
-        "/api/tutor/chat",
-        json={"taskId": "missing", "studentMessage": "Help"},
+        "/lecture/tasks/missing/guidance",
+        json={"studentMessage": "Help"},
     )
     assert response.status_code == 404
 
 
-def test_tutor_chat_returns_503_on_database_error(client, monkeypatch):
+def test_tutor_guidance_returns_503_on_database_error(client, monkeypatch):
     def _raise(_id):
         raise DatabaseUnavailableError("down")
 
     monkeypatch.setattr(DatabaseService, "get_task_by_id", staticmethod(_raise))
     response = client.post(
-        "/api/tutor/chat",
-        json={"taskId": "task-1", "studentMessage": "Help"},
+        "/lecture/tasks/task-1/guidance",
+        json={"studentMessage": "Help"},
     )
     assert response.status_code == 503
 
 
-def test_tutor_chat_ignores_missing_node_lookup(client, monkeypatch):
+def test_tutor_guidance_ignores_missing_node_lookup(client, monkeypatch):
     task = {"id": "task-1", "node_id": "node-1", "title": "Rotate"}
     monkeypatch.setattr(
         DatabaseService, "get_task_by_id", staticmethod(lambda _id: task)
@@ -76,24 +75,24 @@ def test_tutor_chat_ignores_missing_node_lookup(client, monkeypatch):
 
     monkeypatch.setattr(DatabaseService, "get_roadmap_node_by_id", staticmethod(_raise))
     response = client.post(
-        "/api/tutor/chat",
-        json={"taskId": "task-1", "studentMessage": "Help"},
+        "/lecture/tasks/task-1/guidance",
+        json={"studentMessage": "Help"},
     )
     assert response.status_code == 200
 
 
-def test_tutor_chat_validates_payload(client):
-    response = client.post("/api/tutor/chat", json={"taskId": "task-1"})
+def test_tutor_guidance_validates_payload(client):
+    response = client.post("/lecture/tasks/task-1/guidance", json={})
     assert response.status_code == 422
 
     response = client.post(
-        "/api/tutor/chat",
-        json={"taskId": "task-1", "studentMessage": ""},
+        "/lecture/tasks/task-1/guidance",
+        json={"studentMessage": ""},
     )
     assert response.status_code == 422
 
 
-def test_tutor_chat_passes_error_log_and_question(client, monkeypatch):
+def test_tutor_guidance_passes_error_log_and_question(client, monkeypatch):
     task = {"id": "task-1", "node_id": "node-1", "title": "Rotate"}
     node = {"id": "node-1", "label": "Trees", "socratic_profile": {}}
     monkeypatch.setattr(
@@ -114,9 +113,8 @@ def test_tutor_chat_passes_error_log_and_question(client, monkeypatch):
     )
 
     response = client.post(
-        "/api/tutor/chat",
+        "/lecture/tasks/task-1/guidance",
         json={
-            "taskId": "task-1",
             "studentCode": "code",
             "studentMessage": "Why?",
             "errorLog": "segfault",
@@ -128,7 +126,7 @@ def test_tutor_chat_passes_error_log_and_question(client, monkeypatch):
     assert captured["topic_label"] == "Trees"
 
 
-def test_tutor_chat_uses_task_title_when_node_missing(client, monkeypatch):
+def test_tutor_guidance_uses_task_title_when_node_missing(client, monkeypatch):
     task = {"id": "task-1", "title": "Rotate"}
     monkeypatch.setattr(
         DatabaseService, "get_task_by_id", staticmethod(lambda _id: task)
@@ -144,8 +142,8 @@ def test_tutor_chat_uses_task_title_when_node_missing(client, monkeypatch):
         staticmethod(_fake_generate),
     )
     response = client.post(
-        "/api/tutor/chat",
-        json={"taskId": "task-1", "studentMessage": "Why?"},
+        "/lecture/tasks/task-1/guidance",
+        json={"studentMessage": "Why?"},
     )
     assert response.status_code == 200
     assert captured["topic_label"] == "Rotate"

@@ -1,4 +1,4 @@
-"""Authentication endpoints: login, refresh, profile and guest sessions."""
+"""Authentication resources: sessions, the current profile and guest accounts."""
 
 from __future__ import annotations
 
@@ -32,10 +32,10 @@ from services.database import DatabaseError, DatabaseService
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/auth", tags=["Authentication"])
+router = APIRouter(prefix="/authenticate", tags=["Authentication"])
 
 
-@router.post("/login")
+@router.post("/sessions")
 def login(request_data: LoginRequest, request: Request):
     """Authenticate a registered user and issue access/refresh tokens."""
     client_ip = get_client_ip(request)
@@ -123,7 +123,7 @@ def login(request_data: LoginRequest, request: Request):
     return json_response
 
 
-@router.post("/refresh")
+@router.patch("/sessions/current")
 def refresh_token_endpoint(request: Request, body: RefreshRequest | None = None):
     """Issue a new access token from a valid refresh token."""
     if not settings.is_jwt_configured:
@@ -197,7 +197,7 @@ def refresh_token_endpoint(request: Request, body: RefreshRequest | None = None)
     return json_response
 
 
-@router.get("/me")
+@router.get("/users/me")
 def get_current_user_profile(
     current_user: Annotated[dict[str, Any], Depends(get_current_user)],
 ):
@@ -230,7 +230,7 @@ def get_current_user_profile(
     return success_response(data={"user": user_payload}, message="Profile retrieved.")
 
 
-@router.post("/guest")
+@router.post("/guests")
 def login_as_guest():
     """Create a temporary guest account and progress row."""
     guest_id = str(uuid.uuid4())

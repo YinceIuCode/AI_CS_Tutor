@@ -12,13 +12,13 @@ from modules.authenticate.dependencies import (
     get_current_user,
     require_self_or_admin,
 )
-from modules.common.request import QuizEvaluateRequest, UpdateProgressRequest
+from modules.common.request import QuizAttemptRequest, UpdateProgressRequest
 from modules.common.response import error_response, success_response
 from services.database import DatabaseError, DatabaseService
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api", tags=["Roadmap & Lectures"])
+router = APIRouter(prefix="/lecture", tags=["Lecture"])
 
 _DEFAULT_DOCUMENT_ID = "00000005-0000-4000-8000-000000000001"
 _COURSE_TITLES = (
@@ -167,7 +167,7 @@ def _find_correct_option(
 # ====================================================================
 
 
-@router.get("/roadmap")
+@router.get("/roadmaps")
 def get_roadmap(document_id: str | None = None):
     """Return the skill tree for a document, including its tasks."""
     try:
@@ -261,11 +261,11 @@ def get_task_detail(task_id: str):
 # ====================================================================
 
 
-@router.post("/quiz/evaluate")
-def evaluate_quiz(request: QuizEvaluateRequest):
+@router.post("/tasks/{task_id}/quiz-attempts")
+def create_quiz_attempt(task_id: str, request: QuizAttemptRequest):
     """Grade a quiz answer on the server without exposing the answer key."""
     try:
-        task = _load_task(request.taskId)
+        task = _load_task(task_id)
     except DatabaseError as exc:
         return _database_error_response(f"quiz.get: {exc}")
 
@@ -319,7 +319,7 @@ def evaluate_quiz(request: QuizEvaluateRequest):
 # ====================================================================
 
 
-@router.get("/progress/{user_id}")
+@router.get("/users/{user_id}/progress")
 def get_user_progress(
     user_id: str,
     current_user: Annotated[dict[str, Any], Depends(get_current_user)],
@@ -347,7 +347,7 @@ def get_user_progress(
     )
 
 
-@router.put("/progress/{user_id}")
+@router.patch("/users/{user_id}/progress")
 def update_user_progress(
     user_id: str,
     payload: UpdateProgressRequest,
@@ -371,7 +371,7 @@ def update_user_progress(
     try:
         persisted = DatabaseService.upsert_user_progress(update_data)
     except DatabaseError as exc:
-        return _database_error_response(f"progress.put: {exc}")
+        return _database_error_response(f"progress.patch: {exc}")
 
     if not persisted:
         return error_response(

@@ -106,7 +106,7 @@ def test_roadmap_returns_camel_case_nodes_and_tasks(client, monkeypatch):
         staticmethod(lambda _doc=None: _tasks()),
     )
 
-    response = client.get("/api/roadmap?document_id=doc-dsa")
+    response = client.get("/lecture/roadmaps?document_id=doc-dsa")
     assert response.status_code == 200
     body = response.json()
     assert body["success"] is True
@@ -149,7 +149,7 @@ def test_task_detail_strips_quiz_answer_key(client, monkeypatch):
         DatabaseService, "get_task_by_id", staticmethod(lambda _id: task)
     )
 
-    response = client.get("/api/tasks/quiz-1")
+    response = client.get("/lecture/tasks/quiz-1")
     assert response.status_code == 200
     body = response.json()
     assert body["id"] == "quiz-1"
@@ -183,7 +183,7 @@ def test_task_detail_hides_private_test_cases_and_keeps_visualization(
         DatabaseService, "get_task_by_id", staticmethod(lambda _id: task)
     )
 
-    response = client.get("/api/tasks/coding-1")
+    response = client.get("/lecture/tasks/coding-1")
     assert response.status_code == 200
     body = response.json()
     assert len(body["testCases"]) == 1
@@ -196,7 +196,7 @@ def test_task_detail_returns_404_for_unknown_task(client, monkeypatch):
     monkeypatch.setattr(
         DatabaseService, "get_task_by_id", staticmethod(lambda _id: None)
     )
-    response = client.get("/api/tasks/missing")
+    response = client.get("/lecture/tasks/missing")
     assert response.status_code == 404
 
 
@@ -218,7 +218,7 @@ def test_quiz_evaluate_correct_and_incorrect(client, monkeypatch):
     )
 
     correct = client.post(
-        "/api/quiz/evaluate", json={"taskId": "quiz-1", "selectedOption": "A"}
+        "/lecture/tasks/quiz-1/quiz-attempts", json={"selectedOption": "A"}
     )
     assert correct.status_code == 200
     body = correct.json()
@@ -227,7 +227,7 @@ def test_quiz_evaluate_correct_and_incorrect(client, monkeypatch):
     assert body["explanation"] == "Spot on"
 
     wrong = client.post(
-        "/api/quiz/evaluate", json={"taskId": "quiz-1", "selectedOption": "B"}
+        "/lecture/tasks/quiz-1/quiz-attempts", json={"selectedOption": "B"}
     )
     assert wrong.status_code == 200
     assert wrong.json()["isCorrect"] is False
@@ -239,7 +239,7 @@ def test_quiz_evaluate_rejects_non_quiz(client, monkeypatch):
         DatabaseService, "get_task_by_id", staticmethod(lambda _id: task)
     )
     response = client.post(
-        "/api/quiz/evaluate", json={"taskId": "t", "selectedOption": "A"}
+        "/lecture/tasks/t/quiz-attempts", json={"selectedOption": "A"}
     )
     assert response.status_code == 400
 
@@ -251,20 +251,25 @@ def test_progress_requires_authentication_and_ownership(client, monkeypatch):
         staticmethod(lambda _id: {"completed_tasks": {"t1": True}}),
     )
 
-    assert client.get("/api/progress/user-1").status_code == 401
+    assert client.get("/lecture/users/user-1/progress").status_code == 401
     assert (
-        client.get("/api/progress/user-2", headers=_auth("user-1")).status_code == 403
+        client.get(
+            "/lecture/users/user-2/progress", headers=_auth("user-1")
+        ).status_code
+        == 403
     )
 
-    own = client.get("/api/progress/user-1", headers=_auth("user-1"))
+    own = client.get("/lecture/users/user-1/progress", headers=_auth("user-1"))
     assert own.status_code == 200
     assert own.json()["completedTasks"] == {"t1": True}
 
-    admin = client.get("/api/progress/user-2", headers=_auth("admin-1", "admin"))
+    admin = client.get(
+        "/lecture/users/user-2/progress", headers=_auth("admin-1", "admin")
+    )
     assert admin.status_code == 200
 
 
-def test_progress_put_maps_camel_case_to_database_columns(client, monkeypatch):
+def test_progress_patch_maps_camel_case_to_database_columns(client, monkeypatch):
     captured: dict[str, Any] = {}
 
     def _upsert(payload):
@@ -273,8 +278,8 @@ def test_progress_put_maps_camel_case_to_database_columns(client, monkeypatch):
 
     monkeypatch.setattr(DatabaseService, "upsert_user_progress", staticmethod(_upsert))
 
-    response = client.put(
-        "/api/progress/user-1",
+    response = client.patch(
+        "/lecture/users/user-1/progress",
         headers=_auth("user-1"),
         json={
             "completedTasks": {"task-1": True},
@@ -296,12 +301,12 @@ def test_progress_put_maps_camel_case_to_database_columns(client, monkeypatch):
     assert "file_name" not in captured
 
 
-def test_progress_put_rejects_other_user(client, monkeypatch):
+def test_progress_patch_rejects_other_user(client, monkeypatch):
     monkeypatch.setattr(
         DatabaseService, "upsert_user_progress", staticmethod(lambda _payload: True)
     )
-    response = client.put(
-        "/api/progress/user-2",
+    response = client.patch(
+        "/lecture/users/user-2/progress",
         headers=_auth("user-1"),
         json={"completedTasks": {}},
     )
