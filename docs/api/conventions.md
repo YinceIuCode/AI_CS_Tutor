@@ -1,7 +1,7 @@
 # API Conventions
 
 These rules are implemented by `modules/common/response.py`,
-`modules/common/observability.py`, `modules/common/request.py` and the routers.
+`modules/common/telemetry.py`, `modules/common/request.py` and the routers.
 
 ## Transport
 
@@ -102,7 +102,7 @@ are not logged.
 Routers use Pydantic models from `modules/common/request.py`. Unknown fields are
 ignored (`extra="ignore"`) so older clients do not fail when sending removed
 fields. Validation failures are handled by
-`observability.register_exception_handlers` and return `422` with the Pydantic
+`telemetry.register_exception_handlers` and return `422` with the Pydantic
 error list in `details`.
 
 ## CORS

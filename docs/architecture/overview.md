@@ -60,13 +60,13 @@ api/
 │   │   ├── login.py             # /authenticate/sessions, profile, guests
 │   │   ├── signup.py            # /authenticate/users
 │   │   ├── logout.py            # DELETE /authenticate/sessions/current
-│   │   ├── dependencies.py      # get_current_user, require_role, require_self_or_admin
+│   │   ├── deps.py              # get_current_user, require_role, require_self_or_admin
 │   │   ├── security.py          # bcrypt, JWT, rate limiting, client IP
 │   │   └── service.py           # cookies and shared auth responses
 │   ├── common/
 │   │   ├── config.py            # Settings and runtime paths
 │   │   ├── error.py             # exception hierarchy
-│   │   ├── observability.py     # logging, request IDs, exception handlers
+│   │   ├── telemetry.py         # logging, request IDs, exception handlers
 │   │   ├── request.py           # Pydantic request models
 │   │   └── response.py          # success/error envelope, Verdict
 │   ├── exercise/
@@ -78,7 +78,7 @@ api/
 │       └── tutor.py             # POST /lecture/tasks/{id}/guidance
 ├── services/
 │   ├── ai/client.py             # AIService and Gemini REST call
-│   ├── database/                # facade, mixins, schema.sql, migrations
+│   ├── database/                # facade, mixins, consolidated schema, archive
 │   └── document/pdf.py          # extraction, OCR, chunking, topics
 ├── runtime/                     # generated judge/OCR files (git-ignored)
 ├── tests/

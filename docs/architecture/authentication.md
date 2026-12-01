@@ -27,7 +27,7 @@ flowchart TD
 | `modules/authenticate/signup.py` | Registered user creation |
 | `modules/authenticate/logout.py` | Cookie clearing |
 | `modules/authenticate/security.py` | bcrypt, JWT encode/decode, rate limiter, client IP |
-| `modules/authenticate/dependencies.py` | Token extraction and authorization dependencies |
+| `modules/authenticate/deps.py` | Token extraction and authorization dependencies |
 | `modules/authenticate/service.py` | Cookie helpers, user payload builder, shared error replies |
 | `services/database/users.py` | User lookup/creation and atomic user+progress creation |
 

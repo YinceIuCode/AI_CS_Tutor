@@ -8,7 +8,7 @@ Authentication is implemented by `modules/authenticate/`:
 | `signup.py` | Registered user creation |
 | `logout.py` | Clearing authentication cookies |
 | `security.py` | bcrypt, JWT issuing/validation, login rate limiting, client IP |
-| `dependencies.py` | Access-token extraction and authorization dependencies |
+| `deps.py` | Access-token extraction and authorization dependencies |
 | `service.py` | Shared response, cookie and error helpers |
 
 All routes in this document use the `/authenticate` prefix. The previous

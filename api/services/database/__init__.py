@@ -4,9 +4,9 @@ from services.database.base import (
     DatabaseUnavailableError,
     DuplicateRecordError,
 )
+from services.database.chunks import DocumentChunks
 from services.database.client import DatabaseService
-from services.database.course_groups import CourseGroups
-from services.database.document_chunks import DocumentChunks
+from services.database.courses import CourseGroups
 from services.database.documents import Documents
 from services.database.progress import Progress
 from services.database.roadmap import Roadmap

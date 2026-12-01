@@ -7,14 +7,14 @@ Current documentation:
 
 - [`../architecture/README.md`](../architecture/README.md) — implemented architecture.
 - [`../api/README.md`](../api/README.md) — implemented HTTP API.
-- [`../database/`](../database/README.md) — deployed schema, optional
-  extensions, migrations and audit findings.
+- [`../database/`](../database/README.md) — consolidated schema, migration
+  procedure, optional extensions and audit findings.
 
 Archived material:
 
 | Path | Original purpose | Why it is archived |
 | --- | --- | --- |
-| [`data-model/`](data-model/01_CONCEPTUAL_DATA_MODEL.md) | Pre-implementation conceptual/logical data model and ERD | Proposes a larger multi-course schema than the six-table deployed database |
+| [`data-model/`](data-model/01_CONCEPTUAL_DATA_MODEL.md) | Pre-implementation conceptual/logical data model and ERD | Proposes a larger multi-course schema than the original six-table schema |
 | [`database-audit/`](database-audit/DATABASE_SCHEMA_AUDIT.md) | Early database audit | Written before the current DAL and schema existed |
 | [`database.md`](database.md) | Vietnamese database reference | Superseded by `docs/database/` |
 

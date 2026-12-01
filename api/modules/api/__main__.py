@@ -12,7 +12,7 @@ from modules.authenticate.login import router as login_router
 from modules.authenticate.logout import router as logout_router
 from modules.authenticate.signup import router as signup_router
 from modules.common.config import settings
-from modules.common.observability import (
+from modules.common.telemetry import (
     RequestContextMiddleware,
     configure_logging,
     register_exception_handlers,

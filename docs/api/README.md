@@ -16,7 +16,7 @@ its conventions and the client changes required by the route refactor.
 | [`authentication.md`](authentication.md) | Sessions, registration, refresh, logout, guest accounts and authorization |
 | [`lecture.md`](lecture.md) | Documents, roadmaps, tasks, quiz attempts, progress and tutor guidance |
 | [`exercise.md`](exercise.md) | Code runs and graded submissions |
-| [`client-migration.md`](client-migration.md) | Old-to-new route mapping required in `web/` |
+| [`migration.md`](migration.md) | Old-to-new route mapping required in `web/` |
 
 ## Resource model
 

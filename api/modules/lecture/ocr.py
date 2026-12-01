@@ -12,7 +12,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, File, UploadFile
 from starlette.concurrency import run_in_threadpool
 
-from modules.authenticate.dependencies import require_role
+from modules.authenticate.deps import require_role
 from modules.common.config import settings
 from modules.common.error import (
     DocumentIngestionError,

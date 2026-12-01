@@ -38,7 +38,7 @@ changed. Status markers: **Fixed**, **Partial**, **Planned**, **Accepted**.
 | --- | --- | --- |
 | Seeded coding `testCases` are descriptive, not stdin/stdout | Accepted | Judge correctly returns `WA`; seed data must supply real fixtures |
 | `roadmap_flow_state` seed value `populated` | Fixed | Request validator accepts/normalizes `populated` |
-| No migration history table | Accepted | Migrations are numbered SQL files applied manually |
+| No migration history table | Accepted | Schema changes are SQL files applied manually; historical scripts are archived |
 | `knowledge_documents.file_url` points to local JSON | Partial | Object storage upload is planned |
 
 ## Security posture

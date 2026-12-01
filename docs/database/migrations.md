@@ -1,39 +1,81 @@
-# Migrations
+# Database Initialization and Migration
+
+There are two distinct procedures:
+
+1. **Fresh database** — create the complete current structure from the
+   consolidated schema.
+2. **Existing deployment** — upgrade the original six-table database with the
+   archived additive migration.
+
+Do not use the fresh-install procedure against an already-populated database
+without reviewing compatibility. The consolidated schema uses plain
+`CREATE TABLE` statements and is intended for empty databases.
 
 ## Fresh install
 
-Run `api/services/database/schema.sql` against an empty PostgreSQL/Supabase
-database. It creates the six core tables, the two optional extension tables,
-indexes, constraints and `updated_at` triggers in dependency order.
+Use the consolidated schema against an empty PostgreSQL/Supabase database:
 
 ```bash
 psql "$DATABASE_URL" -f api/services/database/schema.sql
 ```
 
+The file creates the eight tables in foreign-key dependency order, then the
+indexes, the `set_updated_at()` trigger function and the `updated_at` triggers.
+It contains both the original six core tables and the extension objects from the
+additive migration, so no second script is required for a fresh database.
+
 ## Existing six-table deployment
 
-Run the additive migration once. It is idempotent (`IF NOT EXISTS`,
-`ADD COLUMN IF NOT EXISTS`, guarded constraints) and safe to re-run.
+An existing deployment that still has only the original six tables should apply
+the archived additive migration, not the consolidated schema:
 
 ```bash
 psql "$DATABASE_URL" -f \
-  api/services/database/migrations/0002_course_groups_document_chunks.sql
+  api/services/database/archive/0002_course_groups_document_chunks.sql
 ```
+
+Before running it:
+
+1. Back up the database (schema and data).
+2. Confirm the deployment still has the original six tables.
+3. Review the migration statements against the current schema.
+4. Apply it during a maintenance window if concurrent writes matter.
+
+The migration is idempotent: it uses `CREATE TABLE IF NOT EXISTS`,
+`ADD COLUMN IF NOT EXISTS` and guarded constraint checks, so it is safe to
+re-run.
 
 The migration:
 
 1. Creates `course_groups`.
-2. Adds `content_hash`, `page_count`, `ocr_used`, `course_group_id` to
+2. Adds `content_hash`, `page_count`, `ocr_used` and `course_group_id` to
    `knowledge_documents`.
 3. Adds the partial unique index on `content_hash`.
-4. Creates `document_chunks` with its FK, unique constraint and index.
-5. Adds roadmap grounding columns and guarded FKs/check constraints.
+4. Creates `document_chunks` with its foreign key, unique constraint and index.
+5. Adds roadmap grounding columns and guarded foreign-key/check constraints.
 6. Creates the `course_groups` `updated_at` trigger.
+
+After applying it, verify the new tables, columns, indexes and constraints using
+the queries in [`schema.md`](schema.md). The consolidated `schema.sql` is not a
+migration and should not be used to “refresh” an existing database.
+
+## Historical scripts
+
+Both archived scripts retain their original contents:
+
+| Script | Purpose |
+| --- | --- |
+| `api/services/database/archive/original_schema.sql` | Original full schema for the six core tables |
+| `api/services/database/archive/0002_course_groups_document_chunks.sql` | Additive upgrade for an existing six-table deployment |
+
+The archive exists for history and for the existing-deployment upgrade path. The
+current complete structure is defined only by
+`api/services/database/schema.sql`.
 
 ## Rollback notes
 
-There is no down migration. To revert, drop the additive objects only after
-confirming no data must be kept:
+There is no down migration. To revert the additive changes, drop the additive
+objects only after confirming no data must be kept:
 
 ```sql
 DROP TABLE IF EXISTS public.document_chunks;

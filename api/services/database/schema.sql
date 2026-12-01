@@ -1,7 +1,24 @@
--- Standardized PostgreSQL / Supabase schema for OffByOne - AI CS Tutor.
--- Table creation order, constraints, indexes and triggers are valid for direct
--- execution.  The six core tables are deployed; course_groups and
--- document_chunks are additive extensions used by the ingestion/RAG pipeline.
+-- Consolidated PostgreSQL / Supabase schema for OffByOne - AI CS Tutor.
+--
+-- This is the authoritative schema for a fresh database.  It combines the
+-- original six-table schema with the additive 0002 migration
+-- (course_groups, document_chunks, optional metadata columns and grounding
+-- fields).  The historical scripts are kept under ./archive/ for reference.
+--
+-- For an existing deployment, do not run this file as-is.  Follow
+-- docs/database/migrations.md and apply the archived additive migration only
+-- after checking compatibility.
+--
+-- Table creation order follows foreign-key dependencies:
+--   users
+--   course_groups
+--   knowledge_documents
+--   document_chunks
+--   roadmap_nodes
+--   tasks
+--   user_progress
+--   code_submissions
+--   trigger function and triggers
 
 -- ====================================================================
 -- 1. PUBLIC.USERS

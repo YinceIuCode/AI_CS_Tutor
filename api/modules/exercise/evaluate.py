@@ -18,7 +18,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
 
-from modules.authenticate.dependencies import get_current_user
+from modules.authenticate.deps import get_current_user
 from modules.common.config import settings
 from modules.common.error import (
     CodeJudgeError,

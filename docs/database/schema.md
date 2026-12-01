@@ -1,11 +1,19 @@
 # Schema Reference
 
-Source of truth: `api/services/database/schema.sql` (fresh installs) and
-`api/services/database/migrations/0002_course_groups_document_chunks.sql`
-(existing deployments).
+Source of truth: `api/services/database/schema.sql` — the consolidated schema
+for a fresh database. It contains every object from the original six-table
+schema and the additive migration.
 
-Legend: **Core** = present in the deployed six-table schema; **Optional** =
-additive extension that the backend tolerates missing.
+Historical scripts (unchanged, reference only):
+
+- `api/services/database/archive/original_schema.sql` — original six-table
+  schema.
+- `api/services/database/archive/0002_course_groups_document_chunks.sql` —
+  additive upgrade for an existing six-table deployment.
+
+Legend: **Core** = present in the original deployed schema; **Extension** =
+added by the migration and tolerated as optional by the backend on older
+deployments.
 
 ## 1. `public.users` — Core
 
@@ -21,7 +29,21 @@ additive extension that the backend tolerates missing.
 
 Indexes: `users_email_lower_uq` on `lower(email)`.
 
-## 2. `public.knowledge_documents` — Core + optional columns
+## 2. `public.course_groups` — Extension
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | uuid | PK |
+| `name` | varchar | required |
+| `description` | text | |
+| `source_syllabus_hash` | varchar(64) | links to a syllabus digest |
+| `is_reusable` | boolean | default true |
+| `user_id` | uuid | FK → `users` `ON DELETE SET NULL` |
+| `created_at`, `updated_at` | timestamptz | `updated_at` trigger |
+
+Index: `course_groups_syllabus_hash_idx`.
+
+## 3. `public.knowledge_documents` — Core + extension columns
 
 | Column | Type | Notes |
 | --- | --- | --- |
@@ -30,17 +52,22 @@ Indexes: `users_email_lower_uq` on `lower(email)`.
 | `file_url` | text | local `file://` index path in the current implementation |
 | `file_size` | varchar | human-readable size |
 | `status` | varchar | `indexed` \| `processing` \| `error` |
-| `chunks_count` | integer | default 0 |
+| `chunks_count` | integer | default 0 in the consolidated schema |
 | `indexed_at`, `created_at` | timestamptz | |
-| `content_hash` | varchar(64) | **optional**, SHA-256 for dedupe |
-| `page_count` | integer | **optional**, default 0 |
-| `ocr_used` | boolean | **optional**, default false |
-| `course_group_id` | uuid | **optional** FK → `course_groups` |
+| `content_hash` | varchar(64) | **extension**, SHA-256 for dedupe |
+| `page_count` | integer | **extension**, default 0 |
+| `ocr_used` | boolean | **extension**, default false |
+| `course_group_id` | uuid | **extension** FK → `course_groups` |
 
 Unique partial index: `knowledge_documents_content_hash_uq` on `content_hash`
 where not null.
 
-## 3. `public.document_chunks` — Optional
+The archived original schema used `chunks_count` default `48`; the consolidated
+schema uses `0`, matching the current ingestion code. A fresh install therefore
+gets `0`; an existing deployment keeps its column definition unless it is
+changed explicitly.
+
+## 4. `public.document_chunks` — Extension
 
 | Column | Type | Notes |
 | --- | --- | --- |
@@ -56,21 +83,7 @@ where not null.
 Unique: `(document_id, chunk_index)`. Index:
 `(document_id, page_number)`.
 
-## 4. `public.course_groups` — Optional
-
-| Column | Type | Notes |
-| --- | --- | --- |
-| `id` | uuid | PK |
-| `name` | varchar | required |
-| `description` | text | |
-| `source_syllabus_hash` | varchar(64) | links to a syllabus digest |
-| `is_reusable` | boolean | default true |
-| `user_id` | uuid | FK → `users` `ON DELETE SET NULL` |
-| `created_at`, `updated_at` | timestamptz | `updated_at` trigger |
-
-Index: `course_groups_syllabus_hash_idx`.
-
-## 5. `public.roadmap_nodes` — Core + optional columns
+## 5. `public.roadmap_nodes` — Core + extension columns
 
 | Column | Type | Notes |
 | --- | --- | --- |
@@ -84,10 +97,10 @@ Index: `course_groups_syllabus_hash_idx`.
 | `socratic_profile` | jsonb | hints/invariants/misconceptions |
 | `document_id` | uuid | FK → `knowledge_documents` `ON DELETE SET NULL` |
 | `created_at` | timestamptz | |
-| `course_group_id` | uuid | **optional** FK → `course_groups` |
-| `grounding_status` | varchar | **optional** `grounded` \| `partial` \| `ungrounded` |
-| `retrieval_query` | text | **optional** |
-| `outline_embedding` | jsonb | **optional** |
+| `course_group_id` | uuid | **extension** FK → `course_groups` |
+| `grounding_status` | varchar | **extension** `grounded` \| `partial` \| `ungrounded` |
+| `retrieval_query` | text | **extension** |
+| `outline_embedding` | jsonb | **extension** |
 
 Index: `(document_id, sequence_order)`.
 
@@ -149,10 +162,11 @@ Index: `(user_id, task_id, submitted_at DESC)`.
 ```text
 users 1──1 user_progress
 users 1──* code_submissions
-users 1──* course_groups (optional)
-course_groups 1──* knowledge_documents (optional)
+users 1──* course_groups
+course_groups 1──* knowledge_documents
+course_groups 1──* roadmap_nodes
 knowledge_documents 1──* roadmap_nodes
-knowledge_documents 1──* document_chunks (optional)
+knowledge_documents 1──* document_chunks
 roadmap_nodes 1──* tasks
 tasks 1──* code_submissions
 ```

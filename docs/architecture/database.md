@@ -15,8 +15,8 @@ on the access layer and how the application uses it.
 | `Roadmap` | `roadmap.py` | `roadmap_nodes`, `tasks` | `get_roadmap_nodes`, `get_roadmap_node_by_id`, `get_tasks_for_roadmap`, `get_tasks_by_node_ids`, `get_task_by_id`, create/bulk helpers |
 | `Progress` | `progress.py` | `user_progress` | `get_user_progress`, `upsert_user_progress`, `update_code_draft`, `mark_task_completed`, `decrement_hint` |
 | `Submissions` | `submissions.py` | `code_submissions` | `record_submission`, `get_submissions_by_user`, `get_submission_by_id` |
-| `CourseGroups` | `course_groups.py` | `course_groups` (optional) | CRUD and syllabus-hash lookup |
-| `DocumentChunks` | `document_chunks.py` | `document_chunks` (optional) | `get_chunks_by_document`, `create_chunks`, `delete_chunks_by_document` |
+| `CourseGroups` | `courses.py` | `course_groups` (extension) | CRUD and syllabus-hash lookup |
+| `DocumentChunks` | `chunks.py` | `document_chunks` (extension) | `get_chunks_by_document`, `create_chunks`, `delete_chunks_by_document` |
 
 The facade inherits all mixins:
 
@@ -125,7 +125,9 @@ The deployed Supabase snapshot has six core tables:
 `users`, `knowledge_documents`, `roadmap_nodes`, `tasks`, `user_progress`,
 `code_submissions`.
 
-The backend also defines optional:
+The consolidated schema in `api/services/database/schema.sql` contains all of
+these objects. An older deployment may still have only the six core tables, so
+the backend treats the following as optional extensions:
 
 - `course_groups` and `document_chunks` tables;
 - `knowledge_documents.content_hash`, `page_count`, `ocr_used`,
@@ -144,11 +146,13 @@ Because these are additive, callers must tolerate their absence:
 
 There is no migration runner in the application. The schema artifacts live at:
 
-- `api/services/database/schema.sql` — core schema;
-- `api/services/database/migrations/0002_course_groups_document_chunks.sql` —
-  additive tables/columns.
+- `api/services/database/schema.sql` — consolidated schema for fresh databases;
+- `api/services/database/archive/original_schema.sql` — historical six-table
+  schema;
+- `api/services/database/archive/0002_course_groups_document_chunks.sql` —
+  historical additive migration for existing six-table deployments.
 
-Applying them is an operator action described in
+Applying a schema or migration is an operator action described in
 [`../database/migrations.md`](../database/migrations.md). The backend never
 connects to the database during tests; tests inject fake clients or monkeypatch
 the facade methods.

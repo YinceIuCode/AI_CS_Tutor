@@ -8,7 +8,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request, status
 
-from modules.authenticate.dependencies import get_current_user
+from modules.authenticate.deps import get_current_user
 from modules.authenticate.security import (
     create_access_token,
     create_refresh_token,

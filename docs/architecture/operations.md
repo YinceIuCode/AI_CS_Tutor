@@ -127,7 +127,7 @@ Tesseract data is unavailable.
 | Background ingestion/evaluation queue | Not implemented | Requests are synchronous |
 | Refresh-token rotation/revocation | Not implemented | Stateless JWTs, no denylist |
 | Distributed rate limiting | Not implemented | Process-local limiter |
-| Frontend route migration | Required | See [`../api/client-migration.md`](../api/client-migration.md) |
+| Frontend route migration | Required | See [`../api/migration.md`](../api/migration.md) |
 
 ## Known limitations
 

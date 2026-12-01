@@ -8,7 +8,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
 
-from modules.authenticate.dependencies import (
+from modules.authenticate.deps import (
     get_current_user,
     require_self_or_admin,
 )

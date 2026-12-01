@@ -110,11 +110,11 @@ been loaded.
 
 ## Database setup
 
-The authoritative schema is `api/services/database/schema.sql`. It creates the six core tables plus two optional extension tables (`course_groups`, `document_chunks`).
+The authoritative DDL is `api/services/database/schema.sql`. It is a consolidated schema containing the six core tables plus the `course_groups`, `document_chunks` and optional metadata/grounding extensions. Historical scripts are archived under `api/services/database/archive/`.
 
 ### Fresh database
 
-Apply the full schema:
+Apply the consolidated schema only to an empty database:
 
 ```bash
 psql "$DATABASE_URL" -f api/services/database/schema.sql
@@ -124,16 +124,16 @@ Or paste the file into the Supabase SQL editor.
 
 ### Existing six-table deployment
 
-Apply the additive, idempotent migration:
+Do **not** run the consolidated schema against an already-populated database. Apply the archived additive, idempotent migration after checking compatibility and taking a backup:
 
 ```bash
 psql "$DATABASE_URL" -f \
-  api/services/database/migrations/0002_course_groups_document_chunks.sql
+  api/services/database/archive/0002_course_groups_document_chunks.sql
 ```
 
 The backend tolerates the migration not being applied: content-hash deduplication and database-backed chunk storage degrade gracefully, and ingestion keeps a local JSON index under `api/runtime/ocr/`.
 
-See [`docs/database/migrations.md`](docs/database/migrations.md) for details and rollback notes. Tests never connect to a real database; they inject an in-memory fake Supabase client.
+See [`docs/database/migrations.md`](docs/database/migrations.md) for the full procedure and rollback notes. Tests never connect to a real database; they inject an in-memory fake Supabase client.
 
 ## Execution
 
@@ -235,12 +235,12 @@ AI_CS_Tutor/
 │   ├── modules/
 │   │   ├── api/             # app factory, health, middleware wiring
 │   │   ├── authenticate/    # login, signup, refresh, guest, logout, JWT, deps
-│   │   ├── common/          # config, errors, responses, requests, observability
+│   │   ├── common/          # config, errors, responses, requests, telemetry
 │   │   ├── exercise/        # judge engine, sandbox, /exercise endpoints
 │   │   └── lecture/         # roadmap/tasks/quiz/progress, OCR upload, tutor
 │   ├── services/
 │   │   ├── ai/              # Gemini client + deterministic fallback
-│   │   ├── database/        # DatabaseService facade, mixins, schema, migrations
+│   │   ├── database/        # DatabaseService facade, mixins, consolidated schema, archive
 │   │   └── document/        # PDF extraction, selective OCR, chunking
 │   ├── runtime/             # generated judge/OCR files (git-ignored)
 │   ├── scripts/             # venv setup and formatting helpers
@@ -252,7 +252,7 @@ AI_CS_Tutor/
 ├── docs/
 │   ├── api/                 # HTTP conventions, resources and client migration
 │   ├── architecture/        # implemented backend architecture and lifecycles
-│   ├── database/            # schema, migrations, audit findings
+│   ├── database/            # schema, migration procedure, audit findings
 │   └── archive/             # historical design documents (not current)
 ├── scripts/                 # cross-platform dev runners
 ├── web/                     # Next.js frontend
@@ -276,7 +276,7 @@ AI_CS_Tutor/
 
 - Ensure Node.js 20+ is installed and `npm install` completed.
 - Ensure port 3000 is free and `NEXT_PUBLIC_API_URL` points to the backend.
-- Progress sync requires credentials or an `Authorization` header; see the client migration notes in [`docs/api/client-migration.md`](docs/api/client-migration.md).
+- Progress sync requires credentials or an `Authorization` header; see the client migration notes in [`docs/api/migration.md`](docs/api/migration.md).
 
 ## Contributing
 
