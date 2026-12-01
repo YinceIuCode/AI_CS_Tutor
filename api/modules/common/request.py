@@ -79,12 +79,6 @@ class TutorChatRequest(_RequestModel):
 # ====================================================================
 
 
-class SaveDraftRequest(_RequestModel):
-    taskId: str = Field(..., min_length=1, max_length=200)
-    code: str = Field(..., max_length=64 * 1024)
-    language: str = Field(default="C++", max_length=32)
-
-
 class UpdateProgressRequest(_RequestModel):
     completedTasks: dict[str, bool] | None = None
     quizAnswers: dict[str, Any] | None = None

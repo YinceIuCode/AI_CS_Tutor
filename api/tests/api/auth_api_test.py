@@ -2,9 +2,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from fastapi.testclient import TestClient
 
-from modules.api.__main__ import app
 from modules.authenticate.security import hash_password, login_limiter
 from modules.common.config import settings
 from services.database import (
@@ -23,11 +21,6 @@ def _reset_auth_state(monkeypatch):
     yield
     DatabaseService.reset_default_instance()
     login_limiter._records.clear()
-
-
-@pytest.fixture
-def client():
-    return TestClient(app)
 
 
 def test_signup_creates_user_and_progress_atomically(client, monkeypatch):

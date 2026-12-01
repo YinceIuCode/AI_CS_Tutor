@@ -1,6 +1,6 @@
-"""Document ingestion services (PDF extraction, selective OCR, chunking)."""
+"""Document services (PDF extraction, selective OCR, chunking)."""
 
-from services.ingestion.pdf import (
+from services.document.pdf import (
     PdfExtraction,
     PdfPage,
     TextChunk,

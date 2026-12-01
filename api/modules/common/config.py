@@ -15,8 +15,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 API_DIR = Path(__file__).resolve().parent.parent.parent
 ENV_PATH = API_DIR / ".env"
-DEFAULT_OCR_STORAGE_DIR = API_DIR / "var" / "ocr"
-DEFAULT_JUDGE_TEMP_DIR = API_DIR / "var" / "judge"
+DEFAULT_OCR_STORAGE_DIR = API_DIR / "runtime" / "ocr"
+DEFAULT_JUDGE_TEMP_DIR = API_DIR / "runtime" / "judge"
 
 
 class Settings(BaseSettings):

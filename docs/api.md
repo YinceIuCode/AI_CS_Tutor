@@ -22,10 +22,10 @@ Base URL: `http://localhost:8000` (development) — the OpenAPI schema is served
   tokens default to 7 days.
 - **Request id:** every response carries `X-Request-Id`; clients may supply one.
 - **Validation errors:** `422` with `details` from Pydantic.
-- **Status codes:** `200` success, `201` registration, `400` bad input, `401`
-  unauthenticated, `403` forbidden/ownership failure, `404` not found, `409`
-  duplicate, `413` upload too large, `422` unprocessable content, `429` login
-  rate-limited, `500` unexpected error, `503` database/judge unavailable.
+- **Status codes:** `200` success, `201` registration, `400` bad input or
+  duplicate account, `401` unauthenticated, `403` forbidden/ownership failure,
+  `404` not found, `413` upload too large, `422` unprocessable content, `429`
+  login rate-limited, `500` unexpected error, `503` database/judge unavailable.
 
 ## Endpoint status
 

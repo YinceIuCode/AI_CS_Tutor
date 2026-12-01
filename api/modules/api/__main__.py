@@ -74,3 +74,9 @@ def health_check() -> dict[str, object]:
         "databaseConfigured": settings.is_database_configured,
         "judgeConfigured": settings.api_judge_backend,
     }
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(app, host="0.0.0.0", port=8000)

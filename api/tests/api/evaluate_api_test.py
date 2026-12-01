@@ -2,9 +2,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fastapi.testclient import TestClient
 
-from modules.api.__main__ import app
 from modules.authenticate.security import create_access_token
 from modules.common.config import settings
 from services.database import DatabaseQueryError, DatabaseService
@@ -23,11 +21,6 @@ def _judge_settings(tmp_path: Path, monkeypatch):
     DatabaseService.reset_default_instance()
     yield
     DatabaseService.reset_default_instance()
-
-
-@pytest.fixture
-def client():
-    return TestClient(app)
 
 
 def _auth() -> dict[str, str]:

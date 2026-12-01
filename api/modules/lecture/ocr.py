@@ -21,7 +21,7 @@ from modules.common.error import (
 )
 from modules.common.response import error_response, success_response
 from services.database import DatabaseError, DatabaseService
-from services.ingestion.pdf import (
+from services.document.pdf import (
     PdfExtraction,
     course_title_from_filename,
     extract_pdf,

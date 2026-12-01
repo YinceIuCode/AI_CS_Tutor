@@ -26,21 +26,6 @@ class ForbiddenException(AppException):
         super().__init__(detail=detail, status_code=status.HTTP_403_FORBIDDEN)
 
 
-class NotFoundException(AppException):
-    def __init__(self, detail: str = "Resource not found") -> None:
-        super().__init__(detail=detail, status_code=status.HTTP_404_NOT_FOUND)
-
-
-class ConflictException(AppException):
-    def __init__(self, detail: str = "Resource already exists") -> None:
-        super().__init__(detail=detail, status_code=status.HTTP_409_CONFLICT)
-
-
-class ServiceUnavailableException(AppException):
-    def __init__(self, detail: str = "Service temporarily unavailable") -> None:
-        super().__init__(detail=detail, status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
-
-
 class ConfigurationError(RuntimeError):
     """Raised when a required configuration value is missing or invalid."""
 

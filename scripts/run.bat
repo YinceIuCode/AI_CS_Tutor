@@ -34,11 +34,11 @@ echo [Runner] Moving to 'api' and starting FastAPI backend server...
 cd /d "%~dp0..\api"
 if exist ".venv\Scripts\python.exe" (
     call ".venv\Scripts\activate.bat" 2>nul
-    ".venv\Scripts\python.exe" -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
+    ".venv\Scripts\python.exe" -m uvicorn modules.api.__main__:app --reload --host 127.0.0.1 --port 8000
 ) else if exist "venv\Scripts\python.exe" (
     call "venv\Scripts\activate.bat" 2>nul
-    "venv\Scripts\python.exe" -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
+    "venv\Scripts\python.exe" -m uvicorn modules.api.__main__:app --reload --host 127.0.0.1 --port 8000
 ) else (
-    python -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
+    python -m uvicorn modules.api.__main__:app --reload --host 127.0.0.1 --port 8000
 )
 goto :EOF

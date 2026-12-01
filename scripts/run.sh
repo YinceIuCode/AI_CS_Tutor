@@ -25,7 +25,7 @@ case "$TARGET" in
     elif [ -f "venv/bin/activate" ]; then
       source venv/bin/activate
     fi
-    python -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
+    python -m uvicorn modules.api.__main__:app --reload --host 127.0.0.1 --port 8000
     ;;
   *)
     echo "========================================================"

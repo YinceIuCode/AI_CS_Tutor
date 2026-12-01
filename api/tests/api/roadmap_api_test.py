@@ -1,9 +1,7 @@
 from typing import Any
 
 import pytest
-from fastapi.testclient import TestClient
 
-from modules.api.__main__ import app
 from modules.authenticate.security import create_access_token
 from modules.common.config import settings
 from services.database import DatabaseService
@@ -18,11 +16,6 @@ def _settings(monkeypatch):
     DatabaseService.reset_default_instance()
     yield
     DatabaseService.reset_default_instance()
-
-
-@pytest.fixture
-def client():
-    return TestClient(app)
 
 
 def _token(user_id: str = "user-1", role: str = "student") -> str:

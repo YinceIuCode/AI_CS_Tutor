@@ -29,7 +29,17 @@ def run_api():
         venv_python = api_dir / "venv" / "bin" / "python"
     
     python_cmd = str(venv_python) if venv_python.exists() else "python"
-    cmd = [python_cmd, "-m", "uvicorn", "main:app", "--reload", "--host", "127.0.0.1", "--port", "8000"]
+    cmd = [
+        python_cmd,
+        "-m",
+        "uvicorn",
+        "modules.api.__main__:app",
+        "--reload",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8000",
+    ]
     subprocess.run(cmd, cwd=str(api_dir))
 
 def main():

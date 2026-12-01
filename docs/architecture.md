@@ -38,11 +38,39 @@ api/
 ├── services/
 │   ├── ai/client.py             # Gemini client + deterministic fallback
 │   ├── database/                # Facade + domain mixins, schema.sql, migrations
-│   └── ingestion/pdf.py         # pypdf extraction, selective OCR, chunking
-├── tests/                       # pytest suites (unit + API integration)
+│   └── document/pdf.py          # pypdf extraction, selective OCR, chunking
+├── runtime/                     # generated judge temp dirs and OCR indexes
+├── tests/
+│   ├── module/                  # direct service/domain tests
+│   └── api/                     # HTTP tests against the FastAPI app
 ├── Dockerfile                   # backend + bubblewrap + gcc/g++ + tesseract
 └── pyproject.toml
 ```
+
+### Test layout
+
+Tests follow the module/API boundary and use the same basename as the unit under
+test:
+
+```text
+tests/
+├── conftest.py                  # shared FastAPI TestClient fixture
+├── module/
+│   ├── ai_test.py               # services/ai/client.py
+│   ├── database_test.py         # services/database/*
+│   ├── document_test.py         # services/document/pdf.py
+│   └── evaluate_test.py         # modules/exercise/{evaluate,sandbox}.py
+└── api/
+    ├── app_api_test.py          # health, CORS, envelopes, request ids
+    ├── auth_api_test.py         # /api/auth/*
+    ├── document_api_test.py     # /api/documents/*
+    ├── evaluate_api_test.py     # /api/code/*
+    ├── roadmap_api_test.py      # /api/roadmap, /api/tasks, /api/quiz, /api/progress
+    └── tutor_api_test.py        # /api/tutor/*
+```
+
+Module tests must not depend on the HTTP layer; API tests exercise the real
+FastAPI app with dependency-injected fakes for the database and providers.
 
 ### Request lifecycle
 1. `RequestContextMiddleware` assigns/propagates `X-Request-Id` and logs method,
@@ -157,7 +185,7 @@ custom profile that allows `clone` with `CLONE_NEWUSER`). Do **not** use
 
 ## 7. PDF ingestion and selective OCR
 
-`services/ingestion/pdf.py` + `modules/lecture/ocr.py`:
+`services/document/pdf.py` + `modules/lecture/ocr.py`:
 
 1. Require an `admin`/`tutor` session and a `.pdf` upload ≤ 25 MB.
 2. Verify `%PDF-` magic and page count (≤ 500).

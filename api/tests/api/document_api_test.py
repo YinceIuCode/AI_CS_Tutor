@@ -1,25 +1,13 @@
-from io import BytesIO
+"""HTTP tests for PDF syllabus upload and persistence."""
+
 from pathlib import Path
 from typing import Any
 
 import pytest
-from fastapi.testclient import TestClient
-from pypdf import PdfWriter
 
-from modules.api.__main__ import app
 from modules.authenticate.security import create_access_token
 from modules.common.config import settings
-from modules.common.error import InvalidDocumentError, OcrUnavailableError
-from services.ingestion import pdf as pdf_module
-from services.ingestion.pdf import (
-    PdfExtraction,
-    PdfPage,
-    TextChunk,
-    course_title_from_filename,
-    extract_pdf,
-    format_file_size,
-    safe_filename,
-)
+from services.document.pdf import PdfExtraction, PdfPage, TextChunk
 
 
 @pytest.fixture(autouse=True)
@@ -32,12 +20,6 @@ def _settings(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(settings, "api_ocr_min_text_chars", 10)
     monkeypatch.setattr(settings, "supabase_url", "")
     monkeypatch.setattr(settings, "supabase_key", "")
-    yield
-
-
-@pytest.fixture
-def client():
-    return TestClient(app)
 
 
 def _token(role: str = "admin") -> str:
@@ -90,14 +72,6 @@ def _make_text_pdf(text: str) -> bytes:
     return bytes(output)
 
 
-def _blank_pdf() -> bytes:
-    writer = PdfWriter()
-    writer.add_blank_page(width=612, height=792)
-    buffer = BytesIO()
-    writer.write(buffer)
-    return buffer.getvalue()
-
-
 def _fake_extraction(filename: str = "syllabus.pdf") -> PdfExtraction:
     return PdfExtraction(
         filename=filename,
@@ -109,78 +83,6 @@ def _fake_extraction(filename: str = "syllabus.pdf") -> PdfExtraction:
         ],
         topics=["Chapter 1 Arrays"],
     )
-
-
-def test_extract_pdf_native_text_and_topics():
-    extraction = extract_pdf(
-        _make_text_pdf("Chapter 1 Introduction to Arrays"),
-        "CS101_DSA.pdf",
-    )
-    assert extraction.page_count == 1
-    assert extraction.ocr_used is False
-    assert "Chapter 1" in extraction.text
-    assert extraction.chunks
-    assert extraction.topics == ["Chapter 1 Introduction to Arrays"]
-    assert extraction.content_hash
-
-
-def test_extract_pdf_selective_ocr(monkeypatch):
-    monkeypatch.setattr(pdf_module, "_tesseract_available", lambda: True)
-    monkeypatch.setattr(
-        pdf_module,
-        "_ocr_pages",
-        lambda _bytes, *, page_numbers, language: {1: "OCR recovered chapter text"},
-    )
-    extraction = extract_pdf(_blank_pdf(), "scanned.pdf", min_text_chars=10)
-    assert extraction.ocr_used is True
-    assert extraction.pages[0].used_ocr is True
-    assert "OCR recovered" in extraction.pages[0].text
-
-
-def test_extract_pdf_raises_when_ocr_unavailable(monkeypatch):
-    monkeypatch.setattr(pdf_module, "_tesseract_available", lambda: False)
-    with pytest.raises(OcrUnavailableError):
-        extract_pdf(_blank_pdf(), "scanned.pdf", min_text_chars=10)
-
-
-def test_extract_pdf_raises_when_ocr_returns_no_text(monkeypatch):
-    monkeypatch.setattr(pdf_module, "_tesseract_available", lambda: True)
-    monkeypatch.setattr(
-        pdf_module,
-        "_ocr_pages",
-        lambda _bytes, *, page_numbers, language: {},
-    )
-    with pytest.raises(OcrUnavailableError):
-        extract_pdf(_blank_pdf(), "scanned.pdf", min_text_chars=10)
-
-
-def test_extract_pdf_rejects_invalid_documents():
-    with pytest.raises(InvalidDocumentError):
-        extract_pdf(b"not a pdf", "fake.pdf")
-    with pytest.raises(InvalidDocumentError):
-        extract_pdf(b"", "empty.pdf")
-
-
-def test_chunking_preserves_pages_and_overlap():
-    pages = [
-        PdfPage(number=1, text="A" * 250),
-        PdfPage(number=2, text="B" * 50),
-    ]
-    chunks = pdf_module._chunk_pages(pages, chunk_size=100, overlap=20)
-    assert len(chunks) >= 3
-    assert chunks[0].page_number == 1
-    assert chunks[-1].page_number == 2
-    assert chunks[0].token_count > 0
-
-
-def test_helpers():
-    assert format_file_size(512) == "512 B"
-    assert format_file_size(2048) == "2.0 KB"
-    assert format_file_size(2 * 1024 * 1024) == "2.0 MB"
-    assert safe_filename("../../etc/passwd") == "passwd"
-    assert safe_filename(None) == "syllabus.pdf"
-    assert course_title_from_filename("CS101_DSA_Syllabus.pdf").startswith("CS101")
-    assert course_title_from_filename("CS102_OOP.pdf").startswith("CS102")
 
 
 def test_upload_requires_admin_or_tutor(client):

@@ -15,7 +15,6 @@ dependencies = [
     "python-multipart>=0.0.9",
     "supabase>=2.10",
     "uvicorn>=0.30",
-    "vercel>=0.13",
 ]
 
 [project.optional-dependencies]
@@ -30,4 +29,5 @@ include = ["modules*", "services*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = "-q"

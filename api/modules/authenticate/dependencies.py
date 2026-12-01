@@ -48,22 +48,6 @@ def get_current_user(request: Request) -> dict[str, Any]:
     return user
 
 
-def get_optional_current_user(request: Request) -> dict[str, Any] | None:
-    """Return the current user when a valid token is supplied, otherwise ``None``.
-
-    An explicitly supplied but invalid token is rejected rather than silently
-    treated as an anonymous request.
-    """
-    token = _extract_token(request)
-    if not token:
-        return None
-
-    payload = verify_token(token, expected_type="access")
-    if not payload:
-        raise UnauthorizedException("Invalid or expired access token.")
-    return _payload_to_user(payload)
-
-
 def require_role(*allowed_roles: str) -> Callable[[dict[str, Any]], dict[str, Any]]:
     """Build a dependency that requires one of the supplied roles."""
 
@@ -87,18 +71,8 @@ def require_self_or_admin(user_id: str, current_user: dict[str, Any]) -> None:
         raise ForbiddenException("You may only access your own resources.")
 
 
-def ensure_authenticated(user: dict[str, Any] | None) -> dict[str, Any]:
-    """Convert an optional user into a required user or raise 401."""
-    if user is None:
-        raise UnauthorizedException("Authentication required.")
-    return user
-
-
 __all__ = [
-    "UnauthorizedException",
-    "ensure_authenticated",
     "get_current_user",
-    "get_optional_current_user",
     "require_role",
     "require_self_or_admin",
 ]

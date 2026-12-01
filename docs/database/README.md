@@ -59,5 +59,6 @@ JSON index if `document_chunks` is missing.
 
 All access goes through `DatabaseService` (`api/services/database/client.py`),
 which composes domain mixins and supports both class-level lazy initialization
-and instance injection for tests. See `docs/architecture.md` §5 and the existing
-Vietnamese reference `docs/database.md`.
+and instance injection for tests. See `docs/architecture.md` §5. The older
+Vietnamese reference is archived at `docs/archive/database.md` and is not
+maintained.

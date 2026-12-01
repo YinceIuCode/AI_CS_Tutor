@@ -24,8 +24,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     API_JUDGE_BACKEND=bubblewrap \
-    API_JUDGE_TEMP_DIR=/app/var/judge \
-    API_OCR_STORAGE_DIR=/app/var/ocr
+    API_JUDGE_TEMP_DIR=/app/runtime/judge \
+    API_OCR_STORAGE_DIR=/app/runtime/ocr
 
 # Judge toolchains + selective PDF OCR runtime.
 RUN apt-get update \
@@ -50,8 +50,8 @@ RUN pip install --upgrade pip && pip install .
 
 # Writable locations for the judge and the local OCR index fallback.
 RUN useradd --create-home --uid 10001 app \
-    && mkdir -p /app/var/judge /app/var/ocr \
-    && chown -R app:app /app/var
+    && mkdir -p /app/runtime/judge /app/runtime/ocr \
+    && chown -R app:app /app/runtime
 
 USER app
 
