@@ -6,6 +6,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+
 from services.database import (
     DatabaseError,
     DatabaseQueryError,
@@ -19,7 +20,12 @@ from services.database.client import DatabaseService as ClientDatabaseService
 class FakeQuery:
     """In-memory fluent query builder mimicking Supabase PostgREST table operations."""
 
-    def __init__(self, store: dict[str, list[dict[str, Any]]], table_name: str, conflict_keys: dict[str, str]):
+    def __init__(
+        self,
+        store: dict[str, list[dict[str, Any]]],
+        table_name: str,
+        conflict_keys: dict[str, str],
+    ):
         self._store = store
         self._table_name = table_name
         self._conflict_keys = conflict_keys
@@ -97,13 +103,17 @@ class FakeQuery:
             matched = [row for row in rows if self._matches(row)]
             if self._order_by:
                 col, desc = self._order_by
-                matched.sort(key=lambda r: (r.get(col) is None, r.get(col)), reverse=desc)
+                matched.sort(
+                    key=lambda r: (r.get(col) is None, r.get(col)), reverse=desc
+                )
             if self._limit is not None:
                 matched = matched[: self._limit]
             return SimpleNamespace(data=[self._project(r) for r in matched])
 
         if self._op == "insert":
-            items = self._payload if isinstance(self._payload, list) else [self._payload]
+            items = (
+                self._payload if isinstance(self._payload, list) else [self._payload]
+            )
             inserted = []
             for item in items:
                 record = copy.deepcopy(item)
@@ -121,13 +131,24 @@ class FakeQuery:
             return SimpleNamespace(data=updated)
 
         if self._op == "upsert":
-            conflict_col = self._on_conflict or self._conflict_keys.get(self._table_name, "id")
-            items = self._payload if isinstance(self._payload, list) else [self._payload]
+            conflict_col = self._on_conflict or self._conflict_keys.get(
+                self._table_name, "id"
+            )
+            items = (
+                self._payload if isinstance(self._payload, list) else [self._payload]
+            )
             persisted = []
             for item in items:
                 record = copy.deepcopy(item)
                 key_val = record.get(conflict_col)
-                existing = next((r for r in rows if key_val is not None and r.get(conflict_col) == key_val), None)
+                existing = next(
+                    (
+                        r
+                        for r in rows
+                        if key_val is not None and r.get(conflict_col) == key_val
+                    ),
+                    None,
+                )
                 if existing is not None:
                     existing.update(record)
                     persisted.append(copy.deepcopy(existing))
@@ -163,17 +184,31 @@ class FakeSupabaseClient:
         return FakeQuery(self.tables, table_name, self.conflict_keys)
 
 
-def _make_mock_client(data=None, error: Exception | None = None, side_effect_datas=None):
+def _make_mock_client(
+    data=None, error: Exception | None = None, side_effect_datas=None
+):
     """Build a fluent mock Supabase client supporting table().select/insert/update/upsert/delete/eq/in_/limit/order.execute()."""
     client = MagicMock()
     query = MagicMock()
-    for method in ("select", "insert", "update", "upsert", "delete", "eq", "in_", "limit", "order"):
+    for method in (
+        "select",
+        "insert",
+        "update",
+        "upsert",
+        "delete",
+        "eq",
+        "in_",
+        "limit",
+        "order",
+    ):
         getattr(query, method).return_value = query
 
     if error is not None:
         query.execute.side_effect = error
     elif side_effect_datas is not None:
-        query.execute.side_effect = [SimpleNamespace(data=item) for item in side_effect_datas]
+        query.execute.side_effect = [
+            SimpleNamespace(data=item) for item in side_effect_datas
+        ]
     else:
         query.execute.return_value = SimpleNamespace(data=data)
 
@@ -191,7 +226,9 @@ def test_package_exports_same_facade():
 
 
 def test_di_instance_uses_injected_client():
-    mock_client, query = _make_mock_client(data=[{"id": "u1", "email": "alice@example.com"}])
+    mock_client, query = _make_mock_client(
+        data=[{"id": "u1", "email": "alice@example.com"}]
+    )
     db = DatabaseService(client=mock_client)
 
     user = db.get_user_by_email("  Alice@Example.com ")
@@ -206,7 +243,9 @@ def test_di_instance_uses_injected_client():
 def test_classmethod_delegates_to_lazy_default_instance(monkeypatch):
     DatabaseService.reset_default_instance()
     mock_client, _ = _make_mock_client(data=[{"id": "u2", "email": "bob@example.com"}])
-    monkeypatch.setattr("services.database.client._create_supabase_client", lambda: mock_client)
+    monkeypatch.setattr(
+        "services.database.client._create_supabase_client", lambda: mock_client
+    )
 
     try:
         user = DatabaseService.get_user_by_id("u2")
@@ -251,7 +290,10 @@ def test_unavailable_client_raises_database_unavailable_error(caplog):
                 call()
             assert isinstance(exc_info.value, DatabaseError)
 
-    assert any("Database operation attempted without an initialized client." in r.message for r in caplog.records)
+    assert any(
+        "Database operation attempted without an initialized client." in r.message
+        for r in caplog.records
+    )
 
 
 def test_query_failure_logs_and_raises_database_query_error(caplog):
@@ -281,7 +323,9 @@ def test_duplicate_record_raises_duplicate_record_error():
     class PgError(Exception):
         code = "23505"
 
-    mock_client, _ = _make_mock_client(error=PgError("duplicate key value violates unique constraint"))
+    mock_client, _ = _make_mock_client(
+        error=PgError("duplicate key value violates unique constraint")
+    )
     db = DatabaseService(client=mock_client)
 
     with pytest.raises(DuplicateRecordError) as exc_info:
@@ -321,11 +365,15 @@ def test_create_user_normalizes_email_without_mutating_input():
     assert result == created
     assert payload["email"] == "  New@Example.COM "  # caller dict unchanged
     mock_client.table.assert_called_once_with("users")
-    query.insert.assert_called_once_with({"email": "new@example.com", "full_name": "New User"})
+    query.insert.assert_called_once_with(
+        {"email": "new@example.com", "full_name": "New User"}
+    )
 
 
 def test_update_user_password_returns_true_on_success():
-    mock_client, query = _make_mock_client(data=[{"id": "u1", "password_hash": "$2b$12$newhash"}])
+    mock_client, query = _make_mock_client(
+        data=[{"id": "u1", "password_hash": "$2b$12$newhash"}]
+    )
     db = DatabaseService(client=mock_client)
 
     assert db.update_user_password("u1", "$2b$12$newhash") is True
@@ -448,7 +496,11 @@ def test_get_roadmap_nodes_without_document_id_returns_ordered_nodes():
 
 
 def test_get_roadmap_node_by_id_returns_node_with_socratic_profile():
-    node = {"id": "avl-tree", "label": "AVL Tree", "socratic_profile": {"tone": "guiding"}}
+    node = {
+        "id": "avl-tree",
+        "label": "AVL Tree",
+        "socratic_profile": {"tone": "guiding"},
+    }
     mock_client, query = _make_mock_client(data=[node])
     db = DatabaseService(client=mock_client)
 
@@ -493,7 +545,9 @@ def test_get_tasks_by_node_ids_deduplicates_and_supports_include_content():
 
     res = db.get_tasks_by_node_ids(["n1", "n2", "n1", ""])
     assert res == rows
-    query.select.assert_called_with("id,node_id,task_type,title,description,sequence_order")
+    query.select.assert_called_with(
+        "id,node_id,task_type,title,description,sequence_order,created_at"
+    )
     query.in_.assert_called_with("node_id", ["n1", "n2"])
     query.order.assert_called_with("sequence_order")
 
@@ -510,7 +564,9 @@ def test_get_tasks_for_roadmap_without_document_id_orders_by_sequence_order():
 
     assert result == rows
     mock_client.table.assert_called_once_with("tasks")
-    query.select.assert_called_once_with("id,node_id,task_type,title,description,sequence_order")
+    query.select.assert_called_once_with(
+        "id,node_id,task_type,title,description,sequence_order,created_at"
+    )
     query.order.assert_called_once_with("sequence_order")
 
 
@@ -538,7 +594,12 @@ def test_get_roadmap_nodes_and_tasks_for_roadmap_filter_by_document_id():
 
 
 def test_get_task_by_id_returns_task_with_content():
-    task = {"id": "08-code", "node_id": "08", "task_type": "coding", "content": {"starterCode": ""}}
+    task = {
+        "id": "08-code",
+        "node_id": "08",
+        "task_type": "coding",
+        "content": {"starterCode": ""},
+    }
     mock_client, query = _make_mock_client(data=[task])
     db = DatabaseService(client=mock_client)
 
@@ -557,7 +618,11 @@ def test_get_task_by_id_returns_task_with_content():
 
 
 def test_get_user_progress_returns_row():
-    progress = {"user_id": "u1", "completed_tasks": {"t1": True}, "hints_remaining": {"default": 3}}
+    progress = {
+        "user_id": "u1",
+        "completed_tasks": {"t1": True},
+        "hints_remaining": {"default": 3},
+    }
     mock_client, query = _make_mock_client(data=[progress])
     db = DatabaseService(client=mock_client)
 
@@ -570,7 +635,9 @@ def test_get_user_progress_returns_row():
 
 
 def test_upsert_user_progress_normalizes_int_hints_without_mutating_input():
-    mock_client, query = _make_mock_client(data=[{"user_id": "u1", "hints_remaining": {"default": 3}}])
+    mock_client, query = _make_mock_client(
+        data=[{"user_id": "u1", "hints_remaining": {"default": 3}}]
+    )
     db = DatabaseService(client=mock_client)
 
     caller_payload = {
@@ -594,7 +661,10 @@ def test_upsert_user_progress_preserves_dict_hints_and_returns_false_when_empty(
     mock_client, query = _make_mock_client(side_effect_datas=[[{"user_id": "u1"}], []])
     db = DatabaseService(client=mock_client)
 
-    assert db.upsert_user_progress({"user_id": "u1", "hints_remaining": {"task-1": 2}}) is True
+    assert (
+        db.upsert_user_progress({"user_id": "u1", "hints_remaining": {"task-1": 2}})
+        is True
+    )
     upserted_payload = query.upsert.call_args.args[0]
     assert upserted_payload["hints_remaining"] == {"task-1": 2}
 
@@ -649,7 +719,9 @@ def test_update_code_draft_updates_only_code_drafts_preserving_sibling_fields():
 
 
 def test_mark_task_completed_bootstraps_progress_when_missing():
-    mock_client, query = _make_mock_client(side_effect_datas=[[], [{"user_id": "u-new"}]])
+    mock_client, query = _make_mock_client(
+        side_effect_datas=[[], [{"user_id": "u-new"}]]
+    )
     db = DatabaseService(client=mock_client)
 
     assert db.mark_task_completed("u-new", "task-1", completed=True) is True
@@ -668,7 +740,9 @@ def test_mark_task_completed_updates_existing_row():
         "completed_tasks": {"task-1": True},
         "code_drafts": {"task-2": {"code": "keep"}},
     }
-    mock_client, query = _make_mock_client(side_effect_datas=[[existing], [{"user_id": "u1"}]])
+    mock_client, query = _make_mock_client(
+        side_effect_datas=[[existing], [{"user_id": "u1"}]]
+    )
     db = DatabaseService(client=mock_client)
 
     assert db.mark_task_completed("u1", "task-1", completed=False) is True
@@ -713,7 +787,9 @@ def test_decrement_hint_decrements_safely_and_clamps_at_zero():
 
 def test_decrement_hint_handles_legacy_int_missing_progress_and_errors():
     legacy = {"user_id": "u1", "hints_remaining": 1}
-    mock_client, query = _make_mock_client(side_effect_datas=[[legacy], [{"user_id": "u1"}]])
+    mock_client, query = _make_mock_client(
+        side_effect_datas=[[legacy], [{"user_id": "u1"}]]
+    )
     db = DatabaseService(client=mock_client)
 
     res = db.decrement_hint("u1", "graph-bfs")
@@ -725,13 +801,18 @@ def test_decrement_hint_handles_legacy_int_missing_progress_and_errors():
     }
 
     # Missing progress bootstraps via upsert
-    mock_client_new, query_new = _make_mock_client(side_effect_datas=[[], [{"user_id": "u-new"}]])
+    mock_client_new, query_new = _make_mock_client(
+        side_effect_datas=[[], [{"user_id": "u-new"}]]
+    )
     db_new = DatabaseService(client=mock_client_new)
     res_new = db_new.decrement_hint("u-new", "stack")
     assert res_new["previous"] == 3
     assert res_new["remaining"] == 2
     assert res_new["decremented"] is True
-    assert query_new.upsert.call_args.args[0]["hints_remaining"] == {"default": 3, "stack": 2}
+    assert query_new.upsert.call_args.args[0]["hints_remaining"] == {
+        "default": 3,
+        "stack": 2,
+    }
 
     # Empty persist response raises DatabaseQueryError
     mock_client_fail, _ = _make_mock_client(side_effect_datas=[[legacy], []])
@@ -754,7 +835,12 @@ def test_record_submission_generates_uuid_when_missing_and_preserves_existing():
     )
     db = DatabaseService(client=mock_client)
 
-    payload = {"user_id": "u1", "task_id": "t1", "status": "success", "code": "int main(){}"}
+    payload = {
+        "user_id": "u1",
+        "task_id": "t1",
+        "status": "success",
+        "code": "int main(){}",
+    }
     res = db.record_submission(payload)
 
     assert res == {"id": "generated"}
@@ -763,7 +849,9 @@ def test_record_submission_generates_uuid_when_missing_and_preserves_existing():
     parsed_uuid = uuid.UUID(inserted_payload["id"])
     assert str(parsed_uuid) == inserted_payload["id"]
 
-    res_explicit = db.record_submission({"id": "custom-id", "user_id": "u1", "task_id": "t1"})
+    res_explicit = db.record_submission(
+        {"id": "custom-id", "user_id": "u1", "task_id": "t1"}
+    )
     assert res_explicit == {"id": "custom-id"}
     assert query.insert.call_args_list[1].args[0]["id"] == "custom-id"
 
@@ -805,14 +893,22 @@ def test_get_submission_by_id_returns_record():
 
 
 def test_create_user_with_progress_success():
-    created_user = {"id": "u-100", "email": "guest@example.com", "account_type": "guest"}
+    created_user = {
+        "id": "u-100",
+        "email": "guest@example.com",
+        "account_type": "guest",
+    }
     mock_client, query = _make_mock_client(
         side_effect_datas=[[created_user], [{"user_id": "u-100"}]]
     )
     db = DatabaseService(client=mock_client)
 
     res = db.create_user_with_progress(
-        {"email": "  Guest@Example.com ", "full_name": "Guest", "account_type": "guest"},
+        {
+            "email": "  Guest@Example.com ",
+            "full_name": "Guest",
+            "account_type": "guest",
+        },
         initial_progress={"hints_remaining": 5},
     )
 
@@ -830,7 +926,17 @@ def test_create_user_with_progress_compensates_on_progress_failure():
     mock_client = MagicMock()
     users_query = MagicMock()
     progress_query = MagicMock()
-    for method in ("select", "insert", "update", "upsert", "delete", "eq", "in_", "limit", "order"):
+    for method in (
+        "select",
+        "insert",
+        "update",
+        "upsert",
+        "delete",
+        "eq",
+        "in_",
+        "limit",
+        "order",
+    ):
         getattr(users_query, method).return_value = users_query
         getattr(progress_query, method).return_value = progress_query
 
@@ -847,7 +953,9 @@ def test_create_user_with_progress_compensates_on_progress_failure():
     db = DatabaseService(client=mock_client)
 
     with pytest.raises(DatabaseQueryError):
-        db.create_user_with_progress({"email": "fail@example.com", "full_name": "Fail User"})
+        db.create_user_with_progress(
+            {"email": "fail@example.com", "full_name": "Fail User"}
+        )
 
     users_query.delete.assert_called_once_with()
     users_query.eq.assert_called_once_with("id", "u-orphan")
@@ -880,20 +988,46 @@ def test_fake_supabase_client_end_to_end_flow():
     fake = FakeSupabaseClient(
         initial_data={
             "knowledge_documents": [
-                {"id": "doc-1", "name": "DSA.pdf", "status": "processing", "chunks_count": 0, "created_at": "2026-01-01T00:00:00Z"},
+                {
+                    "id": "doc-1",
+                    "name": "DSA.pdf",
+                    "status": "processing",
+                    "chunks_count": 0,
+                    "created_at": "2026-01-01T00:00:00Z",
+                },
             ],
             "roadmap_nodes": [
-                {"id": "node-1", "document_id": "doc-1", "label": "Arrays", "sequence_order": 1},
+                {
+                    "id": "node-1",
+                    "document_id": "doc-1",
+                    "label": "Arrays",
+                    "sequence_order": 1,
+                },
             ],
             "tasks": [
-                {"id": "task-1", "node_id": "node-1", "task_type": "coding", "title": "Two Sum", "description": "Solve", "sequence_order": 1, "content": {"secret": "test"}},
+                {
+                    "id": "task-1",
+                    "node_id": "node-1",
+                    "task_type": "coding",
+                    "title": "Two Sum",
+                    "description": "Solve",
+                    "sequence_order": 1,
+                    "content": {"secret": "test"},
+                },
             ],
         }
     )
     db = DatabaseService(client=fake)
 
     # User + progress provisioning & auth queries
-    user = db.create_user_with_progress({"id": "u-1", "email": "  Student@HCMUS.EDU.VN ", "full_name": "Student", "password_hash": "old"})
+    user = db.create_user_with_progress(
+        {
+            "id": "u-1",
+            "email": "  Student@HCMUS.EDU.VN ",
+            "full_name": "Student",
+            "password_hash": "old",
+        }
+    )
     assert user is not None
     assert db.get_user_by_email("student@hcmus.edu.vn")["full_name"] == "Student"
     assert db.update_user_password("u-1", "bcrypt-new") is True
@@ -920,8 +1054,22 @@ def test_fake_supabase_client_end_to_end_flow():
     assert progress["completed_tasks"] == {"task-1": True}
 
     # Submissions
-    sub1 = db.record_submission({"user_id": "u-1", "task_id": "task-1", "status": "failed", "submitted_at": "2026-01-01T00:01:00Z"})
-    sub2 = db.record_submission({"user_id": "u-1", "task_id": "task-1", "status": "success", "submitted_at": "2026-01-01T00:02:00Z"})
+    sub1 = db.record_submission(
+        {
+            "user_id": "u-1",
+            "task_id": "task-1",
+            "status": "failed",
+            "submitted_at": "2026-01-01T00:01:00Z",
+        }
+    )
+    sub2 = db.record_submission(
+        {
+            "user_id": "u-1",
+            "task_id": "task-1",
+            "status": "success",
+            "submitted_at": "2026-01-01T00:02:00Z",
+        }
+    )
     assert sub1 is not None and sub2 is not None
     subs = db.get_submissions_by_user("u-1", task_id="task-1")
     assert [s["id"] for s in subs] == [sub2["id"], sub1["id"]]
@@ -1195,3 +1343,99 @@ def test_execute_query_retries_on_transient_remote_protocol_error(monkeypatch):
     assert sleep_delays == [0.5]
     assert rows == [{"id": "ok-1"}]
 
+# ====================================================================
+# COURSE GROUPS, DOCUMENT CHUNKS & CONTENT-HASH EXTENSIONS
+# ====================================================================
+
+
+def test_get_document_by_content_hash_returns_matching_document():
+    doc = {"id": "doc-1", "content_hash": "abc123"}
+    mock_client, query = _make_mock_client(data=[doc])
+    db = DatabaseService(client=mock_client)
+
+    result = db.get_document_by_content_hash("abc123")
+
+    assert result == doc
+    mock_client.table.assert_called_once_with("knowledge_documents")
+    query.eq.assert_called_once_with("content_hash", "abc123")
+    query.limit.assert_called_once_with(1)
+
+
+def test_get_course_groups_supports_user_and_reusable_filters():
+    groups = [{"id": "g-1", "name": "CS101", "is_reusable": True}]
+    mock_client, query = _make_mock_client(data=groups)
+    db = DatabaseService(client=mock_client)
+
+    result = db.get_course_groups(user_id="u-1", reusable_only=True)
+
+    assert result == groups
+    mock_client.table.assert_called_once_with("course_groups")
+    query.order.assert_called_once_with("created_at")
+    query.eq.assert_any_call("user_id", "u-1")
+    query.eq.assert_any_call("is_reusable", True)
+
+
+def test_course_group_crud_helpers():
+    group = {"id": "g-1", "name": "CS101"}
+    mock_client, query = _make_mock_client(data=[group])
+    db = DatabaseService(client=mock_client)
+
+    assert db.get_course_group_by_id("g-1") == group
+    query.eq.assert_called_with("id", "g-1")
+
+    assert db.get_course_group_by_syllabus_hash("hash") == group
+    query.eq.assert_called_with("source_syllabus_hash", "hash")
+
+    assert db.create_course_group({"name": "CS101"}) == group
+    assert db.update_course_group("g-1", {"name": "CS102"}) == group
+    assert db.delete_course_group("g-1") is True
+
+
+def test_update_course_group_with_empty_payload_fetches_existing():
+    group = {"id": "g-1", "name": "CS101"}
+    mock_client, _ = _make_mock_client(data=[group])
+    db = DatabaseService(client=mock_client)
+
+    assert db.update_course_group("g-1", {}) == group
+
+
+def test_document_chunk_helpers_assign_ids_and_upsert():
+    chunks = [
+        {"document_id": "doc-1", "chunk_index": 0, "content": "A", "token_count": 1},
+        {"document_id": "doc-1", "chunk_index": 1, "content": "B", "token_count": 1},
+    ]
+    fake = FakeSupabaseClient(initial_data={"document_chunks": []})
+    db = DatabaseService(client=fake)
+
+    created = db.create_chunks(chunks)
+    assert len(created) == 2
+    assert all(chunk["id"] for chunk in created)
+
+    stored = db.get_chunks_by_document("doc-1")
+    assert [chunk["chunk_index"] for chunk in stored] == [0, 1]
+
+    assert db.delete_chunks_by_document("doc-1") is True
+    assert db.get_chunks_by_document("doc-1") == []
+
+
+def test_document_chunks_short_circuits_on_empty_input():
+    mock_client, _ = _make_mock_client(data=[])
+    db = DatabaseService(client=mock_client)
+    assert db.create_chunks([]) == []
+    mock_client.table.assert_not_called()
+
+
+def test_course_groups_and_chunks_present_on_facade():
+    for name in (
+        "get_course_groups",
+        "get_course_group_by_id",
+        "get_course_group_by_syllabus_hash",
+        "create_course_group",
+        "update_course_group",
+        "delete_course_group",
+        "get_chunks_by_document",
+        "create_chunks",
+        "delete_chunks_by_document",
+        "get_document_by_content_hash",
+    ):
+        assert hasattr(DatabaseService, name), name

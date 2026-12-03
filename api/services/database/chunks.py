@@ -1,7 +1,10 @@
+from __future__ import annotations
+
 import json
 import math
 import re
 import time
+import uuid
 from typing import Any
 
 from services.database.base import _BaseDatabase, _ClassOrInstanceMethod
@@ -211,3 +214,44 @@ class ChunksMixin(_BaseDatabase):
             "p_node_id": node_id,
         }
         return self._rpc("match_group_chunks", "match_group_chunks", params)
+
+
+class DocumentChunks(_BaseDatabase):
+    @_ClassOrInstanceMethod
+    def get_chunks_by_document(self, document_id: str) -> list[dict[str, Any]]:
+        return self._get_many(
+            "get_chunks_by_document",
+            lambda client: (
+                client.table("document_chunks")
+                .select("*")
+                .eq("document_id", document_id)
+                .order("chunk_index")
+            ),
+        )
+
+    @_ClassOrInstanceMethod
+    def create_chunks(self, chunks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if not chunks:
+            return []
+
+        payloads: list[dict[str, Any]] = []
+        for chunk in chunks:
+            payload = dict(chunk)
+            payload.setdefault("id", str(uuid.uuid4()))
+            payloads.append(payload)
+
+        return self._upsert_many(
+            "create_chunks",
+            "document_chunks",
+            payloads,
+            on_conflict="id",
+        )
+
+    @_ClassOrInstanceMethod
+    def delete_chunks_by_document(self, document_id: str) -> bool:
+        return self._delete_one(
+            "delete_chunks_by_document",
+            lambda client: (
+                client.table("document_chunks").delete().eq("document_id", document_id)
+            ),
+        )

@@ -50,6 +50,7 @@ def test_switch_external_llm_enabled_vs_disabled(monkeypatch):
     monkeypatch.setenv("EXTERNAL_LLM_API_KEY", "sk-test-27b")
     monkeypatch.setenv("EXTERNAL_LLM_MODEL", "qwen2.5-27b")
     monkeypatch.setenv("EXTERNAL_LLM_FALLBACK_TO_OLLAMA", "true")
+    monkeypatch.setenv("LLM_BASE_URL", "http://localhost:11434/v1")
 
     with (
         patch(
@@ -71,6 +72,7 @@ def test_switch_external_llm_enabled_vs_disabled(monkeypatch):
         mock_ollama.assert_not_called()
 
     monkeypatch.setenv("USE_EXTERNAL_LLM", "false")
+    monkeypatch.setenv("LLM_BASE_URL", "http://localhost:11434/v1")
     with (
         patch("services.ai.llm_client._call_external_chat") as mock_ext,
         patch(
@@ -90,6 +92,7 @@ def test_external_llm_failure_falls_back_to_ollama(monkeypatch):
     monkeypatch.setenv("EXTERNAL_LLM_API_KEY", "sk-test-27b")
     monkeypatch.setenv("EXTERNAL_LLM_MODEL", "qwen2.5-27b")
     monkeypatch.setenv("EXTERNAL_LLM_FALLBACK_TO_OLLAMA", "true")
+    monkeypatch.setenv("LLM_BASE_URL", "http://localhost:11434/v1")
 
     with (
         patch(

@@ -10,7 +10,9 @@ class Submissions(_BaseDatabase):
     """Query operations for `public.code_submissions` (Judge & submission history)."""
 
     @_ClassOrInstanceMethod
-    def record_submission(self, submission_data: dict[str, Any]) -> dict[str, Any] | None:
+    def record_submission(
+        self, submission_data: dict[str, Any]
+    ) -> dict[str, Any] | None:
         """
         Lưu lịch sử nộp bài và kết quả chấm điểm của sinh viên vào database.
         Tự động tạo UUID cho submission nếu chưa có mà không làm thay đổi dict đầu vào.
@@ -47,8 +49,10 @@ class Submissions(_BaseDatabase):
         """Lấy chi tiết một lần nộp bài theo `submission_id`."""
         return self._get_one(
             "get_submission_by_id",
-            lambda client: client.table("code_submissions")
-            .select("*")
-            .eq("id", submission_id)
-            .limit(1),
+            lambda client: (
+                client.table("code_submissions")
+                .select("*")
+                .eq("id", submission_id)
+                .limit(1)
+            ),
         )

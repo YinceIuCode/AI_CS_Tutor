@@ -23,11 +23,11 @@ switch ($Target.ToLower()) {
         $venvPythonAlt = "$RootDir\api\venv\Scripts\python.exe"
         
         if (Test-Path $venvPython) {
-            & $venvPython -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
+            & $venvPython -m uvicorn modules.api.__main__:app --reload --host 127.0.0.1 --port 8000
         } elseif (Test-Path $venvPythonAlt) {
-            & $venvPythonAlt -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
+            & $venvPythonAlt -m uvicorn modules.api.__main__:app --reload --host 127.0.0.1 --port 8000
         } else {
-            python -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
+            python -m uvicorn modules.api.__main__:app --reload --host 127.0.0.1 --port 8000
         }
     }
     default {

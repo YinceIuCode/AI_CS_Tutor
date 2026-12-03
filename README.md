@@ -1,62 +1,82 @@
 # AI CS Tutor - Automated DSA Learning Pathway
 
-AI CS Tutor is an educational project developed as part of the Computational Thinking course. The system aims to support Data Structures and Algorithms (DSA) learning by automating learning pathway generation, analyzing course materials, and evaluating student code.
+AI CS Tutor is an educational project developed as part of the Computational Thinking course. The system supports Data Structures and Algorithms (DSA) learning by presenting course materials and practice tasks as a roadmap, evaluating student code in a sandbox, and providing Socratic hints instead of full solutions.
 
-The system uses AI to process course syllabi and lecture slides, generate dynamic skill trees, and provide Socratic hints to help students understand problems and improve their problem-solving skills.
+The backend is a FastAPI service in `api/`. The Next.js client lives in `web/`.
 
 1. [Introduction](#introduction)
 2. [Installation](#installation)
-3. [Execution](#execution)
-4. [Project Structure](#project-structure)
-5. [Troubleshoot](#troubleshoot)
-6. [Contributing](#contributing)
-7. [License](#license)
+3. [Configuration](#configuration)
+4. [Database setup](#database-setup)
+5. [Execution](#execution)
+6. [Testing and linting](#testing-and-linting)
+7. [Docker](#docker)
+8. [Project structure](#project-structure)
+9. [Troubleshooting](#troubleshooting)
+10. [Contributing](#contributing)
+11. [License](#license)
 
 ## Introduction
 
-This project aims to develop an AI-powered learning assistant for Data Structures and Algorithms as part of the Computational Thinking course.
+The system:
 
-The system focuses on creating an automated learning pathway based on course materials, including syllabi and lecture slides. By analyzing these materials, the application generates a dynamic skill tree that represents the knowledge and prerequisites required to master different DSA topics.
+- extracts text from uploaded PDF syllabi, using OCR only for scanned pages;
+- stores roadmap nodes, tasks and learner progress in Supabase PostgreSQL;
+- compiles and runs student code in an isolated judge with CPU, memory, process and output limits;
+- grades quizzes and hides answer keys from the client;
+- provides Socratic tutoring through Gemini, with a deterministic fallback when no API key is configured.
 
-The system also integrates AI-assisted code evaluation to analyze student submissions and provide Socratic hints rather than directly revealing solutions. This approach encourages independent thinking and helps students develop problem-solving skills.
-
-The project is developed using the following technologies:
-
-- **Frontend:** Next.js (App Router), React, Tailwind CSS, shadcn/ui.
-- **Backend:** Python, FastAPI.
-- **AI Integration:** LangChain, Google Gemini API.
-- **Database:** Supabase.
+Implemented API details are in [`docs/api/`](docs/api/README.md). Architecture,
+judge isolation, OCR, AI tutoring and database design are in
+[`docs/architecture/`](docs/architecture/README.md) and
+[`docs/database/`](docs/database/README.md).
 
 ## Installation
 
 ### Prerequisites
 
-Make sure the following tools are installed on your system:
-
-- Node.js (v20 or later).
-- Python (v3.12 or later).
+- Python **3.12 or newer** (the backend declares `requires-python = ">=3.12"`).
+- Node.js 20 or newer and npm, for the frontend.
 - Git.
+- Optional for the full judge/OCR experience:
+  - `bubblewrap` and `util-linux` (`taskset`) on Linux;
+  - `gcc` and `g++` for C/C++ submissions;
+  - Tesseract with English language data (`tesseract-ocr`, `tesseract-ocr-eng`) for scanned PDFs.
 
-### Manual
+The judge's `process` backend works without bubblewrap for local development and tests, but it has **no filesystem or namespace isolation** and must not be used in production.
 
-Clone the repository:
+### Clone
 
 ```bash
 git clone https://github.com/YinceIuCode/ai_cs_tutor.git
 cd ai_cs_tutor
 ```
 
-#### Backend
+### Backend
+
+Run these commands from the repository root:
 
 ```bash
 cd api
-python -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
-pip install -e .
+python -m pip install --upgrade pip
+pip install -e ".[dev]"
 cp .env.example .env
 ```
 
-#### Frontend
+On Windows PowerShell, activate with `.venv\Scripts\Activate.ps1` instead of `source`.
+
+`pip install -e ".[dev]"` installs the runtime dependencies plus `pytest` and `ruff`. The equivalent helper script is:
+
+```bash
+cd api
+./scripts/environment.sh
+```
+
+Edit `api/.env` before starting the server. At minimum, set a real `API_JWT_KEY`; database-backed endpoints also need `SUPABASE_URL` and `SUPABASE_KEY`.
+
+### Frontend
 
 ```bash
 cd web
@@ -64,20 +84,56 @@ npm install
 cp .env.example .env
 ```
 
-#### Docker Image Code Judge
+## Configuration
+
+All backend settings are typed in `api/modules/common/config.py` and loaded from `api/.env` or process environment variables. `api/.env.example` documents every key.
+
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `SUPABASE_URL`, `SUPABASE_KEY` | For database features | Supabase project URL and service/API key |
+| `API_JWT_KEY` | Yes for authentication | HMAC secret, at least 32 characters (`openssl rand -hex 32`) |
+| `API_JWT_ALGORITHM` | No | `HS256` (default), `HS384` or `HS512` |
+| `ALLOWED_ORIGINS` | No | Comma-separated CORS origins; defaults to localhost:3000 |
+| `API_JUDGE_BACKEND` | No | `auto` (default), `bubblewrap` or `process` |
+| `API_JUDGE_TIME_LIMIT`, `API_JUDGE_MEMORY`, `API_JUDGE_CPUS` | No | Per-test time, memory (MB) and CPU quota |
+| `API_OCR_*` | No | Upload size, page limit, OCR threshold, language, chunking and storage directory |
+| `GEMINI_KEY` | No | Enables Gemini; empty uses the deterministic Socratic fallback |
+| `API_LOG_LEVEL` | No | Python logging level, default `INFO` |
+
+Invalid enum values (JWT algorithm, judge backend, output comparison, cookie `SameSite`) fail fast at startup.
+
+Without Supabase credentials the application still starts and serves `/` and
+`/health`. Routes that read tasks, roadmaps, users or progress return `503`,
+including the judge and tutor routes, because they need a task from the
+database. Without `GEMINI_KEY` the tutor uses its local fallback once a task has
+been loaded.
+
+## Database setup
+
+The authoritative DDL is `api/services/database/schema.sql`. It is a consolidated schema containing the six core tables plus the `course_groups`, `document_chunks` and optional metadata/grounding extensions. Historical scripts are archived under `api/services/database/archive/`.
+
+### Fresh database
+
+Apply the consolidated schema only to an empty database:
 
 ```bash
-cd api
-docker build -t judge sandbox 
+psql "$DATABASE_URL" -f api/services/database/schema.sql
 ```
 
-#### Vercel Sanbox Code Judge
+Or paste the file into the Supabase SQL editor.
+
+### Existing six-table deployment
+
+Do **not** run the consolidated schema against an already-populated database. Apply the archived additive, idempotent migration after checking compatibility and taking a backup:
 
 ```bash
-npm install -g vercel # -g mean to install it globally
-vercel link
-vercel env pull .env.local
+psql "$DATABASE_URL" -f \
+  api/services/database/archive/0002_course_groups_document_chunks.sql
 ```
+
+The backend tolerates the migration not being applied: content-hash deduplication and database-backed chunk storage degrade gracefully, and ingestion keeps a local JSON index under `api/runtime/ocr/`.
+
+See [`docs/database/migrations.md`](docs/database/migrations.md) for the full procedure and rollback notes. Tests never connect to a real database; they inject an in-memory fake Supabase client.
 
 ## Execution
 
@@ -85,8 +141,31 @@ vercel env pull .env.local
 
 ```bash
 cd api
+source .venv/bin/activate
+uvicorn modules.api.__main__:app --reload --host 127.0.0.1 --port 8000
+```
+
+Alternatively:
+
+```bash
+cd api
+source .venv/bin/activate
 python -m modules.api
-uvicorn modules.api.__main__:app --reload --port 8000
+```
+
+`python -m modules.api` starts on `0.0.0.0:8000` without auto-reload.
+
+The service is then available at:
+
+- API root: <http://127.0.0.1:8000/>
+- Health check: <http://127.0.0.1:8000/health>
+- OpenAPI docs: <http://127.0.0.1:8000/docs>
+
+From the repository root, the helper runners are also available:
+
+```bash
+./scripts/run.sh api       # Linux/macOS
+python scripts/run.py api  # cross-platform
 ```
 
 ### Frontend
@@ -96,60 +175,108 @@ cd web
 npm run dev
 ```
 
+The frontend expects `NEXT_PUBLIC_API_URL` to point at the backend (for example `http://127.0.0.1:8000`). See `web/.env.example`.
 
-## Project Structure
+## Testing and linting
 
-The project is organized into separate frontend and backend applications.
+Run all commands from `api/` with the virtual environment active:
+
+```bash
+pytest                     # complete suite
+pytest tests/module        # service/domain tests
+pytest tests/api           # HTTP/API tests
+ruff check .               # lint
+ruff format --check .      # formatting check
+```
+
+Test layout and naming:
+
+```text
+tests/
+├── conftest.py              # shared FastAPI TestClient fixture
+├── module/                  # <unit>_test.py
+│   ├── ai_test.py
+│   ├── database_test.py
+│   ├── document_test.py
+│   └── evaluate_test.py
+└── api/                     # <unit>_api_test.py
+    ├── app_api_test.py
+    ├── auth_api_test.py
+    ├── document_api_test.py
+    ├── evaluate_api_test.py
+    ├── roadmap_api_test.py
+    └── tutor_api_test.py
+```
+
+The tests use dependency injection and mocks; they do not require Supabase, Gemini, network access or a running judge container. Judge tests force the `process` backend so they do not depend on host user-namespace support.
+
+## Docker
+
+The backend image includes bubblewrap, the C/C++ toolchains, Tesseract and `taskset`. The judge runs **inside** this container; no per-evaluation container is created.
+
+```bash
+cd api
+docker build -t offbyone-api .
+docker run --rm -p 8000:8000 --env-file .env \
+  --security-opt seccomp=unconfined \
+  offbyone-api
+```
+
+`--security-opt seccomp=unconfined` is required on hosts whose default Docker seccomp profile blocks `clone` with `CLONE_NEWUSER`, which bubblewrap needs. Prefer a narrower custom seccomp profile in production. Do **not** run the container with `--privileged`.
+
+The container writes judge temp files and OCR indexes under `/app/runtime/`, which is created and owned by the unprivileged `app` user.
+
+## Project structure
 
 ```text
 AI_CS_Tutor/
-├── .github/                # GitHub configurations
-├── api/                    # Backend application
-│   ├── modules/             # Application modules
-│   ├── services/            # External services
-│   ├── scripts/             # Development scripts
-│   ├── tests/               # Backend tests
-│   ├── .env.example         # Environment configuration template
-│   └── pyproject.toml       # Python project configuration
-│
-├── docs/                    # Project documentation
-├── web/                     # Frontend application
-│   └── src/
-│       ├── app/             # Next.js App Router
-│       └── components/      # React components
-│
+├── .github/                 # GitHub templates and workflows
+├── api/                     # FastAPI backend
+│   ├── modules/
+│   │   ├── api/             # app factory, health, middleware wiring
+│   │   ├── authenticate/    # login, signup, refresh, guest, logout, JWT, deps
+│   │   ├── common/          # config, errors, responses, requests, telemetry
+│   │   ├── exercise/        # judge engine, sandbox, /exercise endpoints
+│   │   └── lecture/         # roadmap/tasks/quiz/progress, OCR upload, tutor
+│   ├── services/
+│   │   ├── ai/              # Gemini client + deterministic fallback
+│   │   ├── database/        # DatabaseService facade, mixins, consolidated schema, archive
+│   │   └── document/        # PDF extraction, selective OCR, chunking
+│   ├── runtime/             # generated judge/OCR files (git-ignored)
+│   ├── scripts/             # venv setup and formatting helpers
+│   ├── tests/
+│   │   ├── module/          # service/domain tests
+│   │   └── api/             # HTTP tests
+│   ├── Dockerfile
+│   └── pyproject.toml
+├── docs/
+│   ├── api/                 # HTTP conventions, resources and client migration
+│   ├── architecture/        # implemented backend architecture and lifecycles
+│   ├── database/            # schema, migration procedure, audit findings
+│   └── archive/             # historical design documents (not current)
+├── scripts/                 # cross-platform dev runners
+├── web/                     # Next.js frontend
 ├── .gitignore
 ├── LICENSE
 └── README.md
 ```
 
-## Troubleshoot
+## Troubleshooting
 
-### Backend Issues
+### Backend
 
-If the backend fails to start, make sure that:
+- **`ModuleNotFoundError: modules`** — run `pytest`/`uvicorn` from `api/`, or reinstall with `pip install -e ".[dev]"`.
+- **Startup fails on configuration** — check that enum settings in `.env` use allowed values and that `API_JWT_KEY` is not empty.
+- **`503 Database service is currently unavailable`** — verify `SUPABASE_URL` and `SUPABASE_KEY`, network access to Supabase, and that the schema/migration has been applied.
+- **Judge returns `503`** — bubblewrap or the compiler is unavailable. In production install `bubblewrap`, `gcc`/`g++` and run the container with the seccomp setting above. For local development only, set `API_JUDGE_BACKEND=process`.
+- **PDF upload returns `422`** — OCR was required but Tesseract or its language data is missing. Install `tesseract-ocr` and `tesseract-ocr-eng`, or upload a PDF with a native text layer.
+- **Port 8000 is busy** — start uvicorn with another `--port`.
 
-- The Python virtual environment is activated.
-- All dependencies have been installed using `pip install -e .`.
-- The `.env` file exists and contains the required environment variables.
-- Port `8000` is not being used by another process.
+### Frontend
 
-### Frontend Issues
-
-If the frontend fails to start, make sure that:
-
-- Node.js and npm are properly installed.
-- Dependencies have been installed using `npm install`.
-- Port `3000` is available.
-- The frontend configuration points to the correct backend API address.
-
-### Database Configuration
-
-The project uses Supabase as its database service.
-
-Make sure that the Supabase project is configured correctly and that the required credentials are provided in the backend environment configuration.
-
-Do not commit `.env` files or expose API keys and database credentials in the repository.
+- Ensure Node.js 20+ is installed and `npm install` completed.
+- Ensure port 3000 is free and `NEXT_PUBLIC_API_URL` points to the backend.
+- Progress sync requires credentials or an `Authorization` header; see the client migration notes in [`docs/api/migration.md`](docs/api/migration.md).
 
 ## Contributing
 
@@ -167,7 +294,7 @@ This project is developed as a group assignment for the Computational Thinking c
 | Phạm Trần Minh Tuấn | Member |
 | Trương Hoàng Long | Member |
 
-For major changes, please discuss the proposed modifications with the team before submitting a pull request. Make sure that changes are tested appropriately and that existing functionality is not broken.
+For major changes, discuss the proposed modifications with the team before submitting a pull request. Make sure changes are tested and existing functionality is not broken.
 
 ## License
 

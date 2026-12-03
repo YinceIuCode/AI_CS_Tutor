@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from typing import Any
 
 from services.database.base import _BaseDatabase, _ClassOrInstanceMethod
@@ -10,6 +12,7 @@ _DOCUMENT_FIELDS = {
     "role",
     "pinned_node_ids",
     "file_hash",
+    "content_hash",
     "page_count",
     "file_url",
     "file_size",
@@ -24,7 +27,9 @@ class Documents(_BaseDatabase):
     def get_documents(self) -> list[dict[str, Any]]:
         return self._get_many(
             "get_documents",
-            lambda client: client.table("knowledge_documents").select("*").order("created_at"),
+            lambda client: (
+                client.table("knowledge_documents").select("*").order("created_at")
+            ),
         )
 
     @_ClassOrInstanceMethod
@@ -41,10 +46,24 @@ class Documents(_BaseDatabase):
     def get_document_by_id(self, document_id: str) -> dict[str, Any] | None:
         return self._get_one(
             "get_document_by_id",
-            lambda client: client.table("knowledge_documents")
-            .select("*")
-            .eq("id", document_id)
-            .limit(1),
+            lambda client: (
+                client.table("knowledge_documents")
+                .select("*")
+                .eq("id", document_id)
+                .limit(1)
+            ),
+        )
+
+    @_ClassOrInstanceMethod
+    def get_document_by_content_hash(self, content_hash: str) -> dict[str, Any] | None:
+        return self._get_one(
+            "get_document_by_content_hash",
+            lambda client: (
+                client.table("knowledge_documents")
+                .select("*")
+                .eq("content_hash", content_hash)
+                .limit(1)
+            ),
         )
 
     @_ClassOrInstanceMethod
@@ -68,16 +87,20 @@ class Documents(_BaseDatabase):
 
         return self._update_and_return_one(
             "update_document",
-            lambda client: client.table("knowledge_documents")
-            .update(payload)
-            .eq("id", document_id),
+            lambda client: (
+                client.table("knowledge_documents")
+                .update(payload)
+                .eq("id", document_id)
+            ),
         )
 
     @_ClassOrInstanceMethod
     def delete_document(self, document_id: str) -> bool:
         return self._delete_one(
             "delete_document",
-            lambda client: client.table("knowledge_documents").delete().eq("id", document_id),
+            lambda client: (
+                client.table("knowledge_documents").delete().eq("id", document_id)
+            ),
         )
 
     @_ClassOrInstanceMethod

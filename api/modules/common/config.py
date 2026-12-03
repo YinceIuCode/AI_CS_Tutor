@@ -1,19 +1,35 @@
+from __future__ import annotations
+
 import os
+from functools import lru_cache
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
-from pydantic import BaseModel
+
+from pydantic import BaseModel, field_validator
+
+try:
+    from pydantic_settings import BaseSettings as _BaseSettings, SettingsConfigDict
+
+    _HAS_PYDANTIC_SETTINGS = True
+except ImportError:
+    _BaseSettings = BaseModel
+    SettingsConfigDict = None
+    _HAS_PYDANTIC_SETTINGS = False
 
 API_DIR = Path(__file__).resolve().parent.parent.parent
 ENV_PATH = API_DIR / ".env"
+DEFAULT_OCR_STORAGE_DIR = API_DIR / "runtime" / "ocr"
+DEFAULT_JUDGE_TEMP_DIR = API_DIR / "runtime" / "judge"
 
 if ENV_PATH.exists():
-    with open(ENV_PATH, "r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
+    with open(ENV_PATH, "r", encoding="utf-8") as _env_file:
+        for _line in _env_file:
+            _line = _line.strip()
+            if not _line or _line.startswith("#") or "=" not in _line:
                 continue
-            key, val = line.split("=", 1)
-            os.environ.setdefault(key.strip(), val.strip().strip("'\""))
+            _key, _val = _line.split("=", 1)
+            os.environ.setdefault(_key.strip(), _val.strip().strip("'\""))
 
 
 def is_local_ollama(base_url: str | None) -> bool:
@@ -47,43 +63,102 @@ def _parse_bool(raw: str | None, default: bool = False) -> bool:
     return default
 
 
-class Settings(BaseModel):
-    supabase_url: str = os.getenv("SUPABASE_URL", "").strip()
-    supabase_key: str = os.getenv("SUPABASE_KEY", "").strip()
-    supabase_service_role_key: str = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
-    api_jwt_key: str = os.getenv("API_JWT_KEY", "").strip()
-    jwt_secret_key: str = os.getenv("JWT_SECRET_KEY", "").strip()
-    api_jwt_algorithm: str = os.getenv("API_JWT_ALGORITHM", "HS256").strip()
-    jwt_algorithm: str = os.getenv("JWT_ALGORITHM", "").strip()
-    api_jwt_key_lifetime: str = os.getenv("API_JWT_KEY_LIFETIME", "900").strip()
-    access_token_expire_minutes: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "10080"))
-    gemini_key: str = os.getenv("GEMINI_KEY", "").strip()
-    gemini_api_key: str = os.getenv("GEMINI_API_KEY", "").strip()
+def _env(name: str, default: str = "") -> str:
+    return os.getenv(name, default).strip()
 
-    llm_base_url: str = os.getenv("LLM_BASE_URL", "http://localhost:11434/v1").strip()
-    llm_api_key: str = os.getenv("LLM_API_KEY", "ollama").strip()
-    llm_model: str = os.getenv("LLM_MODEL", "qwen2.5-coder:7b").strip()
-    fast_llm_model: str = os.getenv("FAST_LLM_MODEL", "").strip()
-    strong_llm_model: str = os.getenv("STRONG_LLM_MODEL", "").strip()
-    tutor_llm_target: str = (os.getenv("TUTOR_LLM_TARGET", "strong").strip().lower() or "strong")
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.getenv(name, "").strip()
+    return int(raw) if raw else default
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = os.getenv(name, "").strip()
+    return float(raw) if raw else default
+
+
+def _env_optional_int(name: str) -> int | None:
+    raw = os.getenv(name, "").strip()
+    return int(raw) if raw and raw.lstrip("-").isdigit() else None
+
+
+class Settings(_BaseSettings):
+    supabase_url: str = _env("SUPABASE_URL")
+    supabase_key: str = _env("SUPABASE_KEY")
+    supabase_service_role_key: str = _env("SUPABASE_SERVICE_ROLE_KEY")
+
+    api_jwt_key: str = _env("API_JWT_KEY")
+    jwt_secret_key: str = _env("JWT_SECRET_KEY")
+    api_jwt_algorithm: str = _env("API_JWT_ALGORITHM", "HS256")
+    jwt_algorithm: str = _env("JWT_ALGORITHM")
+    api_jwt_key_lifetime: str = _env("API_JWT_KEY_LIFETIME", "900")
+    api_access_token_ttl_seconds: int = _env_int("API_ACCESS_TOKEN_TTL_SECONDS", 15 * 60)
+    api_refresh_token_ttl_seconds: int = _env_int("API_REFRESH_TOKEN_TTL_SECONDS", 7 * 24 * 60 * 60)
+    access_token_expire_minutes: int = _env_int("ACCESS_TOKEN_EXPIRE_MINUTES", 10080)
+    api_cookie_secure: bool = _parse_bool(os.getenv("API_COOKIE_SECURE"), False)
+    api_cookie_samesite: str = _env("API_COOKIE_SAMESITE", "lax")
+    api_cookie_domain: str | None = _env("API_COOKIE_DOMAIN") or None
+    api_trust_proxy_headers: bool = _parse_bool(os.getenv("API_TRUST_PROXY_HEADERS"), False)
+    api_login_max_failures: int = _env_int("API_LOGIN_MAX_FAILURES", 5)
+    api_login_lock_seconds: int = _env_int("API_LOGIN_LOCK_SECONDS", 300)
+
+    allowed_origins: str = _env(
+        "ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"
+    )
+
+    api_judge_backend: str = _env("API_JUDGE_BACKEND", "auto")
+    api_judge_image: str = _env("API_JUDGE_IMAGE", "judge")
+    api_judge_time_limit: float = _env_float("API_JUDGE_TIME_LIMIT", 2.0)
+    api_judge_compile_time_limit: float = _env_float("API_JUDGE_COMPILE_TIME_LIMIT", 10.0)
+    api_judge_memory: int = _env_int("API_JUDGE_MEMORY", 256)
+    api_judge_compile_memory: int = _env_int("API_JUDGE_COMPILE_MEMORY", 512)
+    api_judge_cpus: float = _env_float("API_JUDGE_CPUS", 1.0)
+    api_judge_pids: int = _env_int("API_JUDGE_PIDS", 64)
+    api_judge_max_output: int = _env_int("API_JUDGE_MAX_OUTPUT", 1024)
+    api_judge_max_source_bytes: int = _env_int("API_JUDGE_MAX_SOURCE_BYTES", 64 * 1024)
+    api_judge_max_test_cases: int = _env_int("API_JUDGE_MAX_TEST_CASES", 100)
+    api_judge_max_input_bytes: int = _env_int("API_JUDGE_MAX_INPUT_BYTES", 1024 * 1024)
+    api_judge_output_comparison: str = _env("API_JUDGE_OUTPUT_COMPARISON", "tokens")
+    api_judge_workers: int = _env_int("API_JUDGE_WORKERS", 4)
+    api_judge_temp_dir: Path = Path(_env("API_JUDGE_TEMP_DIR") or str(DEFAULT_JUDGE_TEMP_DIR))
+
+    api_ocr_max_file_mb: int = _env_int("API_OCR_MAX_FILE_MB", 25)
+    api_ocr_min_text_chars: int = _env_int("API_OCR_MIN_TEXT_CHARS", 40)
+    api_ocr_language: str = _env("API_OCR_LANGUAGE", "eng")
+    api_ocr_storage_dir: Path = Path(_env("API_OCR_STORAGE_DIR") or str(DEFAULT_OCR_STORAGE_DIR))
+    api_ocr_chunk_size: int = _env_int("API_OCR_CHUNK_SIZE", 1000)
+    api_ocr_chunk_overlap: int = _env_int("API_OCR_CHUNK_OVERLAP", 100)
+    api_ocr_max_pages: int = _env_int("API_OCR_MAX_PAGES", 500)
+    api_ocr_render_scale: float = _env_float("API_OCR_RENDER_SCALE", 2.0)
+
+    gemini_key: str = _env("GEMINI_KEY")
+    gemini_api_key: str = _env("GEMINI_API_KEY")
+    api_ai_model: str = _env("API_AI_MODEL", "gemini-1.5-flash")
+    api_ai_timeout_seconds: float = _env_float("API_AI_TIMEOUT_SECONDS", 20.0)
+
+    llm_base_url: str = _env("LLM_BASE_URL", "http://localhost:11434/v1")
+    llm_api_key: str = _env("LLM_API_KEY", "ollama")
+    llm_model: str = _env("LLM_MODEL", "qwen2.5-coder:7b")
+    fast_llm_model: str = _env("FAST_LLM_MODEL")
+    strong_llm_model: str = _env("STRONG_LLM_MODEL")
+    tutor_llm_target: str = _env("TUTOR_LLM_TARGET", "strong").lower() or "strong"
     use_external_llm: bool = _parse_bool(os.getenv("USE_EXTERNAL_LLM"), False)
-    external_llm_base_url: str = os.getenv("EXTERNAL_LLM_BASE_URL", "").strip()
-    external_llm_api_key: str = os.getenv("EXTERNAL_LLM_API_KEY", "").strip()
-    external_llm_model: str = os.getenv("EXTERNAL_LLM_MODEL", "").strip()
+    external_llm_base_url: str = _env("EXTERNAL_LLM_BASE_URL")
+    external_llm_api_key: str = _env("EXTERNAL_LLM_API_KEY")
+    external_llm_model: str = _env("EXTERNAL_LLM_MODEL")
     external_llm_fallback_to_ollama: bool = _parse_bool(
         os.getenv("EXTERNAL_LLM_FALLBACK_TO_OLLAMA"), True
     )
-    external_llm_timeout: float = float(os.getenv("EXTERNAL_LLM_TIMEOUT", "180").strip() or "180")
+    external_llm_timeout: float = _env_float("EXTERNAL_LLM_TIMEOUT", 180.0)
+
     embedding_base_url: str = (
-        os.getenv("EMBEDDING_BASE_URL", "").strip()
-        or os.getenv("OLLAMA_BASE_URL", "").strip()
-        or os.getenv("LLM_BASE_URL", "http://localhost:11434/v1").strip()
+        _env("EMBEDDING_BASE_URL")
+        or _env("OLLAMA_BASE_URL")
+        or _env("LLM_BASE_URL", "http://localhost:11434/v1")
     )
-    embedding_api_key: str = os.getenv("EMBEDDING_API_KEY", "").strip() or "ollama"
-    embedding_model: str = os.getenv("EMBEDDING_MODEL", "bge-m3").strip()
-    embedding_dimensions: int = max(
-        1, int(os.getenv("EMBEDDING_DIMENSIONS", "1024").strip() or "1024")
-    )
+    embedding_api_key: str = _env("EMBEDDING_API_KEY") or "ollama"
+    embedding_model: str = _env("EMBEDDING_MODEL", "bge-m3")
+    embedding_dimensions: int = max(1, _env_int("EMBEDDING_DIMENSIONS", 1024))
     embedding_batch_size: int = max(
         1,
         int(
@@ -91,26 +166,89 @@ class Settings(BaseModel):
             or "32"
         ),
     )
-    embedding_num_gpu: int | None = (
-        int(os.getenv("EMBEDDING_NUM_GPU", "").strip())
-        if os.getenv("EMBEDDING_NUM_GPU", "").strip().lstrip("-").isdigit()
-        else None
-    )
-    allowed_origins: str = os.getenv(
-        "ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"
-    )
+    embedding_num_gpu: int | None = _env_optional_int("EMBEDDING_NUM_GPU")
 
-    api_judge_image: str = os.getenv("API_JUDGE_IMAGE", "judge")
-    api_judge_time_limit: float = float(os.getenv("API_JUDGE_TIME_LIMIT", "2.0"))
-    api_judge_compile_time_limit: float = float(os.getenv("API_JUDGE_COMPILE_TIME_LIMIT", "10.0"))
-    api_judge_memory: int = int(os.getenv("API_JUDGE_MEMORY", "256"))
-    api_judge_cpus: float = float(os.getenv("API_JUDGE_CPUS", "1.0"))
-    api_judge_pids: int = int(os.getenv("API_JUDGE_PIDS", "64"))
-    api_judge_max_output: int = int(os.getenv("API_JUDGE_MAX_OUTPUT", "1024"))
-    api_judge_workers: int = int(os.getenv("API_JUDGE_WORKERS", "4"))
+    api_log_level: str = _env("API_LOG_LEVEL", "INFO")
+
+    if _HAS_PYDANTIC_SETTINGS:
+        model_config = SettingsConfigDict(
+            env_file=str(ENV_PATH),
+            env_file_encoding="utf-8",
+            extra="ignore",
+            case_sensitive=False,
+        )
+
+    def model_post_init(self, __context: Any) -> None:
+        if not self.api_jwt_key and self.jwt_secret_key:
+            self.api_jwt_key = self.jwt_secret_key
+        if not self.gemini_key and self.gemini_api_key:
+            self.gemini_key = self.gemini_api_key
+
+    @field_validator("api_jwt_algorithm")
+    @classmethod
+    def _validate_algorithm(cls, value: str) -> str:
+        allowed = {"HS256", "HS384", "HS512"}
+        normalized = value.upper()
+        if normalized not in allowed:
+            raise ValueError(f"api_jwt_algorithm must be one of {sorted(allowed)}")
+        return normalized
+
+    @field_validator("api_cookie_samesite")
+    @classmethod
+    def _validate_samesite(cls, value: str) -> str:
+        allowed = {"lax", "strict", "none"}
+        normalized = value.lower()
+        if normalized not in allowed:
+            raise ValueError(f"api_cookie_samesite must be one of {sorted(allowed)}")
+        return normalized
+
+    @field_validator("api_judge_backend")
+    @classmethod
+    def _validate_judge_backend(cls, value: str) -> str:
+        allowed = {"auto", "bubblewrap", "process"}
+        normalized = value.lower()
+        if normalized not in allowed:
+            raise ValueError(f"api_judge_backend must be one of {sorted(allowed)}")
+        return normalized
+
+    @field_validator("api_judge_output_comparison")
+    @classmethod
+    def _validate_output_comparison(cls, value: str) -> str:
+        allowed = {"tokens", "trimmed_lines", "exact"}
+        normalized = value.lower()
+        if normalized not in allowed:
+            raise ValueError(
+                f"api_judge_output_comparison must be one of {sorted(allowed)}"
+            )
+        return normalized
+
+    @property
+    def allowed_origins_list(self) -> list[str]:
+        return [
+            origin.strip()
+            for origin in self.allowed_origins.split(",")
+            if origin.strip()
+        ] or ["http://localhost:3000", "http://127.0.0.1:3000"]
+
+    @property
+    def is_database_configured(self) -> bool:
+        return bool(self.supabase_url and (self.supabase_service_role_key or self.supabase_key))
+
+    @property
+    def is_jwt_configured(self) -> bool:
+        return bool(self.api_jwt_key)
+
+    @property
+    def is_ai_configured(self) -> bool:
+        return bool(self.gemini_key)
 
 
-settings: Settings = Settings()
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()
+
+
+settings: Settings = get_settings()
 
 SUPABASE_URL = settings.supabase_url
 SUPABASE_SERVICE_ROLE_KEY = settings.supabase_service_role_key
@@ -144,9 +282,15 @@ EMBEDDING_MODEL = settings.embedding_model
 EMBEDDING_DIMENSIONS = settings.embedding_dimensions
 EMBEDDING_BATCH_SIZE = settings.embedding_batch_size
 EMBEDDING_NUM_GPU = settings.embedding_num_gpu
+ALLOWED_ORIGINS = settings.allowed_origins_list
 
-ALLOWED_ORIGINS = [
-    origin.strip()
-    for origin in settings.allowed_origins.split(",")
-    if origin.strip()
-] or ["http://localhost:3000", "http://127.0.0.1:3000"]
+__all__ = [
+    "API_DIR",
+    "DEFAULT_JUDGE_TEMP_DIR",
+    "DEFAULT_OCR_STORAGE_DIR",
+    "Settings",
+    "detect_provider_label",
+    "get_settings",
+    "is_local_ollama",
+    "settings",
+]

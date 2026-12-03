@@ -1,5 +1,24 @@
--- Standardized PostgreSQL / Supabase Schema for OffByOne - AI CS Tutor
--- Table creation order, constraints, indexes, and triggers are valid for direct execution.
+-- Consolidated PostgreSQL / Supabase schema for OffByOne - AI CS Tutor.
+--
+-- This is the authoritative schema for a fresh database.  It combines the
+-- original six-table schema with the additive 0002 migration
+-- (course_groups, document_chunks, optional metadata columns and grounding
+-- fields).  The historical scripts are kept under ./archive/ for reference.
+--
+-- For an existing deployment, do not run this file as-is.  Follow
+-- docs/database/migrations.md and apply the archived additive migration only
+-- after checking compatibility.
+--
+-- Table creation order follows foreign-key dependencies:
+--   users
+--   course_groups
+--   knowledge_documents
+--   document_chunks
+--   roadmap_nodes
+--   tasks
+--   user_progress
+--   code_submissions
+--   trigger function and triggers
 
 -- ====================================================================
 -- 1. PUBLIC.USERS
@@ -22,7 +41,27 @@ CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_uq
   ON public.users (lower(email));
 
 -- ====================================================================
--- 2. PUBLIC.KNOWLEDGE_DOCUMENTS
+-- 2. PUBLIC.COURSE_GROUPS (reusable syllabus/course containers)
+-- ====================================================================
+CREATE TABLE public.course_groups (
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
+  name character varying NOT NULL,
+  description text,
+  source_syllabus_hash character varying(64),
+  is_reusable boolean NOT NULL DEFAULT true,
+  user_id uuid,
+  created_at timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT course_groups_pkey PRIMARY KEY (id),
+  CONSTRAINT course_groups_user_id_fkey FOREIGN KEY (user_id)
+    REFERENCES public.users(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS course_groups_syllabus_hash_idx
+  ON public.course_groups (source_syllabus_hash);
+
+-- ====================================================================
+-- 3. PUBLIC.KNOWLEDGE_DOCUMENTS
 -- ====================================================================
 CREATE TABLE public.knowledge_documents (
   id uuid NOT NULL DEFAULT gen_random_uuid(),
@@ -30,15 +69,47 @@ CREATE TABLE public.knowledge_documents (
   file_url text,
   file_size character varying,
   status character varying NOT NULL DEFAULT 'indexed'::character varying,
-  chunks_count integer NOT NULL DEFAULT 48,
+  chunks_count integer NOT NULL DEFAULT 0,
   indexed_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
   created_at timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  content_hash character varying(64),
+  page_count integer NOT NULL DEFAULT 0,
+  ocr_used boolean NOT NULL DEFAULT false,
+  course_group_id uuid,
   CONSTRAINT knowledge_documents_pkey PRIMARY KEY (id),
-  CONSTRAINT knowledge_documents_status_check CHECK (status IN ('indexed', 'processing', 'error'))
+  CONSTRAINT knowledge_documents_status_check
+    CHECK (status IN ('indexed', 'processing', 'error')),
+  CONSTRAINT knowledge_documents_course_group_id_fkey FOREIGN KEY (course_group_id)
+    REFERENCES public.course_groups(id) ON DELETE SET NULL
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS knowledge_documents_content_hash_uq
+  ON public.knowledge_documents (content_hash)
+  WHERE content_hash IS NOT NULL;
+
 -- ====================================================================
--- 3. PUBLIC.ROADMAP_NODES
+-- 4. PUBLIC.DOCUMENT_CHUNKS (RAG text chunks; embeddings are optional)
+-- ====================================================================
+CREATE TABLE public.document_chunks (
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
+  document_id uuid NOT NULL,
+  chunk_index integer NOT NULL,
+  page_number integer,
+  content text NOT NULL,
+  token_count integer NOT NULL DEFAULT 0,
+  embedding jsonb,
+  created_at timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT document_chunks_pkey PRIMARY KEY (id),
+  CONSTRAINT document_chunks_document_id_fkey FOREIGN KEY (document_id)
+    REFERENCES public.knowledge_documents(id) ON DELETE CASCADE,
+  CONSTRAINT document_chunks_document_chunk_uq UNIQUE (document_id, chunk_index)
+);
+
+CREATE INDEX IF NOT EXISTS document_chunks_document_page_idx
+  ON public.document_chunks (document_id, page_number);
+
+-- ====================================================================
+-- 5. PUBLIC.ROADMAP_NODES
 -- ====================================================================
 CREATE TABLE public.roadmap_nodes (
   id character varying NOT NULL,
@@ -51,16 +122,24 @@ CREATE TABLE public.roadmap_nodes (
   socratic_profile jsonb NOT NULL DEFAULT '{}'::jsonb,
   created_at timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
   document_id uuid,
+  course_group_id uuid,
+  grounding_status character varying NOT NULL DEFAULT 'grounded'::character varying,
+  retrieval_query text,
+  outline_embedding jsonb,
   CONSTRAINT roadmap_nodes_pkey PRIMARY KEY (id),
   CONSTRAINT roadmap_nodes_document_id_fkey FOREIGN KEY (document_id)
-    REFERENCES public.knowledge_documents(id) ON DELETE SET NULL
+    REFERENCES public.knowledge_documents(id) ON DELETE SET NULL,
+  CONSTRAINT roadmap_nodes_course_group_id_fkey FOREIGN KEY (course_group_id)
+    REFERENCES public.course_groups(id) ON DELETE SET NULL,
+  CONSTRAINT roadmap_nodes_grounding_status_check
+    CHECK (grounding_status IN ('grounded', 'partial', 'ungrounded'))
 );
 
 CREATE INDEX IF NOT EXISTS roadmap_nodes_document_sequence_idx
   ON public.roadmap_nodes (document_id, sequence_order);
 
 -- ====================================================================
--- 4. PUBLIC.TASKS
+-- 6. PUBLIC.TASKS
 -- ====================================================================
 CREATE TABLE public.tasks (
   id character varying NOT NULL,
@@ -81,7 +160,7 @@ CREATE INDEX IF NOT EXISTS tasks_node_sequence_idx
   ON public.tasks (node_id, sequence_order);
 
 -- ====================================================================
--- 5. PUBLIC.USER_PROGRESS
+-- 7. PUBLIC.USER_PROGRESS
 -- ====================================================================
 CREATE TABLE public.user_progress (
   id uuid NOT NULL DEFAULT gen_random_uuid(),
@@ -98,7 +177,7 @@ CREATE TABLE public.user_progress (
 );
 
 -- ====================================================================
--- 6. PUBLIC.CODE_SUBMISSIONS
+-- 8. PUBLIC.CODE_SUBMISSIONS
 -- ====================================================================
 CREATE TABLE public.code_submissions (
   id uuid NOT NULL DEFAULT gen_random_uuid(),
@@ -117,8 +196,10 @@ CREATE TABLE public.code_submissions (
   test_case_results jsonb DEFAULT '[]'::jsonb,
   submitted_at timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT code_submissions_pkey PRIMARY KEY (id),
-  CONSTRAINT code_submissions_action_type_check CHECK (action_type IN ('run', 'submit')),
-  CONSTRAINT code_submissions_status_check CHECK (status IN ('success', 'failed', 'compilation_error', 'timeout')),
+  CONSTRAINT code_submissions_action_type_check
+    CHECK (action_type IN ('run', 'submit')),
+  CONSTRAINT code_submissions_status_check
+    CHECK (status IN ('success', 'failed', 'compilation_error', 'timeout')),
   CONSTRAINT code_submissions_user_id_fkey FOREIGN KEY (user_id)
     REFERENCES public.users(id) ON DELETE CASCADE,
   CONSTRAINT code_submissions_task_id_fkey FOREIGN KEY (task_id)
@@ -129,7 +210,7 @@ CREATE INDEX IF NOT EXISTS code_submissions_user_task_submitted_idx
   ON public.code_submissions (user_id, task_id, submitted_at DESC);
 
 -- ====================================================================
--- 7. TRIGGERS FOR AUTO-UPDATING UPDATED_AT
+-- 9. TRIGGERS FOR AUTO-UPDATING UPDATED_AT
 -- ====================================================================
 CREATE OR REPLACE FUNCTION public.set_updated_at()
 RETURNS trigger
@@ -150,5 +231,11 @@ EXECUTE FUNCTION public.set_updated_at();
 DROP TRIGGER IF EXISTS trg_user_progress_set_updated_at ON public.user_progress;
 CREATE TRIGGER trg_user_progress_set_updated_at
 BEFORE UPDATE ON public.user_progress
+FOR EACH ROW
+EXECUTE FUNCTION public.set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_course_groups_set_updated_at ON public.course_groups;
+CREATE TRIGGER trg_course_groups_set_updated_at
+BEFORE UPDATE ON public.course_groups
 FOR EACH ROW
 EXECUTE FUNCTION public.set_updated_at();

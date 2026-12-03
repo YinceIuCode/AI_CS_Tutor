@@ -22,7 +22,9 @@ class Users(_BaseDatabase):
         norm_email = email.strip().lower()
         return self._get_one(
             "get_user_by_email",
-            lambda client: client.table("users").select("*").eq("email", norm_email).limit(1),
+            lambda client: (
+                client.table("users").select("*").eq("email", norm_email).limit(1)
+            ),
         )
 
     @_ClassOrInstanceMethod
@@ -56,9 +58,11 @@ class Users(_BaseDatabase):
         """
         return self._update_one(
             "update_user_password",
-            lambda client: client.table("users")
-            .update({"password_hash": new_password_hash})
-            .eq("id", user_id),
+            lambda client: (
+                client.table("users")
+                .update({"password_hash": new_password_hash})
+                .eq("id", user_id)
+            ),
         )
 
     @_ClassOrInstanceMethod
@@ -85,7 +89,9 @@ class Users(_BaseDatabase):
 
         user_id = created_user.get("id") or user_data.get("id")
         if not user_id:
-            raise DatabaseQueryError("create_user_with_progress did not receive a user id.")
+            raise DatabaseQueryError(
+                "create_user_with_progress did not receive a user id."
+            )
 
         progress_payload: dict[str, Any] = {
             "completed_tasks": {},

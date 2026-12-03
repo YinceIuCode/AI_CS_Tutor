@@ -1,8 +1,10 @@
+from __future__ import annotations
+
 import logging
 import threading
-from typing import Any, Optional
+from typing import Any
 
-from modules.common.config import SUPABASE_KEY, SUPABASE_URL
+from modules.common.config import settings
 from services.database.base import (
     _UNSET,
     DatabaseError,
@@ -10,7 +12,8 @@ from services.database.base import (
     DatabaseUnavailableError,
     DuplicateRecordError,
 )
-from services.database.chunks import ChunksMixin
+from services.database.chunks import ChunksMixin, DocumentChunks
+from services.database.courses import CourseGroups
 from services.database.documents import Documents
 from services.database.groups import GroupsMixin
 from services.database.progress import Progress
@@ -22,8 +25,11 @@ logger = logging.getLogger(__name__)
 
 
 def _create_supabase_client() -> Any | None:
-    if not SUPABASE_URL or not SUPABASE_KEY:
-        logger.warning("Supabase credentials are not configured; database client is unavailable.")
+    supabase_key = settings.supabase_service_role_key or settings.supabase_key
+    if not settings.supabase_url or not supabase_key:
+        logger.warning(
+            "Supabase credentials are not configured; database client is unavailable."
+        )
         return None
 
     try:
@@ -33,9 +39,9 @@ def _create_supabase_client() -> Any | None:
         options = ClientOptions(
             httpx_client=httpx.Client(http2=False, timeout=30.0),
         )
-        return create_client(SUPABASE_URL, SUPABASE_KEY, options=options)
+        return create_client(settings.supabase_url, supabase_key, options=options)
     except Exception:
-        logger.exception("Failed to initialize Supabase client")
+        logger.exception("Failed to initialize the Supabase client")
         return None
 
 
@@ -44,21 +50,20 @@ class DatabaseService(
     GroupsMixin,
     Documents,
     ChunksMixin,
+    DocumentChunks,
     Roadmap,
     Progress,
     Submissions,
+    CourseGroups,
 ):
-    _default_instance: Optional["DatabaseService"] = None
+    _default_instance: DatabaseService | None = None
     _default_lock = threading.Lock()
 
     def __init__(self, client: Any = _UNSET) -> None:
-        if client is _UNSET:
-            self._client = _create_supabase_client()
-        else:
-            self._client = client
+        self._client = _create_supabase_client() if client is _UNSET else client
 
     @classmethod
-    def _get_default_instance(cls) -> "DatabaseService":
+    def _get_default_instance(cls) -> DatabaseService:
         if cls._default_instance is None:
             with cls._default_lock:
                 if cls._default_instance is None:

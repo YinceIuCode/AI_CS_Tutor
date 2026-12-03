@@ -175,6 +175,9 @@ api/venv/
 # Một folder bí ẩn khi chạy lệnh pip install -e
 api.egg-info
 
+# Backend runtime artifacts (judge temp dirs, OCR index fallback)
+api/runtime/
+
 # =========================
 # IDE & OS (Hệ điều hành)
 # =========================

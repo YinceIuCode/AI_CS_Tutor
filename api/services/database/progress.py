@@ -46,7 +46,12 @@ class Progress(_BaseDatabase):
         """Lấy tiến độ học tập hiện tại của sinh viên theo `user_id`."""
         return self._get_one(
             "get_user_progress",
-            lambda client: client.table("user_progress").select("*").eq("user_id", user_id).limit(1),
+            lambda client: (
+                client.table("user_progress")
+                .select("*")
+                .eq("user_id", user_id)
+                .limit(1)
+            ),
         )
 
     @_ClassOrInstanceMethod
@@ -93,9 +98,11 @@ class Progress(_BaseDatabase):
 
         return self._update_one(
             operation_name,
-            lambda client: client.table("user_progress")
-            .update({column: updated_map})
-            .eq("user_id", user_id),
+            lambda client: (
+                client.table("user_progress")
+                .update({column: updated_map})
+                .eq("user_id", user_id)
+            ),
         )
 
     @_ClassOrInstanceMethod
@@ -207,9 +214,11 @@ class Progress(_BaseDatabase):
         else:
             persisted = self._update_one(
                 "decrement_hint",
-                lambda client: client.table("user_progress")
-                .update({"hints_remaining": hints_map})
-                .eq("user_id", user_id),
+                lambda client: (
+                    client.table("user_progress")
+                    .update({"hints_remaining": hints_map})
+                    .eq("user_id", user_id)
+                ),
             )
 
         if not persisted:

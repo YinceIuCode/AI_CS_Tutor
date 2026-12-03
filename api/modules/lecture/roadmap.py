@@ -1,35 +1,200 @@
+from __future__ import annotations
+
 import copy
-from typing import Dict, Any, List, Optional
+import logging
+from typing import Annotated, Any
+
 from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel
-from modules.authenticate.dependencies import get_current_user
-from modules.common.request import QuizEvaluateRequest
-from modules.common.response import TaskDetailDTO, UserProgressDTO, success_response, error_response
+
+from modules.authenticate.deps import (
+    get_current_user,
+    require_self_or_admin,
+)
+from modules.common.request import (
+    QuizAttemptRequest,
+    QuizEvaluateRequest,
+    UpdateProgressRequest,
+)
+from modules.common.response import (
+    UserProgressDTO,
+    error_response,
+    success_response,
+)
 from modules.lecture.roadmap_generator import (
     generate_module_tasks,
     generate_roadmap_skeleton,
 )
-from services.database import DatabaseService
+from services.database import DatabaseError, DatabaseService
 from services.rag.roadmap_pipeline import (
     prefetch_unlocked_nodes_for_user,
     resolve_node_expected_task_types,
 )
 
-router = APIRouter(prefix="/api", tags=["Roadmap & Lectures"])
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/lecture", tags=["Lecture"])
+
+_DEFAULT_DOCUMENT_ID = "00000005-0000-4000-8000-000000000001"
+_COURSE_TITLES = (
+    (("oop", "cs102"), "CS102 - Object-Oriented Programming (HCMUS)"),
+    (("dsa", "cs101"), "CS101 - Data Structures & Algorithms (HCMUS)"),
+)
 
 
 class RoadmapGenerateRequest(BaseModel):
     topic: str = "Cấu trúc dữ liệu & Giải thuật bằng C++"
     language: str = "C++"
     moduleCount: int = 3
-    targetModules: Optional[List[str]] = None
+    targetModules: list[str] | None = None
 
 
 class ModuleDetailGenerateRequest(BaseModel):
     courseTitle: str = "Cấu trúc dữ liệu & Giải thuật bằng C++"
     language: str = "C++"
-    module: Dict[str, Any]
+    module: dict[str, Any]
     forceRegenerate: bool = False
+
+
+def _database_error_response(action: str):
+    logger.exception("Database error during %s", action)
+    return error_response(
+        message="Database service is currently unavailable. Please try again later.",
+        status_code=503,
+    )
+
+
+def _load_task(task_id: str) -> dict[str, Any] | None:
+    return DatabaseService.get_task_by_id(task_id)
+
+
+def _course_title(document_name: str | None) -> str:
+    lowered = (document_name or "").lower()
+    for needles, title in _COURSE_TITLES:
+        if any(needle in lowered for needle in needles):
+            return title
+    if document_name:
+        return document_name.rsplit(".", 1)[0].replace("_", " ")
+    return "Course Roadmap"
+
+
+def _document_meta(document: dict[str, Any] | None) -> dict[str, Any]:
+    document = document or {}
+    return {
+        "id": document.get("id") or _DEFAULT_DOCUMENT_ID,
+        "name": document.get("name") or "CS101_DSA_Syllabus_HCMUS.pdf",
+        "size": document.get("file_size") or "0 MB",
+        "chunks": document.get("chunks_count") or 0,
+        "status": document.get("status") or "indexed",
+        "indexedAt": document.get("indexed_at"),
+    }
+
+
+def _serialize_task(task: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": task.get("id"),
+        "title": task.get("title"),
+        "description": task.get("description"),
+        "type": task.get("task_type"),
+        "status": "locked",
+        "sequenceOrder": task.get("sequence_order"),
+    }
+
+
+def _serialize_node(
+    node: dict[str, Any],
+    tasks: list[dict[str, Any]],
+) -> dict[str, Any]:
+    node_tasks = [_serialize_task(task) for task in tasks]
+    if node_tasks:
+        node_tasks[0]["status"] = "current"
+    prerequisites = node.get("prerequisites")
+    if not isinstance(prerequisites, list):
+        prerequisites = []
+    return {
+        "id": node.get("id"),
+        "shortCode": node.get("short_code"),
+        "label": node.get("label"),
+        "description": node.get("description"),
+        "complexity": node.get("target_complexity"),
+        "prerequisites": prerequisites,
+        "sequenceOrder": node.get("sequence_order"),
+        "documentId": node.get("document_id"),
+        "document_id": node.get("document_id"),
+        "socraticProfile": node.get("socratic_profile") or {},
+        "status": "current" if not prerequisites else "locked",
+        "totalTasks": len(node_tasks),
+        "completedTasks": 0,
+        "progress": 0,
+        "tasks": node_tasks,
+    }
+
+
+def _sanitize_quiz_content(content: dict[str, Any]) -> None:
+    content.pop("explanation", None)
+    content.pop("correctAnswer", None)
+    content.pop("correctOption", None)
+    content.pop("answer", None)
+
+    def _sanitize_options(container: dict[str, Any]) -> None:
+        options = container.get("options")
+        if isinstance(options, list):
+            for option in options:
+                if isinstance(option, dict):
+                    option.pop("isCorrect", None)
+                    option.pop("is_correct", None)
+        container.pop("explanation", None)
+        container.pop("correctOption", None)
+        container.pop("correctAnswer", None)
+        container.pop("answer", None)
+
+    _sanitize_options(content)
+    questions = content.get("questions")
+    if isinstance(questions, list):
+        for question in questions:
+            if isinstance(question, dict):
+                _sanitize_options(question)
+
+
+def _sanitize_coding_content(content: dict[str, Any]) -> None:
+    test_cases = content.get("testCases")
+    if isinstance(test_cases, list):
+        content["testCases"] = [
+            test_case
+            for test_case in test_cases
+            if isinstance(test_case, dict)
+            and bool(test_case.get("isPublic", test_case.get("is_public", True)))
+        ]
+
+
+def _sanitize_task_content(task_type: str, raw_content: Any) -> dict[str, Any]:
+    content = copy.deepcopy(raw_content) if isinstance(raw_content, dict) else {}
+    if task_type == "quiz":
+        _sanitize_quiz_content(content)
+    elif task_type == "coding":
+        _sanitize_coding_content(content)
+    return content
+
+
+def _find_correct_option(
+    content: dict[str, Any],
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    questions = content.get("questions")
+    if isinstance(questions, list) and questions:
+        first_question = next(
+            (question for question in questions if isinstance(question, dict)),
+            {},
+        )
+        return _find_correct_option(first_question)
+
+    options = content.get("options")
+    if isinstance(options, list):
+        for option in options:
+            if isinstance(option, dict) and bool(
+                option.get("isCorrect", option.get("is_correct", False))
+            ):
+                return option, content
+    return None, content
 
 
 @router.post("/roadmap/generate")
@@ -98,89 +263,61 @@ def generate_module_detail_tier2(module_id: str, request: ModuleDetailGenerateRe
             status_code=status.HTTP_502_BAD_GATEWAY,
         )
 
+
+@router.get("/roadmaps")
 @router.get("/roadmap")
-def get_roadmap(document_id: Optional[str] = None):
-    raw_nodes = DatabaseService.get_roadmap_nodes()
-    tasks = DatabaseService.get_tasks_for_roadmap()
+def get_roadmap(document_id: str | None = None):
+    try:
+        documents = DatabaseService.get_documents()
+        document = next(
+            (doc for doc in documents if doc.get("id") == document_id), None
+        )
+        if document is None and document_id:
+            document = DatabaseService.get_document_by_id(document_id)
+        if document is None and documents:
+            document = documents[0]
+        if document is None:
+            document = {"id": _DEFAULT_DOCUMENT_ID}
 
-    # Filter nodes strictly according to document_id
-    if document_id:
-        doc_str = str(document_id).lower()
-        if "oop" in doc_str or "0002" in doc_str:
-            nodes = [n for n in raw_nodes if n.get("document_id") == "00000005-0000-4000-8000-000000000002" or str(n.get("id", "")).startswith("oop-")]
-        else:
-            nodes = [n for n in raw_nodes if not str(n.get("id", "")).startswith("oop-")]
-    else:
-        # Default to CS101 DSA
-        nodes = [n for n in raw_nodes if not str(n.get("id", "")).startswith("oop-")]
+        effective_id = document.get("id") or document_id or _DEFAULT_DOCUMENT_ID
+        nodes = DatabaseService.get_roadmap_nodes(effective_id)
+        tasks = DatabaseService.get_tasks_for_roadmap(effective_id)
+    except DatabaseError as exc:
+        return _database_error_response(f"roadmap: {exc}")
 
-    # Map tasks to nodes
-    tasks_by_node = {}
-    for t in tasks:
-        node_id = t.get("node_id")
-        if node_id not in tasks_by_node:
-            tasks_by_node[node_id] = []
-        tasks_by_node[node_id].append({
-            "id": t["id"],
-            "title": t["title"],
-            "description": t.get("description", ""),
-            "type": t.get("task_type", "theory"),
-            "status": "locked"
-        })
+    tasks_by_node: dict[str, list[dict[str, Any]]] = {}
+    for task in tasks:
+        node_id = task.get("node_id")
+        if node_id:
+            tasks_by_node.setdefault(str(node_id), []).append(task)
 
-    formatted_nodes = []
-    for n in nodes:
-        node_tasks = tasks_by_node.get(n["id"], [])
-        formatted_nodes.append({
-            "id": n["id"],
-            "shortCode": n.get("short_code", ""),
-            "label": n.get("label", ""),
-            "description": n.get("description", ""),
-            "complexity": n.get("target_complexity") or n.get("complexity", "O(N)"),
-            "prerequisites": n.get("prerequisites", []),
-            "totalTasks": len(node_tasks),
-            "completedTasks": 0,
-            "progress": 0,
-            "status": "locked",
-            "tasks": node_tasks,
-            "socraticProfile": n.get("socratic_profile", {})
-        })
+    serialized_nodes = [
+        _serialize_node(node, tasks_by_node.get(str(node.get("id")), []))
+        for node in nodes
+    ]
+    total_tasks = sum(node["totalTasks"] for node in serialized_nodes)
+    unlocked = sum(1 for node in serialized_nodes if node["status"] != "locked")
+    meta = _document_meta(document)
+    title = _course_title(meta["name"])
 
-    payload = {
-        "courseTitle": "Data Structures & Algorithms",
-        "nodes": formatted_nodes,
-        "documentMeta": {
-            "name": "CS101_DSA_Syllabus_HCMUS.pdf",
-            "size": "2.4 MB",
-            "status": "indexed"
-        }
-    }
-    return success_response(payload)
-
-def _sanitize_task_content(task_type: str, raw_content: Any) -> dict[str, Any]:
-    content = copy.deepcopy(raw_content) if isinstance(raw_content, dict) else {}
-    if task_type == "quiz":
-        if "options" in content and isinstance(content["options"], list):
-            for opt in content["options"]:
-                if isinstance(opt, dict):
-                    opt.pop("isCorrect", None)
-        if "questions" in content and isinstance(content["questions"], list):
-            for q in content["questions"]:
-                if isinstance(q, dict):
-                    q.pop("correctOption", None)
-                    q.pop("explanation", None)
-                    if isinstance(q.get("options"), list):
-                        for opt in q["options"]:
-                            if isinstance(opt, dict):
-                                opt.pop("isCorrect", None)
-        content.pop("explanation", None)
-    elif task_type == "coding":
-        if "testCases" in content and isinstance(content["testCases"], list):
-            content["testCases"] = [
-                tc for tc in content["testCases"]
-                if tc.get("isPublic", True)
-            ]
-    return content
+    return success_response(
+        data={
+            "courseTitle": title,
+            "title": title,
+            "completionPercent": 0,
+            "unlockedCount": unlocked,
+            "totalCount": len(serialized_nodes),
+            "nodes": serialized_nodes,
+            "documentMeta": meta,
+            "knowledgeBase": {
+                "documents": [meta],
+                "totalDocuments": 1,
+                "ragStatus": "RAG Citations Active",
+            },
+            "totalTasks": total_tasks,
+        },
+        message="Roadmap retrieved.",
+    )
 
 
 @router.get("/roadmap/nodes/{node_id}")
@@ -250,23 +387,27 @@ def get_roadmap_node_detail(
 
 @router.get("/tasks/{task_id}")
 def get_task_detail(task_id: str):
-    task = DatabaseService.get_task_by_id(task_id)
+    try:
+        task = _load_task(task_id)
+    except DatabaseError as exc:
+        return _database_error_response(f"tasks.get: {exc}")
+
     if not task:
-        return error_response(f"Task '{task_id}' không tồn tại.", status_code=status.HTTP_404_NOT_FOUND)
+        return error_response(message="Task not found.", status_code=404)
 
-    t_type = str(task.get("task_type") or "theory")
-    content = _sanitize_task_content(t_type, task.get("content"))
+    task_type = str(task.get("task_type") or "theory")
+    content = _sanitize_task_content(task_type, task.get("content"))
 
-    merged_payload = {
-        **content,
-        "id": task["id"],
-        "nodeId": task.get("node_id"),
-        "title": task.get("title") or content.get("title") or "",
-        "type": t_type,
-        "description": task.get("description") or content.get("description"),
-    }
-    dto = TaskDetailDTO(**merged_payload)
-    return success_response(dto)
+    payload: dict[str, Any] = dict(content)
+    payload["id"] = task.get("id")
+    payload.setdefault("nodeId", task.get("node_id"))
+    payload.setdefault("node_id", task.get("node_id"))
+    payload["title"] = task.get("title") or content.get("title") or ""
+    payload["description"] = task.get("description") or content.get("description")
+    payload["type"] = task_type
+    payload.setdefault("taskType", task_type)
+    payload.setdefault("sequenceOrder", task.get("sequence_order"))
+    return success_response(data=payload, message="Task retrieved.")
 
 
 @router.post("/quiz/evaluate")
@@ -303,8 +444,61 @@ def evaluate_quiz(request: QuizEvaluateRequest):
     }
     return success_response(result)
 
+
+@router.post("/tasks/{task_id}/quiz-attempts")
+def create_quiz_attempt(task_id: str, request: QuizAttemptRequest):
+    try:
+        task = _load_task(task_id)
+    except DatabaseError as exc:
+        return _database_error_response(f"quiz.get: {exc}")
+
+    if not task:
+        return error_response(message="Task not found.", status_code=404)
+    if task.get("task_type") != "quiz":
+        return error_response(message="This task is not a quiz.", status_code=400)
+
+    content = task.get("content") or {}
+    if not isinstance(content, dict):
+        content = {}
+    correct_option, question = _find_correct_option(content)
+    if correct_option is None:
+        return error_response(
+            message="Quiz answer key is not configured for this task.",
+            status_code=422,
+        )
+
+    selected = request.selectedOption.strip()
+    correct_id = str(correct_option.get("id", "")).strip()
+    is_correct = selected == correct_id
+
+    hints = content.get("hints") if isinstance(content.get("hints"), dict) else {}
+    explanation = (
+        question.get("explanation")
+        or content.get("explanation")
+        or (hints.get("correct") if is_correct else hints.get("incorrect"))
+        or ""
+    )
+    socratic_hint = (
+        question.get("socraticHint")
+        or content.get("socraticHint")
+        or (hints.get("incorrect") if not is_correct else hints.get("correct"))
+        or ""
+    )
+
+    return success_response(
+        data={
+            "isCorrect": is_correct,
+            "selectedOption": selected,
+            "correctOption": correct_id,
+            "explanation": explanation,
+            "socraticHint": socratic_hint,
+        },
+        message="Quiz evaluated.",
+    )
+
+
 @router.get("/progress/{user_id}")
-def get_user_progress(user_id: str, current_user: dict = Depends(get_current_user)):
+def get_user_progress_legacy(user_id: str, current_user: dict = Depends(get_current_user)):
     if current_user["id"] != user_id and current_user.get("role") not in ("admin", "tutor"):
         return error_response("Access denied. You can only view your own progress.", status_code=status.HTTP_403_FORBIDDEN)
 
@@ -330,8 +524,9 @@ def get_user_progress(user_id: str, current_user: dict = Depends(get_current_use
         )
     )
 
+
 @router.put("/progress/{user_id}")
-def update_user_progress(user_id: str, payload: Dict[str, Any], current_user: dict = Depends(get_current_user)):
+def update_user_progress_legacy(user_id: str, payload: dict[str, Any], current_user: dict = Depends(get_current_user)):
     if current_user["id"] != user_id and current_user.get("role") not in ("admin", "tutor"):
         return error_response("Access denied. You can only modify your own progress.", status_code=status.HTTP_403_FORBIDDEN)
 
@@ -353,3 +548,82 @@ def update_user_progress(user_id: str, payload: Dict[str, Any], current_user: di
     if synced and isinstance(progress_data.get("completed_tasks"), dict) and progress_data["completed_tasks"]:
         prefetch_unlocked_nodes_for_user(user_id, progress_data["completed_tasks"])
     return success_response({"status": "synced" if synced else "skipped", "userId": user_id})
+
+
+@router.get("/users/{user_id}/progress")
+def get_user_progress(
+    user_id: str,
+    current_user: Annotated[dict[str, Any], Depends(get_current_user)],
+):
+    require_self_or_admin(user_id, current_user)
+    try:
+        progress = DatabaseService.get_user_progress(user_id)
+    except DatabaseError as exc:
+        return _database_error_response(f"progress.get: {exc}")
+
+    progress = progress or {}
+    return success_response(
+        data={
+            "userId": user_id,
+            "completedTasks": progress.get("completed_tasks") or {},
+            "quizAnswers": progress.get("quiz_answers") or {},
+            "codeDrafts": progress.get("code_drafts") or {},
+            "hintsRemaining": progress.get("hints_remaining") or {},
+            "roadmapFlowState": progress.get("roadmap_flow_state") or "ready",
+            "accountType": current_user.get("accountType", "registered"),
+            "updatedAt": progress.get("updated_at"),
+        },
+        message="Progress retrieved.",
+    )
+
+
+@router.patch("/users/{user_id}/progress")
+def update_user_progress(
+    user_id: str,
+    payload: UpdateProgressRequest,
+    current_user: Annotated[dict[str, Any], Depends(get_current_user)],
+):
+    require_self_or_admin(user_id, current_user)
+
+    update_data: dict[str, Any] = {"user_id": user_id}
+    if payload.completedTasks is not None:
+        update_data["completed_tasks"] = payload.completedTasks
+    if payload.quizAnswers is not None:
+        update_data["quiz_answers"] = payload.quizAnswers
+    if payload.codeDrafts is not None:
+        update_data["code_drafts"] = payload.codeDrafts
+    if payload.hintsRemaining is not None:
+        update_data["hints_remaining"] = payload.hintsRemaining
+    if payload.roadmapFlowState is not None:
+        update_data["roadmap_flow_state"] = payload.roadmapFlowState
+
+    try:
+        persisted = DatabaseService.upsert_user_progress(update_data)
+    except DatabaseError as exc:
+        return _database_error_response(f"progress.patch: {exc}")
+
+    if not persisted:
+        return error_response(
+            message="Could not persist progress.",
+            status_code=500,
+        )
+    if isinstance(update_data.get("completed_tasks"), dict) and update_data["completed_tasks"]:
+        prefetch_unlocked_nodes_for_user(user_id, update_data["completed_tasks"])
+    return success_response(
+        data={"status": "synced", "userId": user_id},
+        message="Progress synced.",
+    )
+
+
+legacy_router = APIRouter(prefix="/api", tags=["Lecture"])
+legacy_router.add_api_route("/roadmap/generate", generate_roadmap_tier1, methods=["POST"])
+legacy_router.add_api_route("/roadmap/modules/{module_id}/generate", generate_module_detail_tier2, methods=["POST"])
+legacy_router.add_api_route("/roadmap", get_roadmap, methods=["GET"])
+legacy_router.add_api_route("/roadmap/nodes/{node_id}", get_roadmap_node_detail, methods=["GET"])
+legacy_router.add_api_route("/tasks/{task_id}", get_task_detail, methods=["GET"])
+legacy_router.add_api_route("/quiz/evaluate", evaluate_quiz, methods=["POST"])
+legacy_router.add_api_route("/progress/{user_id}", get_user_progress_legacy, methods=["GET"])
+legacy_router.add_api_route("/progress/{user_id}", update_user_progress_legacy, methods=["PUT"])
+
+
+__all__ = ["legacy_router", "router"]
