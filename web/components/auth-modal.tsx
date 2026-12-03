@@ -15,6 +15,8 @@ import {
 import { useAuth } from "@/hooks"
 import { cn } from "@/lib/utils"
 import { BrandLogo } from "@/components/brand-logo"
+import { PolicyConsentCheckbox, PolicyModal } from "@/components/policy-consent"
+import { CURRENT_POLICY_VERSION } from "@/services/authService"
 
 export type AuthTab = "login" | "signup"
 
@@ -49,6 +51,9 @@ export function AuthModal({ onClose }: AuthModalProps) {
   const [email, setEmail] = React.useState("")
   const [password, setPassword] = React.useState("")
   const [confirmPassword, setConfirmPassword] = React.useState("")
+  const [policyAccepted, setPolicyAccepted] = React.useState(false)
+  const [policyError, setPolicyError] = React.useState<string | null>(null)
+  const [isPolicyModalOpen, setIsPolicyModalOpen] = React.useState(false)
 
   // Alerts
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null)
@@ -97,9 +102,8 @@ export function AuthModal({ onClose }: AuthModalProps) {
     }
   }, [onClose, router, searchParams])
 
-  // Handle ESC key
   React.useEffect(() => {
-    if (!isOpen) return
+    if (!isOpen || isPolicyModalOpen) return
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         handleClose()
@@ -107,12 +111,12 @@ export function AuthModal({ onClose }: AuthModalProps) {
     }
     window.addEventListener("keydown", handleKeyDown)
     return () => window.removeEventListener("keydown", handleKeyDown)
-  }, [isOpen, handleClose])
+  }, [isOpen, isPolicyModalOpen, handleClose])
 
-  // Switch tab function
   const handleTabSwitch = (nextTab: AuthTab) => {
     setErrorMessage(null)
     setInfoMessage(null)
+    setPolicyError(null)
     const params = new URLSearchParams(searchParams.toString())
     params.set("auth", nextTab)
     router.replace(`/?${params.toString()}`, { scroll: false })
@@ -146,11 +150,18 @@ export function AuthModal({ onClose }: AuthModalProps) {
           router.push("/roadmap")
         }
       } else {
+        if (!policyAccepted) {
+          setPolicyError("You must accept the Terms of Service and Shared Knowledge Policy to register.")
+          return
+        }
+        setPolicyError(null)
         await register({
           fullName,
           email,
           password,
           confirmPassword,
+          policyAccepted: true,
+          policyVersion: CURRENT_POLICY_VERSION,
         })
         router.push("/roadmap")
       }
@@ -435,10 +446,23 @@ export function AuthModal({ onClose }: AuthModalProps) {
             </div>
           )}
 
-          {/* 6. Primary Button */}
+          {activeTab === "signup" && (
+            <PolicyConsentCheckbox
+              id="modal-policy-consent"
+              checked={policyAccepted}
+              disabled={isLoading}
+              error={policyError}
+              onChange={(checked) => {
+                setPolicyAccepted(checked)
+                if (checked) setPolicyError(null)
+              }}
+              onOpenPolicy={() => setIsPolicyModalOpen(true)}
+            />
+          )}
+
           <button
             type="submit"
-            disabled={isLoading || lockCountdown > 0}
+            disabled={isLoading || lockCountdown > 0 || (activeTab === "signup" && !policyAccepted)}
             className="w-full h-10 mt-1 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] active:bg-[#3730A3] text-white font-medium text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-sm disabled:cursor-not-allowed disabled:opacity-60"
           >
             {isLoading && <Loader2 className="size-3.5 animate-spin" />}
@@ -510,6 +534,7 @@ export function AuthModal({ onClose }: AuthModalProps) {
             </button>
           </div>
         </div>
+        <PolicyModal open={isPolicyModalOpen} onClose={() => setIsPolicyModalOpen(false)} />
       </div>
     </div>
   )

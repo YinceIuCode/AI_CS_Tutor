@@ -1,10 +1,20 @@
 import logging
 import re
+import time
 from collections.abc import Callable
 from functools import update_wrapper
 from typing import Any, cast
 
+import httpx
+
 logger = logging.getLogger(__name__)
+
+_TRANSIENT_HTTPX_ERRORS = (
+    httpx.RemoteProtocolError,
+    httpx.ConnectError,
+    httpx.ReadTimeout,
+)
+_QUERY_RETRY_BACKOFFS = (0.5, 1.0)
 
 _UNSET = object()
 _UUID_REGEX = re.compile(
@@ -13,7 +23,25 @@ _UUID_REGEX = re.compile(
 )
 
 ADMIN_TABLE_COLUMNS: dict[str, set[str]] = {
-    "users": {"id", "email", "full_name", "role", "account_type", "created_at", "updated_at"},
+    "users": {
+        "id",
+        "email",
+        "full_name",
+        "role",
+        "account_type",
+        "policy_accepted_at",
+        "policy_version",
+        "created_at",
+        "updated_at",
+    },
+    "course_groups": {
+        "id",
+        "user_id",
+        "name",
+        "source_syllabus_hash",
+        "created_at",
+        "updated_at",
+    },
     "knowledge_documents": {
         "id",
         "group_id",
@@ -30,8 +58,18 @@ ADMIN_TABLE_COLUMNS: dict[str, set[str]] = {
         "indexed_at",
         "created_at",
     },
+    "document_chunks": {
+        "id",
+        "file_hash",
+        "content_hash",
+        "page_number",
+        "chunk_index",
+        "content_length",
+        "created_at",
+    },
     "roadmap_nodes": {
         "id",
+        "group_id",
         "document_id",
         "short_code",
         "label",
@@ -40,6 +78,7 @@ ADMIN_TABLE_COLUMNS: dict[str, set[str]] = {
         "sequence_order",
         "prerequisites",
         "socratic_profile",
+        "grounding_status",
         "created_at",
     },
     "tasks": {
@@ -151,18 +190,35 @@ class _BaseDatabase:
         operation_name: str,
         query_fn: Callable[[Any], Any],
     ) -> list[dict[str, Any]]:
-        """Execute a Supabase query builder, log errors, and translate exceptions."""
         client = self._require_client()
-        try:
-            res = query_fn(client).execute()
-            return cast(list[dict[str, Any]], res.data or [])
-        except DatabaseError:
-            raise
-        except Exception as exc:
-            logger.exception("Database error during %s", operation_name)
-            if _is_duplicate_error(exc):
-                raise DuplicateRecordError(f"Duplicate record in {operation_name}: {exc}") from exc
-            raise DatabaseQueryError(f"Database query failed in {operation_name}: {exc}") from exc
+        max_attempts = len(_QUERY_RETRY_BACKOFFS) + 1
+        for attempt in range(max_attempts):
+            try:
+                res = query_fn(client).execute()
+                return cast(list[dict[str, Any]], res.data or [])
+            except DatabaseError:
+                raise
+            except _TRANSIENT_HTTPX_ERRORS as exc:
+                if attempt < max_attempts - 1:
+                    delay = _QUERY_RETRY_BACKOFFS[attempt]
+                    logger.warning(
+                        "Transient network error during %s (attempt %d/%d): %s; retrying in %.1fs",
+                        operation_name,
+                        attempt + 1,
+                        max_attempts,
+                        exc,
+                        delay,
+                    )
+                    time.sleep(delay)
+                    continue
+                logger.exception("Database error during %s after retries", operation_name)
+                raise DatabaseQueryError(f"Database query failed in {operation_name}: {exc}") from exc
+            except Exception as exc:
+                logger.exception("Database error during %s", operation_name)
+                if _is_duplicate_error(exc):
+                    raise DuplicateRecordError(f"Duplicate record in {operation_name}: {exc}") from exc
+                raise DatabaseQueryError(f"Database query failed in {operation_name}: {exc}") from exc
+        return []
 
     def _rpc(
         self,

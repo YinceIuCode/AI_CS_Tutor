@@ -7,6 +7,8 @@ import { Check, FileText, Lock, RefreshCw, Sparkles } from "lucide-react"
 function CustomRoadmapNode({ data }) {
   const status = data?.status || "locked"
   const isSelected = Boolean(data?.isSelected)
+  const isFilterMatch = Boolean(data?.isFilterMatch)
+  const isFilterDimmed = Boolean(data?.isFilterDimmed)
   const completedTasks = data?.completedTasks ?? 0
   const totalTasks = Array.isArray(data?.tasks)
     ? data.tasks.length
@@ -26,7 +28,9 @@ function CustomRoadmapNode({ data }) {
   const groundingStatus = data?.groundingStatus || "grounded"
   const matchedGroupCount = data?.matchedGroupCount ?? 0
   const matchedFileCount = data?.matchedFileCount ?? 0
-  const hasUpdateAvailable = groundingStatus === "update_available"
+  const hasGeneratedContent = totalTasks > 0 || Boolean(data?.hasGeneratedTasks)
+  const hasUpdateAvailable =
+    groundingStatus === "update_available" && status !== "locked" && hasGeneratedContent
   const isUngrounded = groundingStatus === "ungrounded"
 
   // Delayed Hover Preview state (450ms delay)
@@ -122,9 +126,13 @@ function CustomRoadmapNode({ data }) {
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
       className={`group relative flex w-[184px] cursor-pointer flex-col items-center select-none transition-opacity duration-200 ${
-        status === "locked" && !isSelected
-          ? "opacity-75 hover:opacity-100"
-          : "opacity-100"
+        isFilterDimmed
+          ? "opacity-25 hover:opacity-60"
+          : isFilterMatch
+            ? "opacity-100"
+            : status === "locked" && !isSelected
+              ? "opacity-75 hover:opacity-100"
+              : "opacity-100"
       }`}
     >
       {/* ==================== HOVER PREVIEW CARD (450ms DELAY, COMPACT SUMMARY ONLY) ==================== */}
@@ -206,12 +214,17 @@ function CustomRoadmapNode({ data }) {
           className={`!size-2.5 !rounded-full !border-2 ${portColor}`}
         />
 
-        {isSelected && (
+        {isSelected ? (
           <span
             aria-hidden="true"
             className="pointer-events-none absolute -inset-2.5 rounded-full border-2 border-[#4F46E5] dark:border-[#7aa2f7] shadow-[0_0_22px_rgba(79,70,229,0.45)] dark:shadow-[0_0_24px_rgba(122,162,247,0.55)]"
           />
-        )}
+        ) : isFilterMatch ? (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute -inset-2 rounded-full border border-cyan-400/70 dark:border-[#7dcfff]/75 shadow-[0_0_18px_rgba(56,189,248,0.35)] transition-all duration-200"
+          />
+        ) : null}
 
         {/* Outer SVG Radial Progress Ring + Decorative Orbit Track */}
         <svg

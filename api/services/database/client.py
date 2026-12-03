@@ -27,9 +27,13 @@ def _create_supabase_client() -> Any | None:
         return None
 
     try:
-        from supabase import create_client
+        import httpx
+        from supabase import ClientOptions, create_client
 
-        return create_client(SUPABASE_URL, SUPABASE_KEY)
+        options = ClientOptions(
+            httpx_client=httpx.Client(http2=False, timeout=30.0),
+        )
+        return create_client(SUPABASE_URL, SUPABASE_KEY, options=options)
     except Exception:
         logger.exception("Failed to initialize Supabase client")
         return None

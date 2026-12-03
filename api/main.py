@@ -10,6 +10,7 @@ from modules.lecture.ocr import router as ocr_router
 from modules.lecture.groups import router as groups_router
 from modules.tutor import router as tutor_router
 from modules.admin import router as admin_router
+from modules.visualizer import router as visualizer_router
 
 app = FastAPI(
     title="OffByOne AI CS Tutor API",
@@ -36,6 +37,7 @@ app.include_router(ocr_router)
 app.include_router(groups_router)
 app.include_router(tutor_router)
 app.include_router(admin_router)
+app.include_router(visualizer_router)
 
 @app.get("/")
 def read_root():

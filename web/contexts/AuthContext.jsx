@@ -18,6 +18,8 @@ import { authService } from "@/services"
  * @property {string} email
  * @property {string} password
  * @property {string} confirmPassword
+ * @property {boolean} [policyAccepted]
+ * @property {string} [policyVersion]
  */
 
 /**

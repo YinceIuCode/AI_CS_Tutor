@@ -29,6 +29,7 @@ export interface CodeAnalysisPanelProps {
   sampleTestCases?: Array<{ input: string; output?: string; expected?: string }>
   onRunCode: () => void
   onFocusFaultyLine?: (line?: number) => void
+  stderrError?: { message: string; line?: number; errorType?: string } | null
   className?: string
 }
 
@@ -40,10 +41,11 @@ export function CodeAnalysisPanel({
   sampleTestCases,
   onRunCode,
   onFocusFaultyLine,
+  stderrError,
   className,
 }: CodeAnalysisPanelProps) {
   const [showStdout, setShowStdout] = React.useState<boolean>(false)
-  const [activeTab, setActiveTab] = React.useState<"sample1" | "sample2" | "execution">("sample1")
+  const [activeTab, setActiveTab] = React.useState<"sample1" | "sample2" | "execution" | "stderr">("sample1")
   const [isDrawerCollapsed, setIsDrawerCollapsed] = React.useState<boolean>(false)
 
   const isRunning = status === "running"
@@ -58,7 +60,13 @@ export function CodeAnalysisPanel({
     ]
   }, [sampleTestCases])
 
-  // When execution completes, auto switch to execution tab if there's an error or on first run
+  React.useEffect(() => {
+    if (stderrError) {
+      setIsDrawerCollapsed(false)
+      setActiveTab("stderr")
+    }
+  }, [stderrError])
+
   React.useEffect(() => {
     if (executionResult) {
       if (executionResult.status !== "success") {
@@ -142,6 +150,20 @@ export function CodeAnalysisPanel({
               >
                 <span>Execution &amp; Complexity</span>
                 {isRunning && <Loader2 className="size-2.5 animate-spin text-[#4F46E5] dark:text-[#7aa2f7]" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab("stderr")}
+                className={cn(
+                  "flex items-center gap-1 rounded px-2 py-0.5 font-mono text-[10.5px] font-semibold transition-colors",
+                  activeTab === "stderr"
+                    ? "bg-[#FFFFFF] text-rose-600 border border-rose-300 shadow-xs dark:bg-rose-500/20 dark:text-rose-300 dark:border-rose-500/40"
+                    : "text-[#6B7280] hover:text-[#111827] dark:text-text-muted dark:hover:text-text-primary"
+                )}
+              >
+                <span>stderr</span>
+                {stderrError && <span className="size-1.5 rounded-full bg-rose-500" />}
               </button>
             </div>
           )}
@@ -632,6 +654,43 @@ export function CodeAnalysisPanel({
                       <span>Execute Sandbox Tests</span>
                     </button>
                   </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTab === "stderr" && (
+            <div className="h-full space-y-2">
+              {stderrError ? (
+                <div className="rounded-xl border border-rose-400/50 bg-rose-50 dark:border-rose-500/40 dark:bg-rose-500/10 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 font-mono text-xs font-bold text-rose-700 dark:text-rose-300">
+                      <AlertTriangle className="size-3.5 shrink-0" />
+                      <span>
+                        {stderrError.errorType === "compile"
+                          ? "Compilation Error"
+                          : stderrError.errorType === "environment"
+                          ? "Visualizer Environment Error"
+                          : "Runtime Error"}
+                      </span>
+                    </div>
+                    {stderrError.line && (
+                      <button
+                        type="button"
+                        onClick={() => onFocusFaultyLine?.(stderrError.line)}
+                        className="cursor-pointer rounded bg-rose-600 px-2 py-0.5 font-mono text-[10px] font-bold text-white hover:bg-rose-700 transition-colors"
+                      >
+                        Line {stderrError.line}
+                      </button>
+                    )}
+                  </div>
+                  <pre className="whitespace-pre-wrap font-mono text-[11.5px] leading-relaxed text-rose-700 dark:text-rose-200">
+                    {stderrError.message}
+                  </pre>
+                </div>
+              ) : (
+                <div className="flex h-full items-center justify-center font-mono text-xs text-text-muted py-6">
+                  No stderr errors.
                 </div>
               )}
             </div>

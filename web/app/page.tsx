@@ -29,7 +29,7 @@ import { AuthModal } from "@/components/auth-modal"
 /**
  * Navigation links configuration across the Landing Page.
  */
-export const LANDING_LINKS = {
+const LANDING_LINKS = {
   brand: "/",
   features: "#features",
   howItWorks: "#how-it-works",

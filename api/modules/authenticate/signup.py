@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import logging
 import re
 import uuid
@@ -27,6 +28,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
 EMAIL_REGEX = re.compile(r"^[\w\.-]+@([\w\.-]+\.)+[\w-]{2,}$")
+CURRENT_POLICY_VERSION = "v1.0"
 
 
 @router.post("/register")
@@ -65,10 +67,15 @@ def signup(request: SignupRequest):
             status_code=status.HTTP_400_BAD_REQUEST,
         )
 
-    # Nếu người dùng có gửi confirmPassword thì bắt buộc phải trùng khớp
     if request.confirmPassword is not None and request.confirmPassword != password:
         return error_response(
             message="Mật khẩu xác nhận không trùng khớp.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+
+    if request.policy_accepted is not True:
+        return error_response(
+            message="You must accept the Terms of Service and Shared Knowledge Policy to register.",
             status_code=status.HTTP_400_BAD_REQUEST,
         )
 
@@ -91,6 +98,8 @@ def signup(request: SignupRequest):
     # ---------------------------------------------------------
     new_user_id = str(uuid.uuid4())
     pw_hash = hash_password(password)
+    policy_version = (request.policy_version or CURRENT_POLICY_VERSION).strip() or CURRENT_POLICY_VERSION
+    policy_accepted_at = datetime.now(timezone.utc).isoformat()
 
     new_user_data = {
         "id": new_user_id,
@@ -99,6 +108,8 @@ def signup(request: SignupRequest):
         "password_hash": pw_hash,
         "role": "student",
         "account_type": "registered",
+        "policy_accepted_at": policy_accepted_at,
+        "policy_version": policy_version,
     }
 
     # ---------------------------------------------------------

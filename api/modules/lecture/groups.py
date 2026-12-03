@@ -12,21 +12,27 @@ from modules.authenticate.dependencies import get_current_user
 from modules.common.response import error_response, success_response
 from services.database import DatabaseError, DatabaseService, DatabaseUnavailableError
 from services.rag.ingestion import (
+    cache_document_bytes,
     cache_document_text,
+    clear_cached_document_bytes,
     clear_ingestion_progress,
     compute_file_hash,
     extract_pdf_pages,
+    get_cached_document_bytes,
     get_ingestion_progress,
     process_uploaded_pdf_background,
     set_ingestion_progress,
 )
 from services.rag.roadmap_pipeline import (
     bump_group_generation_epoch,
+    compute_update_available_node_ids,
     evaluate_group_grounding,
     generate_group_skeleton,
     generate_node_tasks,
     is_node_prefetching,
     refresh_ungrounded_nodes_for_group,
+    resolve_node_expected_task_types,
+    sync_group_roadmap,
 )
 
 logger = logging.getLogger(__name__)
@@ -171,6 +177,7 @@ async def upload_group_document(
     file: UploadFile = File(...),
     role: Literal["syllabus", "lecture"] = Form("lecture"),
     pinned_node_ids: Optional[str] = Form(None),
+    replace_document_id: Optional[str] = Form(None),
     current_user: dict = Depends(get_current_user),
 ):
     _, err = _require_owned_group(group_id, current_user["id"])
@@ -208,8 +215,27 @@ async def upload_group_document(
     file_hash = compute_file_hash(file_bytes)
     size_label = _format_file_size(len(file_bytes))
 
+    target_replace_doc: dict[str, Any] | None = None
+    if replace_document_id:
+        try:
+            existing = DatabaseService.get_document_by_id(replace_document_id)
+        except DatabaseError as exc:
+            return _handle_db_error(exc, "upload_group_document.get_replace_doc")
+        if not existing or str(existing.get("group_id")) != str(group_id):
+            return error_response(
+                "Document to replace not found in this course group.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+        target_replace_doc = existing
+        old_hash = str(existing.get("file_hash") or "")
+        if old_hash:
+            try:
+                DatabaseService.delete_chunks_by_file_hash(old_hash)
+            except Exception:
+                logger.warning("Failed to clear old chunks for replace_document_id=%s", replace_document_id)
+
     try:
-        cached_chunks = DatabaseService.has_chunks_for_hash(file_hash)
+        cached_chunks = 0 if target_replace_doc else DatabaseService.has_chunks_for_hash(file_hash)
     except DatabaseError as exc:
         return _handle_db_error(exc, "upload_group_document.has_chunks_for_hash")
 
@@ -250,20 +276,35 @@ async def upload_group_document(
         )
 
     try:
-        created_doc = DatabaseService.create_document(
-            {
-                "group_id": group_id,
-                "user_id": current_user["id"],
-                "name": filename,
-                "role": role,
-                "pinned_node_ids": parsed_pins,
-                "file_hash": file_hash,
-                "file_size": size_label,
-                "page_count": 0,
-                "chunks_count": 0,
-                "status": "indexing",
-            }
-        )
+        if target_replace_doc:
+            created_doc = DatabaseService.update_document(
+                str(target_replace_doc["id"]),
+                {
+                    "name": filename,
+                    "role": role,
+                    "pinned_node_ids": parsed_pins or target_replace_doc.get("pinned_node_ids") or [],
+                    "file_hash": file_hash,
+                    "file_size": size_label,
+                    "page_count": 0,
+                    "chunks_count": 0,
+                    "status": "indexing",
+                },
+            )
+        else:
+            created_doc = DatabaseService.create_document(
+                {
+                    "group_id": group_id,
+                    "user_id": current_user["id"],
+                    "name": filename,
+                    "role": role,
+                    "pinned_node_ids": parsed_pins,
+                    "file_hash": file_hash,
+                    "file_size": size_label,
+                    "page_count": 0,
+                    "chunks_count": 0,
+                    "status": "indexing",
+                }
+            )
     except DatabaseError as exc:
         return _handle_db_error(exc, "upload_group_document.create_indexing")
 
@@ -273,20 +314,129 @@ async def upload_group_document(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
 
-    set_ingestion_progress(str(created_doc["id"]), stage="queued", processed_chunks=0, total_chunks=0)
+    doc_id = str(created_doc["id"])
+    cache_document_bytes(doc_id, file_bytes)
+    set_ingestion_progress(doc_id, stage="queued", processed_chunks=0, total_chunks=0)
     background_tasks.add_task(
         process_uploaded_pdf_background,
-        str(created_doc["id"]),
+        doc_id,
         file_bytes,
         file_hash,
         role,
         group_id,
+        bool(target_replace_doc),
+        filename,
     )
 
     return success_response(
         {"document": created_doc},
-        status_code=status.HTTP_201_CREATED,
+        status_code=status.HTTP_200_OK if target_replace_doc else status.HTTP_201_CREATED,
     )
+
+
+@router.post("/{group_id}/documents/{doc_id}/retry")
+async def retry_group_document(
+    group_id: str,
+    doc_id: str,
+    background_tasks: BackgroundTasks,
+    file: Optional[UploadFile] = File(None),
+    current_user: dict = Depends(get_current_user),
+):
+    _, err = _require_owned_group(group_id, current_user["id"])
+    if err:
+        return err
+
+    try:
+        doc = DatabaseService.get_document_by_id(doc_id)
+    except DatabaseError as exc:
+        return _handle_db_error(exc, "retry_group_document.get")
+
+    if not doc or str(doc.get("group_id")) != str(group_id):
+        return error_response(
+            "Document not found in this course group.",
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+
+    file_bytes: bytes | None = None
+    filename = str(doc.get("name") or "document.pdf")
+    size_label = str(doc.get("file_size") or "0 KB")
+
+    if file is not None:
+        uploaded_name = (file.filename or "").strip()
+        if uploaded_name and not uploaded_name.lower().endswith(".pdf"):
+            return error_response(
+                "Only PDF files (.pdf) are supported.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+        file_bytes = await file.read()
+        if not file_bytes:
+            return error_response(
+                "Uploaded PDF file is empty.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+        if len(file_bytes) > MAX_PDF_BYTES:
+            return error_response(
+                "PDF file exceeds maximum size of 25 MB.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+        if uploaded_name:
+            filename = uploaded_name
+        size_label = _format_file_size(len(file_bytes))
+    else:
+        file_bytes = get_cached_document_bytes(doc_id)
+
+    if not file_bytes:
+        return error_response(
+            "Original PDF file is no longer cached in memory. Please re-select the PDF to retry.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            details={"code": "REUPLOAD_REQUIRED"},
+        )
+
+    old_hash = str(doc.get("file_hash") or "")
+    file_hash = compute_file_hash(file_bytes)
+    role = "syllabus" if str(doc.get("role") or "").lower() == "syllabus" else "lecture"
+
+    for h in dict.fromkeys(x for x in (old_hash, file_hash) if x):
+        try:
+            DatabaseService.delete_chunks_by_file_hash(h)
+        except Exception:
+            logger.warning("Failed to clear partial chunks for retry doc_id=%s", doc_id)
+
+    try:
+        updated_doc = DatabaseService.update_document(
+            doc_id,
+            {
+                "name": filename,
+                "file_hash": file_hash,
+                "file_size": size_label,
+                "page_count": 0,
+                "chunks_count": 0,
+                "status": "indexing",
+            },
+        )
+    except DatabaseError as exc:
+        return _handle_db_error(exc, "retry_group_document.update")
+
+    if not updated_doc:
+        return error_response(
+            "Document not found in this course group.",
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+
+    cache_document_bytes(doc_id, file_bytes)
+    set_ingestion_progress(doc_id, stage="queued", processed_chunks=0, total_chunks=0)
+    background_tasks.add_task(
+        process_uploaded_pdf_background,
+        doc_id,
+        file_bytes,
+        file_hash,
+        role,
+        group_id,
+        True,
+        filename,
+    )
+
+    return success_response({"document": updated_doc})
 
 
 @router.get("/{group_id}/documents/{doc_id}/status")
@@ -390,6 +540,26 @@ def update_group_document(
             status_code=status.HTTP_404_NOT_FOUND,
         )
 
+    if request.pinned_node_ids is not None:
+        try:
+            group_nodes = DatabaseService.get_roadmap_nodes_by_group(group_id)
+            if group_nodes:
+                pinned_set = {str(pid) for pid in request.pinned_node_ids if pid}
+                patch_map: dict[str, str] = {}
+                for n in group_nodes:
+                    nid = str(n.get("id") or "")
+                    if not nid:
+                        continue
+                    has_tasks = isinstance(n.get("tasks"), list) and len(n["tasks"]) > 0
+                    if nid in pinned_set:
+                        patch_map[nid] = "update_available" if has_tasks else "grounded"
+                    elif n.get("grounding_status") == "update_available":
+                        patch_map[nid] = "grounded"
+                if patch_map:
+                    DatabaseService.bulk_update_nodes_grounding(group_id, patch_map)
+        except Exception:
+            logger.warning("Failed to refresh node grounding after pin update for doc_id=%s", doc_id)
+
     return success_response({"document": updated})
 
 
@@ -419,6 +589,25 @@ def pin_document_nodes(
             status_code=status.HTTP_404_NOT_FOUND,
         )
 
+    try:
+        group_nodes = DatabaseService.get_roadmap_nodes_by_group(group_id)
+        if group_nodes:
+            pinned_set = {str(pid) for pid in (request.pinned_node_ids or []) if pid}
+            patch_map: dict[str, str] = {}
+            for n in group_nodes:
+                nid = str(n.get("id") or "")
+                if not nid:
+                    continue
+                has_tasks = isinstance(n.get("tasks"), list) and len(n["tasks"]) > 0
+                if nid in pinned_set:
+                    patch_map[nid] = "update_available" if has_tasks else "grounded"
+                elif n.get("grounding_status") == "update_available":
+                    patch_map[nid] = "grounded"
+            if patch_map:
+                DatabaseService.bulk_update_nodes_grounding(group_id, patch_map)
+    except Exception:
+        logger.warning("Failed to refresh node grounding after pin update for doc_id=%s", doc_id)
+
     return success_response({"document": updated})
 
 
@@ -444,6 +633,7 @@ def delete_group_document(
         )
 
     clear_ingestion_progress(doc_id)
+    clear_cached_document_bytes(doc_id)
     return success_response({"deleted": True, "id": doc_id})
 
 
@@ -459,6 +649,9 @@ def _format_roadmap_node(node: dict[str, Any]) -> dict[str, Any]:
         }
         for t in raw_tasks
     ]
+    has_coding, expected_task_types = resolve_node_expected_task_types(
+        node, existing_tasks=raw_tasks
+    )
     return {
         "id": node.get("id"),
         "groupId": node.get("group_id"),
@@ -473,8 +666,10 @@ def _format_roadmap_node(node: dict[str, Any]) -> dict[str, Any]:
         "status": "locked",
         "groundingStatus": node.get("grounding_status") or "ungrounded",
         "isPrefetching": is_node_prefetching(str(node.get("id") or "")),
+        "hasCoding": has_coding,
+        "expectedTaskTypes": expected_task_types,
         "tasks": formatted_tasks,
-        "hasGeneratedTasks": len(formatted_tasks) >= 2,
+        "hasGeneratedTasks": any(t["type"] == "theory" for t in formatted_tasks) or len(formatted_tasks) >= 1,
         "socraticProfile": node.get("socratic_profile") or {},
     }
 
@@ -490,15 +685,69 @@ def get_group_roadmap(
 
     try:
         nodes = DatabaseService.get_roadmap_nodes_by_group(group_id)
+        docs = DatabaseService.get_documents_by_group(group_id)
+        valid_update_ids = compute_update_available_node_ids(nodes, docs)
+
+        reconciled_nodes: list[dict[str, Any]] = []
+        stale_patch: dict[str, str] = {}
+        for node in nodes:
+            nid = str(node.get("id") or "")
+            if node.get("grounding_status") == "update_available" and nid not in valid_update_ids:
+                node = {**node, "grounding_status": "grounded"}
+                if nid:
+                    stale_patch[nid] = "grounded"
+            reconciled_nodes.append(node)
+
+        if stale_patch:
+            try:
+                DatabaseService.bulk_update_nodes_grounding(group_id, stale_patch)
+            except Exception:
+                logger.warning("Failed to clear stale update_available flags for group_id=%s", group_id)
+
         return success_response(
             {
                 "groupId": group_id,
                 "courseTitle": (group or {}).get("name") or "Course Roadmap",
-                "nodes": [_format_roadmap_node(n) for n in nodes],
+                "nodes": [_format_roadmap_node(n) for n in reconciled_nodes],
             }
         )
     except DatabaseError as exc:
         return _handle_db_error(exc, "get_group_roadmap")
+
+
+@router.post("/{group_id}/roadmap/sync")
+def sync_group_roadmap_endpoint(
+    group_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    group, err = _require_owned_group(group_id, current_user["id"])
+    if err:
+        return err
+
+    try:
+        result = sync_group_roadmap(group_id=group_id, user_id=str(current_user["id"]))
+        formatted_nodes = [_format_roadmap_node(n) for n in (result.get("nodes") or [])]
+        return success_response(
+            {
+                "groupId": group_id,
+                "courseTitle": (group or {}).get("name") or "Course Roadmap",
+                "synced": result.get("synced", False),
+                "message": result.get("message"),
+                "added_nodes_count": result.get("added_nodes_count", 0),
+                "updated_nodes_count": result.get("updated_nodes_count", 0),
+                "added_nodes": result.get("added_nodes", []),
+                "updated_nodes": result.get("updated_nodes", []),
+                "nodes": formatted_nodes,
+            }
+        )
+    except DatabaseError as exc:
+        return _handle_db_error(exc, "sync_group_roadmap")
+    except Exception as exc:
+        logger.exception("Roadmap incremental sync failed for group_id=%s", group_id)
+        return error_response(
+            f"Failed to sync roadmap: {exc}",
+            status_code=status.HTTP_502_BAD_GATEWAY,
+        )
 
 
 @router.post("/{group_id}/roadmap/generate")

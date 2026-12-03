@@ -91,8 +91,10 @@ export function NodeInspectorPanel({
   const isLocked = node.status === "locked"
   const isCompleted = node.status === "completed"
   const isPrefetching = Boolean(node.isPrefetching) && tasks.length === 0
+  const hasGeneratedContent = totalTasks > 0 || Boolean(node.hasGeneratedTasks)
   const isUngrounded = node.groundingStatus === "ungrounded"
-  const hasUpdateAvailable = node.groundingStatus === "update_available"
+  const hasUpdateAvailable =
+    node.groundingStatus === "update_available" && !isLocked && hasGeneratedContent
 
   return (
     <div className="flex flex-1 min-h-0 flex-col overflow-hidden bg-[#F8FBFE] dark:bg-transparent">
@@ -103,7 +105,7 @@ export function NodeInspectorPanel({
           className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold text-[#1D6FA5] hover:bg-[#D8EEFA] dark:text-[#7aa2f7] dark:hover:bg-[#24283b] transition-colors"
         >
           <ArrowLeft className="size-3.5" />
-          <span>Tổng quan</span>
+          <span>Overview</span>
         </button>
         <button
           type="button"

@@ -1,6 +1,6 @@
 "use client"
 
-import { WorkspaceView } from "@/app/workspace/page"
+import { WorkspaceView } from "@/components/workspace/WorkspaceView"
 
 export default function WorkspaceNodePage() {
   return <WorkspaceView />

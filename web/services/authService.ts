@@ -4,6 +4,8 @@ import { verifyMockCredentials } from "@/mocks/mockUsers"
 import { storage } from "@/lib/storage"
 import { clearAllRoadmapCache } from "@/lib/roadmapCache"
 
+export const CURRENT_POLICY_VERSION = "v1.0"
+
 export interface AuthUser {
   id: string
   fullName: string
@@ -17,6 +19,8 @@ export interface RegisterPayload {
   email?: string
   password?: string
   confirmPassword?: string
+  policyAccepted?: boolean
+  policyVersion?: string
 }
 
 export interface AuthError extends Error {
@@ -218,11 +222,23 @@ export async function register(userData: RegisterPayload = {}): Promise<AuthUser
   if (password !== confirmPassword) {
     throw new Error("Password and Confirm Password do not match.")
   }
+  if (!userData.policyAccepted) {
+    throw new Error("You must accept the Terms of Service and Shared Knowledge Policy to register.")
+  }
+
+  const policyVersion = userData.policyVersion || CURRENT_POLICY_VERSION
 
   try {
     const data = await apiClient.post<any>(
       "/api/auth/register",
-      { fullName, email: normalizedEmail, password, confirmPassword },
+      {
+        fullName,
+        email: normalizedEmail,
+        password,
+        confirmPassword,
+        policy_accepted: true,
+        policy_version: policyVersion,
+      },
       { skipAuthRefresh: true, unwrapEnvelope: false }
     )
     const token = data?.accessToken || data?.data?.accessToken

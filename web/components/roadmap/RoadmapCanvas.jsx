@@ -13,6 +13,7 @@ import {
 import "@xyflow/react/dist/style.css"
 import { Maximize2, Minus, Move, Plus } from "lucide-react"
 import CustomRoadmapNode from "@/components/roadmap/CustomRoadmapNode"
+import { resolveNodeDifficulty } from "@/components/roadmap/ragTypes"
 import { buildLayoutedRoadmapGraph } from "@/lib/graphLayout"
 
 const nodeTypes = {
@@ -27,6 +28,7 @@ function RoadmapFlowInner({
   roadmapNodes = [],
   activeGroupId = null,
   selectedNodeId = null,
+  difficultyFilter = "all",
   onSelectNode,
   onDeselectNode,
 }) {
@@ -47,13 +49,67 @@ function RoadmapFlowInner({
   )
   layoutedNodesRef.current = layouted.nodes
 
-  const [nodes, setNodes, onNodesChange] = useNodesState(layouted.nodes)
-  const [edges, setEdges, onEdgesChange] = useEdgesState(layouted.edges)
+  const styledGraph = React.useMemo(() => {
+    if (!difficultyFilter || difficultyFilter === "all") {
+      return {
+        nodes: layouted.nodes.map((n) => ({
+          ...n,
+          data: {
+            ...n.data,
+            isFilterMatch: false,
+            isFilterDimmed: false,
+          },
+        })),
+        edges: layouted.edges.map((e) => ({
+          ...e,
+          style: {
+            ...(e.style || {}),
+            opacity: 1,
+            transition: "opacity 200ms ease",
+          },
+        })),
+      }
+    }
+
+    const matchedIds = new Set(
+      layouted.nodes
+        .filter((n) => resolveNodeDifficulty(n.data) === difficultyFilter)
+        .map((n) => n.id)
+    )
+
+    return {
+      nodes: layouted.nodes.map((n) => {
+        const matched = matchedIds.has(n.id)
+        return {
+          ...n,
+          data: {
+            ...n.data,
+            isFilterMatch: matched,
+            isFilterDimmed: !matched,
+          },
+        }
+      }),
+      edges: layouted.edges.map((e) => {
+        const edgeMatched = matchedIds.has(e.source) && matchedIds.has(e.target)
+        return {
+          ...e,
+          style: {
+            ...(e.style || {}),
+            opacity: edgeMatched ? 1 : 0.25,
+            transition: "opacity 200ms ease",
+          },
+        }
+      }),
+    }
+  }, [layouted, difficultyFilter])
+
+  const [nodes, setNodes, onNodesChange] = useNodesState(styledGraph.nodes)
+  const [edges, setEdges, onEdgesChange] = useEdgesState(styledGraph.edges)
 
   React.useEffect(() => {
-    setNodes(layouted.nodes)
-    setEdges(layouted.edges)
-  }, [layouted, setNodes, setEdges])
+    setNodes(styledGraph.nodes)
+    setEdges(styledGraph.edges)
+  }, [styledGraph, setNodes, setEdges])
 
   const cancelPendingCamera = React.useCallback(() => {
     if (activeTimerRef.current) {

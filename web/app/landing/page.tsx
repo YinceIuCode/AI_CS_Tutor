@@ -1,1 +1,1 @@
-export { default, LANDING_LINKS } from "@/app/page"
+export { default } from "@/app/page"

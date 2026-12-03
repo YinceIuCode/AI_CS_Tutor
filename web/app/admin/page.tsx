@@ -81,6 +81,7 @@ import {
   AIModule,
   FeedbackModule,
   SettingsModule,
+  CoreKnowledgeSeedingCard,
   type AdminSection,
   type AuditLogEntry,
 } from "@/components/admin"
@@ -194,6 +195,7 @@ function AdminContent() {
 
   // Read URL query parameters (URL as Single Source of Truth)
   const urlSection = searchParams.get("section")
+  const urlContentTab = searchParams.get("tab")
   const urlTable = searchParams.get("table")
   const urlDoc = searchParams.get("doc")
   const urlNode = searchParams.get("node")
@@ -210,6 +212,9 @@ function AdminContent() {
     if (urlSection === "settings") return "settings"
     return "dashboard"
   })
+  const [contentSubTab, setContentSubTab] = React.useState<"curriculum" | "seeding">(() =>
+    urlContentTab === "seeding" ? "seeding" : "curriculum"
+  )
   const [toastMessage, setToastMessage] = React.useState<string | null>(null)
 
   // Audit Logs State
@@ -262,6 +267,7 @@ function AdminContent() {
 
   // Relational context lists
   const [usersList, setUsersList] = React.useState<any[]>([])
+  const [courseGroupsList, setCourseGroupsList] = React.useState<any[]>([])
   const [documentsList, setDocumentsList] = React.useState<any[]>([])
   const [nodesList, setNodesList] = React.useState<any[]>([])
   const [tasksCount, setTasksCount] = React.useState<number>(45)
@@ -270,13 +276,16 @@ function AdminContent() {
   const [isInspecting, setIsInspecting] = React.useState<boolean>(false)
   const [inspectorResult, setInspectorResult] = React.useState<any>(null)
 
-  // Tab 1 (Database Explorer) state
   const [selectedTable, setSelectedTable] = React.useState<string>(() => urlTable || "roadmap_nodes")
 
-  // URL State Synchronization: keeps activeTab, selectedTable, doc, node, user in sync with URL
   React.useEffect(() => {
     const params = new URLSearchParams(searchParams.toString())
     if (activeTab) params.set("section", activeTab)
+    if (activeTab === "content" || activeTab === "curriculum") {
+      params.set("tab", contentSubTab)
+    } else {
+      params.delete("tab")
+    }
     if (selectedTable) params.set("table", selectedTable)
     if (selectedDocumentId) params.set("doc", selectedDocumentId)
     else params.delete("doc")
@@ -289,7 +298,7 @@ function AdminContent() {
     if (nextQuery !== searchParams.toString()) {
       router.replace(`${pathname}?${nextQuery}`, { scroll: false })
     }
-  }, [activeTab, selectedTable, selectedDocumentId, selectedNodeIdScope, selectedUserId, pathname, router, searchParams])
+  }, [activeTab, contentSubTab, selectedTable, selectedDocumentId, selectedNodeIdScope, selectedUserId, pathname, router, searchParams])
   const [tableRows, setTableRows] = React.useState<any[]>([])
   const [isLoadingTable, setIsLoadingTable] = React.useState<boolean>(false)
   const [tableSearch, setTableSearch] = React.useState<string>("")
@@ -315,7 +324,7 @@ function AdminContent() {
 
   // ==================== TAB 2: COURSE & LESSON STUDIO STATE ====================
   const [allTasksList, setAllTasksList] = React.useState<any[]>([])
-  const [curriculumDocId, setCurriculumDocId] = React.useState<string>("00000005-0000-4000-8000-000000000001")
+  const [curriculumGroupId, setCurriculumGroupId] = React.useState<string>("")
   const [curriculumNodeId, setCurriculumNodeId] = React.useState<string>("avl-tree")
   const [curriculumActiveTab, setCurriculumActiveTab] = React.useState<"theory" | "quiz" | "coding" | "guardrails">("theory")
   const [isCurriculumDirty, setIsCurriculumDirty] = React.useState<boolean>(false)
@@ -328,7 +337,6 @@ function AdminContent() {
     description: "",
   })
 
-  // Node Metadata & DAG Prerequisites
   const [nodeMeta, setNodeMeta] = React.useState({
     label: "AVL Tree",
     shortCode: "08",
@@ -336,6 +344,7 @@ function AdminContent() {
     slideReference: "Slide 14 (PDF)",
     description: "Self-balancing binary search tree bounding height variance <= 1.",
     prerequisites: ["binary-search-tree"] as string[],
+    hasCoding: true,
   })
 
   // Theory Tab state
@@ -473,8 +482,9 @@ function AdminContent() {
   // Load all relational context lists (Users, Docs, Nodes, Progress, Submissions)
   const loadRelationalContext = React.useCallback(async () => {
     try {
-      const [uRes, dRes, nRes, tRes, pRes, sRes] = await Promise.all([
+      const [uRes, gRes, dRes, nRes, tRes, pRes, sRes] = await Promise.all([
         fetchTableData("users"),
+        fetchTableData("course_groups"),
         fetchTableData("knowledge_documents"),
         fetchTableData("roadmap_nodes"),
         fetchTableData("tasks"),
@@ -482,6 +492,7 @@ function AdminContent() {
         fetchTableData("code_submissions"),
       ])
       setUsersList(Array.from(new Map((uRes.data || []).map((u: any) => [u.id, u])).values()))
+      setCourseGroupsList(Array.from(new Map((gRes.data || []).map((g: any) => [g.id, g])).values()))
       setDocumentsList(Array.from(new Map((dRes.data || []).map((d: any) => [d.id, d])).values()))
       setNodesList(Array.from(new Map((nRes.data || []).map((n: any) => [n.id, n])).values()))
       setTasksCount((tRes.data || []).length || 45)
@@ -868,34 +879,118 @@ function AdminContent() {
     loadRelationalContext()
   }
 
-  // ==================== COURSE & LESSON STUDIO HOOKS & LOGIC ====================
-  // Check DAG cycle in real-time for curriculum studio node
-  const curriculumDagCycle = React.useMemo(() => {
-    return detectDagCycle(nodesList, curriculumNodeId, nodeMeta.prerequisites)
-  }, [nodesList, curriculumNodeId, nodeMeta.prerequisites])
+  const studioGroups = React.useMemo(() => {
+    const groups: Array<{
+      id: string
+      name: string
+      isLegacy: boolean
+      legacyDocId?: string
+      nodeCount: number
+    }> = []
 
-  // Scoped nodes for active document in studio
-  const studioDocNodes = React.useMemo(() => {
-    return nodesList.filter((n) => matchDocId(n.document_id, curriculumDocId, n.id))
-  }, [nodesList, curriculumDocId, matchDocId])
-
-  // Keep curriculumNodeId valid when active document changes
-  React.useEffect(() => {
-    if (!studioDocNodes.length) return
-    const exists = studioDocNodes.some((n) => n.id === curriculumNodeId)
-    if (!exists) {
-      setCurriculumNodeId(studioDocNodes[0].id)
+    const knownGroupIds = new Set<string>()
+    for (const g of courseGroupsList) {
+      if (!g?.id) continue
+      const gid = String(g.id)
+      knownGroupIds.add(gid)
+      const count = nodesList.filter((n) => String(n.group_id || "") === gid).length
+      groups.push({
+        id: gid,
+        name: String(g.name || gid),
+        isLegacy: false,
+        nodeCount: count,
+      })
     }
-  }, [curriculumDocId, studioDocNodes, curriculumNodeId])
 
-  // Populate Course & Lesson Studio when curriculumNodeId changes
+    const legacyByDoc = new Map<string, number>()
+    for (const n of nodesList) {
+      const gid = String(n.group_id || "")
+      if (gid && knownGroupIds.has(gid)) continue
+      const legacyDoc = String(n.document_id || "legacy-default")
+      legacyByDoc.set(legacyDoc, (legacyByDoc.get(legacyDoc) || 0) + 1)
+    }
+
+    for (const [docId, count] of legacyByDoc.entries()) {
+      const label = docMap[docId] || (docId === "legacy-default" ? "Legacy Unassigned Roadmap" : docId)
+      groups.push({
+        id: `legacy:${docId}`,
+        name: `${label} (Legacy)`,
+        isLegacy: true,
+        legacyDocId: docId,
+        nodeCount: count,
+      })
+    }
+
+    return groups
+  }, [courseGroupsList, nodesList, docMap])
+
+  React.useEffect(() => {
+    if (!studioGroups.length) return
+    const exists = studioGroups.some((g) => g.id === curriculumGroupId)
+    if (!exists) {
+      const preferred = studioGroups.find((g) => g.nodeCount > 0) || studioGroups[0]
+      setCurriculumGroupId(preferred.id)
+    }
+  }, [studioGroups, curriculumGroupId])
+
+  const activeStudioGroup = React.useMemo(
+    () => studioGroups.find((g) => g.id === curriculumGroupId) || null,
+    [studioGroups, curriculumGroupId]
+  )
+
+  const studioGroupNodes = React.useMemo(() => {
+    if (!activeStudioGroup) return []
+    if (!activeStudioGroup.isLegacy) {
+      return nodesList.filter((n) => String(n.group_id || "") === activeStudioGroup.id)
+    }
+    const knownGroupIds = new Set(courseGroupsList.map((g) => String(g.id)))
+    return nodesList.filter((n) => {
+      const gid = String(n.group_id || "")
+      if (gid && knownGroupIds.has(gid)) return false
+      return String(n.document_id || "legacy-default") === activeStudioGroup.legacyDocId
+    })
+  }, [nodesList, activeStudioGroup, courseGroupsList])
+
+  const curriculumDagCycle = React.useMemo(() => {
+    return detectDagCycle(studioGroupNodes, curriculumNodeId, nodeMeta.prerequisites)
+  }, [studioGroupNodes, curriculumNodeId, nodeMeta.prerequisites])
+
+  React.useEffect(() => {
+    if (!studioGroupNodes.length) {
+      setCurriculumNodeId("")
+      return
+    }
+    const exists = studioGroupNodes.some((n) => n.id === curriculumNodeId)
+    if (!exists) {
+      setCurriculumNodeId(studioGroupNodes[0].id)
+    }
+  }, [curriculumGroupId, studioGroupNodes, curriculumNodeId])
+
   React.useEffect(() => {
     if (!curriculumNodeId || !nodesList.length) return
-    const node = nodesList.find((n) => n.id === curriculumNodeId) || nodesList[0]
+    const node = nodesList.find((n) => n.id === curriculumNodeId)
     if (!node) return
 
     const socraticProf = node.socratic_profile || {}
-    const prereqs = Array.isArray(node.prerequisites) ? node.prerequisites : []
+    const prereqs = (Array.isArray(node.prerequisites) ? node.prerequisites : []).filter(
+      (pid: string) => pid !== node.id
+    )
+
+    const nodeTasks = allTasksList.filter((t) => t.node_id === node.id || t.nodeId === node.id)
+    const theoryTask = nodeTasks.find((t) => t.task_type === "theory" || t.type === "theory") || nodeTasks[0]
+    const quizTask = nodeTasks.find((t) => t.task_type === "quiz" || t.type === "quiz") || nodeTasks[1]
+    const codingTask = nodeTasks.find((t) => t.task_type === "coding" || t.type === "coding")
+
+    const rawCodingFlag =
+      socraticProf.has_coding ?? socraticProf.hasCoding ?? node.has_coding
+    const resolvedHasCoding =
+      typeof rawCodingFlag === "boolean"
+        ? rawCodingFlag
+        : Array.isArray(socraticProf.expected_task_types)
+        ? socraticProf.expected_task_types.includes("coding")
+        : nodeTasks.length > 0
+        ? Boolean(codingTask)
+        : true
 
     setNodeMeta({
       label: node.label || "Untitled Node",
@@ -904,12 +999,12 @@ function AdminContent() {
       slideReference: socraticProf.primarySlideReference || socraticProf.slideReference || "Slide 14 (PDF)",
       description: node.description || "",
       prerequisites: prereqs,
+      hasCoding: resolvedHasCoding,
     })
 
-    const nodeTasks = allTasksList.filter((t) => t.node_id === node.id || t.nodeId === node.id)
-    const theoryTask = nodeTasks.find((t) => t.task_type === "theory" || t.type === "theory") || nodeTasks[0]
-    const quizTask = nodeTasks.find((t) => t.task_type === "quiz" || t.type === "quiz") || nodeTasks[1]
-    const codingTask = nodeTasks.find((t) => t.task_type === "coding" || t.type === "coding") || nodeTasks[2]
+    if (!resolvedHasCoding) {
+      setCurriculumActiveTab((prev) => (prev === "coding" ? "theory" : prev))
+    }
 
     const fallbackMock: any = (WORKSPACE_TASK_DETAILS as any)[node.id] || {}
     const fbTheory = fallbackMock[`${node.id}-task-1`] || fallbackMock.task1 || {}
@@ -1009,8 +1104,11 @@ function AdminContent() {
     setIsCurriculumDirty(false)
   }, [curriculumNodeId, nodesList, allTasksList, matchDocId])
 
-  // Save Course & Lesson Studio to Supabase and sync Workspace
   const handleSaveCurriculumStudio = async () => {
+    if (!curriculumNodeId) {
+      showToast("Select or create a node before saving.")
+      return
+    }
     if (curriculumDagCycle.hasCycle) {
       showToast(`Cannot save: Circular dependency detected (${curriculumDagCycle.cycleString})!`)
       return
@@ -1018,24 +1116,53 @@ function AdminContent() {
 
     setIsSavingCurriculum(true)
     try {
-      const nodeData = {
+      const existingNode = nodesList.find((n) => n.id === curriculumNodeId)
+      const existingProfile =
+        existingNode?.socratic_profile && typeof existingNode.socratic_profile === "object"
+          ? existingNode.socratic_profile
+          : {}
+      const resolvedGroupId =
+        activeStudioGroup && !activeStudioGroup.isLegacy
+          ? activeStudioGroup.id
+          : existingNode?.group_id || null
+      const resolvedDocId =
+        activeStudioGroup?.isLegacy
+          ? activeStudioGroup.legacyDocId !== "legacy-default"
+            ? activeStudioGroup.legacyDocId
+            : null
+          : existingNode?.document_id || null
+
+      const validGroupNodeIds = new Set(
+        studioGroupNodes.filter((n) => n.id !== curriculumNodeId).map((n) => n.id)
+      )
+      const cleanedPrerequisites = nodeMeta.prerequisites.filter((pid) =>
+        validGroupNodeIds.has(pid)
+      )
+
+      const nodeData: Record<string, any> = {
         id: curriculumNodeId,
-        document_id: curriculumDocId,
+        group_id: resolvedGroupId,
+        document_id: resolvedDocId,
         label: nodeMeta.label,
         short_code: nodeMeta.shortCode,
         target_complexity: nodeMeta.targetComplexity,
         description: nodeMeta.description,
-        prerequisites: nodeMeta.prerequisites,
+        prerequisites: cleanedPrerequisites,
         socratic_profile: {
+          ...existingProfile,
           primarySlideReference: nodeMeta.slideReference,
           keyInvariants: guardrailsState.keyInvariants,
           misconceptions: guardrailsState.commonMisconceptions,
           progressiveHints: guardrailsState.hintsLadder,
           strictZeroSpoiler: guardrailsState.zeroSpoilerMode,
+          has_coding: nodeMeta.hasCoding,
+          expected_task_types: nodeMeta.hasCoding
+            ? ["theory", "quiz", "coding"]
+            : ["theory", "quiz"],
         },
       }
 
-      const tasksList = [
+      const tasksList: any[] = [
         {
           id: `${curriculumNodeId}-task-1`,
           node_id: curriculumNodeId,
@@ -1086,7 +1213,10 @@ function AdminContent() {
             },
           },
         },
-        {
+      ]
+
+      if (nodeMeta.hasCoding) {
+        tasksList.push({
           id: `${curriculumNodeId}-task-3`,
           node_id: curriculumNodeId,
           task_type: "coding",
@@ -1107,8 +1237,8 @@ function AdminContent() {
             initialCode: codingState.starterCode,
             solutionCode: codingState.solutionCode,
           },
-        },
-      ]
+        })
+      }
 
       await saveCurriculumNodeAndTasks(curriculumNodeId, nodeData, tasksList)
       setIsCurriculumDirty(false)
@@ -1121,27 +1251,45 @@ function AdminContent() {
     }
   }
 
-  // Handle Quick Create New Node
   const handleCreateNewNode = async () => {
     if (!newNodeData.label.trim()) {
       showToast("Node label cannot be empty!")
       return
     }
-    const cleanId = newNodeData.label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || `node-${Date.now()}`
+    const cleanId =
+      newNodeData.label
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "") || `node-${Date.now()}`
+    const assignedGroupId =
+      activeStudioGroup && !activeStudioGroup.isLegacy ? activeStudioGroup.id : null
+    const assignedDocId =
+      activeStudioGroup?.isLegacy && activeStudioGroup.legacyDocId !== "legacy-default"
+        ? activeStudioGroup.legacyDocId
+        : null
     const newNodeRecord = {
       id: cleanId,
-      document_id: curriculumDocId,
+      group_id: assignedGroupId,
+      document_id: assignedDocId,
       label: newNodeData.label,
-      short_code: newNodeData.shortCode || "09",
+      short_code: newNodeData.shortCode || String(studioGroupNodes.length + 1).padStart(2, "0"),
       target_complexity: newNodeData.targetComplexity || "O(log N)",
       description: newNodeData.description || "",
       prerequisites: [],
       socratic_profile: {
         primarySlideReference: "Slide 01 (PDF)",
+        has_coding: true,
+        expected_task_types: ["theory", "quiz", "coding"],
       },
     }
     setNodesList((prev) => [...prev, newNodeRecord])
     setCurriculumNodeId(cleanId)
+    setNewNodeData({
+      label: "",
+      shortCode: "",
+      targetComplexity: "O(log N)",
+      description: "",
+    })
     setIsNewNodeModalOpen(false)
     setIsCurriculumDirty(true)
     showToast(`Created new node "${newNodeData.label}". Configure tasks and click "Save to Database"!`)
@@ -1531,6 +1679,11 @@ function AdminContent() {
               usersCount={pedagogicalMetrics.totalUsers}
               documentsCount={pedagogicalMetrics.totalDocs}
               nodesCount={pedagogicalMetrics.totalNodes}
+              tasksCount={allTasksList.length}
+              chunksCount={documentsList.reduce((acc, d) => acc + Number(d.chunks_count || 0), 0)}
+              uniqueHashesCount={
+                new Set(documentsList.map((d) => d.file_hash).filter(Boolean)).size
+              }
               studentsList={usersList}
               selectedStudentId={selectedUserId}
               onSelectStudentId={(id) => setSelectedUserId(id)}
@@ -1566,7 +1719,14 @@ function AdminContent() {
           <div className="flex-1 overflow-y-auto p-6 bg-[#0b0d14]">
             <FeedbackModule
               onJumpToNode={(nodeId) => {
+                const targetNode = nodesList.find((n) => n.id === nodeId)
+                if (targetNode?.group_id) {
+                  setCurriculumGroupId(String(targetNode.group_id))
+                } else if (targetNode) {
+                  setCurriculumGroupId(`legacy:${String(targetNode.document_id || "legacy-default")}`)
+                }
                 setActiveTab("content")
+                setContentSubTab("curriculum")
                 setCurriculumNodeId(nodeId)
                 showToast(`Jumped to Node: ${nodeId}`)
               }}
@@ -1602,11 +1762,11 @@ function AdminContent() {
                 <h1 className="text-xl font-bold tracking-tight text-slate-100 flex items-center gap-2">
                   <span>Supabase Database Explorer</span>
                   <span className="rounded-full bg-blue-500/10 px-2 py-0.5 text-[11px] font-semibold text-blue-400 border border-blue-500/20 font-mono">
-                    6 Live Tables
+                    8 Live Tables
                   </span>
                 </h1>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Direct inspection and CRUD operations across all 6 relational & JSONB tables.
+                  Direct inspection and CRUD operations across all 8 relational & JSONB tables.
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -2142,17 +2302,59 @@ function AdminContent() {
         {/* ==================== MODULE 4: CONTENT MANAGEMENT (CURRICULUM VISUAL BUILDER) ==================== */}
         {(activeTab === "curriculum" || activeTab === "content") && (
           <div className="flex flex-1 flex-col overflow-y-auto p-6 space-y-6 bg-[#0b0d14]">
-            {/* Unified Page Header */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1e2433] pb-4 shrink-0">
+              <div className="inline-flex items-center gap-1 rounded-xl border border-[#1e2433] bg-[#121520] p-1">
+                <button
+                  type="button"
+                  onClick={() => setContentSubTab("curriculum")}
+                  className={`inline-flex cursor-pointer items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-all ${
+                    contentSubTab === "curriculum"
+                      ? "border border-purple-500/40 bg-purple-500/15 text-purple-200 shadow-sm"
+                      : "text-slate-400 hover:bg-[#171b29] hover:text-slate-200"
+                  }`}
+                >
+                  <Layers className="size-3.5" />
+                  <span>Curriculum &amp; Roadmap Studio</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setContentSubTab("seeding")}
+                  className={`inline-flex cursor-pointer items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-all ${
+                    contentSubTab === "seeding"
+                      ? "border border-cyan-500/40 bg-cyan-500/15 text-cyan-200 shadow-sm"
+                      : "text-slate-400 hover:bg-[#171b29] hover:text-slate-200"
+                  }`}
+                >
+                  <BookOpen className="size-3.5" />
+                  <span>Core Knowledge Seeding</span>
+                </button>
+              </div>
+            </div>
+
+            {contentSubTab === "seeding" && (
+              <CoreKnowledgeSeedingCard
+                documents={documentsList}
+                courseGroups={courseGroupsList}
+                onRefreshDocuments={async () => {
+                  const res = await fetchTableData("knowledge_documents")
+                  setDocumentsList(res.data)
+                }}
+                onShowToast={showToast}
+              />
+            )}
+
+            {contentSubTab === "curriculum" && (
+              <>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#1e2433] pb-4 shrink-0">
               <div>
                 <h1 className="text-xl font-bold tracking-tight text-slate-100 flex items-center gap-2">
-                  <span>Curriculum & Content Studio</span>
+                  <span>Curriculum &amp; Roadmap Studio</span>
                   <span className="rounded-full bg-purple-500/10 px-2 py-0.5 text-[11px] font-semibold text-purple-400 border border-purple-500/20 font-mono">
-                    {documentsList.length} Syllabi / {nodesList.length} Nodes
+                    {courseGroupsList.length} Course Groups / {nodesList.length} Nodes
                   </span>
                 </h1>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Design syllabi, DAG prerequisites, interactive quizzes, and C++ coding labs.
+                  Manage course group roadmaps, DAG prerequisites, interactive quizzes, and C++ coding labs.
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -2165,7 +2367,7 @@ function AdminContent() {
                 <button
                   type="button"
                   onClick={handleSaveCurriculumStudio}
-                  disabled={isSavingCurriculum || curriculumDagCycle.hasCycle}
+                  disabled={isSavingCurriculum || curriculumDagCycle.hasCycle || !curriculumNodeId}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-blue-500/40 bg-blue-500/15 px-3.5 py-1.5 text-xs font-semibold text-blue-300 hover:bg-blue-500/25 transition-all shadow-sm disabled:opacity-50"
                 >
                   {isSavingCurriculum ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
@@ -2174,45 +2376,49 @@ function AdminContent() {
               </div>
             </div>
 
-            {/* 1. TOP TOOLBAR: Document Scope + Node Selector + Actions */}
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#1e2433] bg-[#121520] p-4 shadow-sm shrink-0">
               <div className="flex flex-wrap items-center gap-3">
-                {/* Dropdown 1: Syllabus / Document */}
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-slate-400">Syllabus / Document:</span>
+                  <span className="text-xs font-semibold text-slate-400">Course Group / Roadmap:</span>
                   <select
-                    value={curriculumDocId}
+                    value={curriculumGroupId}
                     onChange={(e) => {
-                      setCurriculumDocId(e.target.value)
-                      setIsCurriculumDirty(true)
+                      setCurriculumGroupId(e.target.value)
                     }}
                     className="rounded-lg border border-[#23293b] bg-[#0d0f17] px-3 py-1.5 text-xs font-semibold text-purple-300 focus:border-purple-500 focus:outline-none"
                   >
-                    {documentsList.map((doc) => (
-                      <option key={doc.id} value={doc.id}>
-                        {doc.name || doc.file_name || doc.title || (String(doc.id).includes("0002") ? "CS102_OOP_Cpp_Syllabus_HCMUS.pdf" : "CS101_DSA_Syllabus_HCMUS.pdf")}
-                      </option>
-                    ))}
+                    {studioGroups.length === 0 ? (
+                      <option value="">No course groups available</option>
+                    ) : (
+                      studioGroups.map((group) => (
+                        <option key={group.id} value={group.id}>
+                          {group.name} ({group.nodeCount} nodes)
+                        </option>
+                      ))
+                    )}
                   </select>
                 </div>
 
-                {/* Dropdown 2: Select Node (Scoped to active document) */}
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-semibold text-slate-400">Select Node:</span>
                   <select
                     value={curriculumNodeId}
                     onChange={(e) => setCurriculumNodeId(e.target.value)}
-                    className="rounded-lg border border-[#23293b] bg-[#0d0f17] px-3 py-1.5 text-xs font-semibold text-slate-200 focus:border-blue-500 focus:outline-none"
+                    disabled={studioGroupNodes.length === 0}
+                    className="rounded-lg border border-[#23293b] bg-[#0d0f17] px-3 py-1.5 text-xs font-semibold text-slate-200 focus:border-blue-500 focus:outline-none disabled:opacity-50"
                   >
-                    {studioDocNodes.map((n) => (
-                      <option key={n.id} value={n.id}>
-                        {n.short_code || n.shortCode || "•"} - {n.label}
-                      </option>
-                    ))}
+                    {studioGroupNodes.length === 0 ? (
+                      <option value="">No nodes in this group</option>
+                    ) : (
+                      studioGroupNodes.map((n) => (
+                        <option key={n.id} value={n.id}>
+                          {n.short_code || n.shortCode || "•"} - {n.label}
+                        </option>
+                      ))
+                    )}
                   </select>
                 </div>
 
-                {/* + New Node Button */}
                 <button
                   type="button"
                   onClick={() => setIsNewNodeModalOpen(true)}
@@ -2224,14 +2430,33 @@ function AdminContent() {
               </div>
             </div>
 
-            {/* 2. NODE METADATA & VISUAL DAG PREREQUISITES EDITOR */}
             <div className="rounded-xl border border-[#1e2433] bg-[#121520] p-5 shadow-sm space-y-4 shrink-0">
-              <div className="flex items-center justify-between border-b border-[#1a1f2c] pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1a1f2c] pb-3">
                 <div className="flex items-center gap-2">
                   <Layers className="size-4 text-blue-400" />
-                  <h2 className="text-sm font-bold text-slate-200">Node Architecture & DAG Dependency</h2>
+                  <h2 className="text-sm font-bold text-slate-200">Node Architecture &amp; DAG Dependency</h2>
                 </div>
-                <span className="text-[11px] font-mono text-slate-500">ID: {curriculumNodeId}</span>
+                <div className="flex items-center gap-4">
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={nodeMeta.hasCoding}
+                      onChange={(e) => {
+                        const checked = e.target.checked
+                        setNodeMeta({ ...nodeMeta, hasCoding: checked })
+                        if (!checked && curriculumActiveTab === "coding") {
+                          setCurriculumActiveTab("theory")
+                        }
+                        setIsCurriculumDirty(true)
+                      }}
+                      className="size-3.5 rounded border-[#2c344d] bg-[#0d0f17] accent-blue-500"
+                    />
+                    <span>Includes Coding Task</span>
+                  </label>
+                  <span className="text-[11px] font-mono text-slate-500">
+                    ID: {curriculumNodeId || "—"}
+                  </span>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
@@ -2285,11 +2510,10 @@ function AdminContent() {
                 </div>
               </div>
 
-              {/* Row 2: DAG Prerequisites Selection & Cycle Banner */}
               <div className="space-y-2 pt-2 border-t border-[#1a1f2c]">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-                    DAG Prerequisites (Parent Nodes in same syllabus)
+                    DAG Prerequisites (Parent Nodes in same roadmap)
                   </span>
                   <span className="text-[10px] text-slate-500 font-mono">
                     {nodeMeta.prerequisites.length} selected
@@ -2306,41 +2530,46 @@ function AdminContent() {
                 )}
 
                 <div className="flex flex-wrap gap-2">
-                  {studioDocNodes
-                    .filter((n) => n.id !== curriculumNodeId)
-                    .map((parent) => {
-                      const isPrereq = nodeMeta.prerequisites.includes(parent.id)
-                      return (
-                        <button
-                          key={parent.id}
-                          type="button"
-                          onClick={() => {
-                            const next = isPrereq
-                              ? nodeMeta.prerequisites.filter((id) => id !== parent.id)
-                              : [...nodeMeta.prerequisites, parent.id]
-                            setNodeMeta({ ...nodeMeta, prerequisites: next })
-                            setIsCurriculumDirty(true)
-                          }}
-                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-all ${
-                            isPrereq
-                              ? "border-blue-500/40 bg-blue-500/15 text-blue-300 font-semibold shadow-sm"
-                              : "border-[#23293b] bg-[#0d0f17] text-slate-400 hover:border-slate-600 hover:text-slate-200"
-                          }`}
-                        >
-                          <span className="font-mono text-[10px] text-slate-500">
-                            {parent.short_code || parent.shortCode || "•"}
-                          </span>
-                          <span>{parent.label}</span>
-                          {isPrereq && <Check className="size-3 text-blue-400" />}
-                        </button>
-                      )
-                    })}
+                  {studioGroupNodes.filter((n) => n.id !== curriculumNodeId).length === 0 ? (
+                    <span className="text-xs text-slate-500">
+                      No other nodes in this course group roadmap.
+                    </span>
+                  ) : (
+                    studioGroupNodes
+                      .filter((n) => n.id !== curriculumNodeId)
+                      .map((parent) => {
+                        const isPrereq = nodeMeta.prerequisites.includes(parent.id)
+                        return (
+                          <button
+                            key={parent.id}
+                            type="button"
+                            onClick={() => {
+                              const next = isPrereq
+                                ? nodeMeta.prerequisites.filter((id) => id !== parent.id)
+                                : [...nodeMeta.prerequisites, parent.id]
+                              setNodeMeta({ ...nodeMeta, prerequisites: next })
+                              setIsCurriculumDirty(true)
+                            }}
+                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-all ${
+                              isPrereq
+                                ? "border-blue-500/40 bg-blue-500/15 text-blue-300 font-semibold shadow-sm"
+                                : "border-[#23293b] bg-[#0d0f17] text-slate-400 hover:border-slate-600 hover:text-slate-200"
+                            }`}
+                          >
+                            <span className="font-mono text-[10px] text-slate-500">
+                              {parent.short_code || parent.shortCode || "•"}
+                            </span>
+                            <span>{parent.label}</span>
+                            {isPrereq && <Check className="size-3 text-blue-400" />}
+                          </button>
+                        )
+                      })
+                  )}
                 </div>
               </div>
             </div>
 
-            {/* 3. LESSON TABS NAVIGATION (Segmented Control in Dark Frame) */}
-            <div className="rounded-xl border border-[#1e2433] bg-[#121520] p-1.5 inline-flex items-center gap-1 self-start shrink-0">
+            <div className="rounded-xl border border-[#1e2433] bg-[#121520] p-1.5 inline-flex flex-wrap items-center gap-1 self-start shrink-0">
               <button
                 type="button"
                 onClick={() => setCurriculumActiveTab("theory")}
@@ -2369,15 +2598,26 @@ function AdminContent() {
 
               <button
                 type="button"
-                onClick={() => setCurriculumActiveTab("coding")}
+                disabled={!nodeMeta.hasCoding}
+                onClick={() => {
+                  if (nodeMeta.hasCoding) setCurriculumActiveTab("coding")
+                }}
+                title={!nodeMeta.hasCoding ? "Theory & Quiz only node" : undefined}
                 className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-all ${
-                  curriculumActiveTab === "coding"
+                  !nodeMeta.hasCoding
+                    ? "cursor-not-allowed text-slate-500 opacity-45"
+                    : curriculumActiveTab === "coding"
                     ? "border border-blue-500/40 bg-blue-500/15 text-blue-300 font-semibold shadow-sm"
                     : "text-slate-400 hover:bg-[#171b29] hover:text-slate-200"
                 }`}
               >
                 <Code2 className="size-3.5" />
                 <span>Task 3: C++ Coding Task</span>
+                {!nodeMeta.hasCoding && (
+                  <span className="rounded border border-slate-700 bg-[#0d0f17] px-1.5 py-0.5 text-[10px] font-mono text-slate-400">
+                    Theory &amp; Quiz only
+                  </span>
+                )}
               </button>
 
               <button
@@ -2905,7 +3145,7 @@ function AdminContent() {
             )}
 
             {/* ==================== TAB 3: C++ CODING TASK (5/7 GRID) ==================== */}
-            {curriculumActiveTab === "coding" && (
+            {curriculumActiveTab === "coding" && nodeMeta.hasCoding && (
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 w-full">
                 {/* Left Column (5): Problem Specs, Difficulty, Test Suite Builder */}
                 <div className="xl:col-span-5 space-y-4">
@@ -3487,6 +3727,8 @@ function AdminContent() {
                   </div>
                 </div>
               </div>
+            )}
+              </>
             )}
           </div>
         )}

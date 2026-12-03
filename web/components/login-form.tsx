@@ -17,6 +17,8 @@ import { useAuth } from "@/hooks"
 import { cn } from "@/lib/utils"
 import { BrandLogo } from "@/components/brand-logo"
 import { ThemeToggleButton } from "@/components/theme-toggle-button"
+import { PolicyConsentCheckbox, PolicyModal } from "@/components/policy-consent"
+import { CURRENT_POLICY_VERSION } from "@/services/authService"
 
 /**
  * Navigation routes for Login / Signup flow.
@@ -61,6 +63,9 @@ export function LoginForm({
   const [email, setEmail] = React.useState("")
   const [password, setPassword] = React.useState("")
   const [confirmPassword, setConfirmPassword] = React.useState("")
+  const [policyAccepted, setPolicyAccepted] = React.useState(false)
+  const [policyError, setPolicyError] = React.useState<string | null>(null)
+  const [isPolicyModalOpen, setIsPolicyModalOpen] = React.useState(false)
 
   // Error & Info feedback messages
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null)
@@ -99,6 +104,7 @@ export function LoginForm({
     setActiveTab(nextTab)
     setErrorMessage(null)
     setInfoMessage(null)
+    setPolicyError(null)
   }
 
   const handleQuickFill = (roleKey: string, demoEmail: string, demoPass: string) => {
@@ -125,11 +131,18 @@ export function LoginForm({
           router.push(AUTH_LINKS.afterLoginRedirect)
         }
       } else {
+        if (!policyAccepted) {
+          setPolicyError("You must accept the Terms of Service and Shared Knowledge Policy to register.")
+          return
+        }
+        setPolicyError(null)
         await register({
           fullName,
           email,
           password,
           confirmPassword,
+          policyAccepted: true,
+          policyVersion: CURRENT_POLICY_VERSION,
         })
         router.push(AUTH_LINKS.afterSignupRedirect)
       }
@@ -581,10 +594,23 @@ export function LoginForm({
                 </div>
               )}
 
-              {/* Primary Submit Button: Solid #4F46E5 with Hard Shadow */}
+              {activeTab === "signup" && (
+                <PolicyConsentCheckbox
+                  id="login-form-policy-consent"
+                  checked={policyAccepted}
+                  disabled={isLoading}
+                  error={policyError}
+                  onChange={(checked) => {
+                    setPolicyAccepted(checked)
+                    if (checked) setPolicyError(null)
+                  }}
+                  onOpenPolicy={() => setIsPolicyModalOpen(true)}
+                />
+              )}
+
               <button
                 type="submit"
-                disabled={isLoading || lockCountdown > 0}
+                disabled={isLoading || lockCountdown > 0 || (activeTab === "signup" && !policyAccepted)}
                 className="w-full h-10 mt-1 border-2 border-[#0F172A] dark:border-[#334155] bg-[#4F46E5] text-white font-mono font-bold text-xs sm:text-sm uppercase tracking-wider cursor-pointer shadow-[4px_4px_0px_#0F172A] dark:shadow-[4px_4px_0px_#1E1B4B] hover:translate-x-[2px] hover:translate-y-[2px] hover:shadow-[2px_2px_0px_#0F172A] dark:hover:shadow-[2px_2px_0px_#1E1B4B] active:translate-x-[4px] active:translate-y-[4px] active:shadow-none transition-all flex items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {isLoading && <Loader2 className="size-3.5 animate-spin" />}
@@ -659,6 +685,7 @@ export function LoginForm({
           </div>
         </div>
       </div>
+      <PolicyModal open={isPolicyModalOpen} onClose={() => setIsPolicyModalOpen(false)} />
     </div>
   )
 }

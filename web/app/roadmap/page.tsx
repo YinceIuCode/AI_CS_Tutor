@@ -7,6 +7,7 @@ import {
   ArrowRight,
   BarChart2,
   CheckCircle2,
+  Clock,
   CloudUpload,
   Database,
   FileText,
@@ -14,10 +15,10 @@ import {
   Lock,
   Plus,
   RotateCcw,
-  Search,
   Sparkles,
   Terminal,
   X,
+  Zap,
 } from "lucide-react"
 import RoadmapCanvas from "@/components/roadmap/RoadmapCanvas"
 import { NodeInspectorPanel } from "@/components/roadmap/NodeInspectorPanel"
@@ -29,10 +30,14 @@ import {
   cleanCourseNameFromFileName,
   createSampleCourseGroups,
   estimatePdfMetrics,
+  estimateRoadmapEta,
   formatPdfBytes,
+  getIngestionEtaSummary,
   inferRoleFromFileName,
   matchLectureFileToNode,
+  resolveNodeDifficulty,
   type CourseGroup,
+  type DifficultyFilter,
   type NodeGroundingStatus,
   type RagFile,
   type StagedPdfFile,
@@ -68,6 +73,8 @@ import {
   listGroups,
   pinFileToNodes,
   resetGroupRoadmap,
+  retryGroupDocument,
+  syncGroupRoadmap,
   updateGroupDocument,
   uploadGroupPdf,
   type NodeTaskStreamEvent,
@@ -90,16 +97,21 @@ export const ROADMAP_LINKS = {
   theoryQuiz: "/quiz",
 } as const
 
-const PIPELINE_STEPS: {
-  id: Exclude<RoadmapStreamStage, "done" | "error">
-  label: string
-}[] = [
-  { id: "analyzing", label: "Analyzing course documents" },
-  { id: "cow_check", label: "Checking Copy-on-Write reuse" },
-  { id: "generating", label: "Synthesizing Skill Tree (GPU)" },
-  { id: "grounding", label: "Grounding nodes with RAG chunks" },
-  { id: "preparing_first_node", label: "Preparing Lesson 01" },
-]
+function getPipelineDisplay(
+  stage: RoadmapStreamStage,
+  elapsedSec: number = 0
+): { key: string; label: string } {
+  if (stage === "done") {
+    return { key: "done", label: "Skill tree ready!" }
+  }
+  if (stage === "grounding" || stage === "preparing_first_node" || elapsedSec >= 25) {
+    return { key: "finalizing", label: "Finalizing your personalized skill tree..." }
+  }
+  if (elapsedSec >= 10 || stage === "generating") {
+    return { key: "mapping", label: "Mapping concepts & DAG prerequisites..." }
+  }
+  return { key: "analyzing", label: "Analyzing course documents..." }
+}
 
 function RoadmapContent() {
   const router = useRouter()
@@ -135,8 +147,13 @@ function RoadmapContent() {
   })
   const hydratedUserIdRef = React.useRef<string | null>(null)
   const uploadedFileCacheRef = React.useRef<Map<string, File>>(new Map())
+  const retryFileInputRef = React.useRef<HTMLInputElement>(null)
+  const pendingRetryDocIdRef = React.useRef<string | null>(null)
+  const [retryingFileIds, setRetryingFileIds] = React.useState<Set<string>>(() => new Set())
+  const [expandedErrorIds, setExpandedErrorIds] = React.useState<Record<string, boolean>>({})
 
   const [isGenerating, setIsGenerating] = React.useState(false)
+  const [isSyncingRoadmap, setIsSyncingRoadmap] = React.useState(false)
   const [generatingNodeId, setGeneratingNodeId] = React.useState<string | null>(null)
   const [nodeGenStage, setNodeGenStage] = React.useState<NodeTaskStreamStage>("retrieving")
   const [nodeGenRagDetail, setNodeGenRagDetail] = React.useState("")
@@ -145,13 +162,9 @@ function RoadmapContent() {
   const [nodeGenElapsedSec, setNodeGenElapsedSec] = React.useState(0)
   const nodeGenAbortRef = React.useRef<AbortController | null>(null)
   const [pipelineStage, setPipelineStage] = React.useState<RoadmapStreamStage>("analyzing")
-  const [pipelineDetail, setPipelineDetail] = React.useState("")
   const [pipelinePercent, setPipelinePercent] = React.useState(0)
   const [pipelineElapsedSec, setPipelineElapsedSec] = React.useState(0)
-  const [pipelineGroundingProgress, setPipelineGroundingProgress] = React.useState<{
-    current: number
-    total: number
-  } | null>(null)
+  const [difficultyFilter, setDifficultyFilter] = React.useState<DifficultyFilter>("all")
   const pipelineAbortRef = React.useRef<AbortController | null>(null)
   const [generatingLabel, setGeneratingLabel] = React.useState("")
   const [isDraggingFile, setIsDraggingFile] = React.useState(false)
@@ -169,7 +182,7 @@ function RoadmapContent() {
     return hasCachedNodes ? "progress" : "rag"
   })
   const [nodeFilter, setNodeFilter] = React.useState<"in_progress" | "completed" | "all">(
-    () => urlFilter || "in_progress"
+    () => urlFilter || "all"
   )
   const [refreshToast, setRefreshToast] = React.useState<string | null>(null)
 
@@ -578,8 +591,29 @@ function RoadmapContent() {
       const matchedLectureFiles = activeGroup.files.filter((f) =>
         matchLectureFileToNode(f, node)
       )
+      const hasGeneratedTasks =
+        (Array.isArray(node.tasks) && node.tasks.length > 0) ||
+        Number(node.totalTasks || 0) > 0 ||
+        Boolean(node.hasGeneratedTasks)
+      const hasDirectlyPinnedDoc = activeGroup.files.some(
+        (f) =>
+          (f.status === "indexed" || f.status === "cached") &&
+          Array.isArray(f.pinnedNodeIds) &&
+          f.pinnedNodeIds.includes(node.id)
+      )
+      const hasUnpinnedScopeDoc = activeGroup.files.some(
+        (f) =>
+          f.role === "lecture" &&
+          (f.status === "indexed" || f.status === "cached") &&
+          (!Array.isArray(f.pinnedNodeIds) || f.pinnedNodeIds.length === 0)
+      )
+      const canShowUpdate =
+        node.status !== "locked" &&
+        hasGeneratedTasks &&
+        (hasDirectlyPinnedDoc || hasUnpinnedScopeDoc)
+
       let groundingStatus: NodeGroundingStatus = "ungrounded"
-      if (groupUpdatedIds.includes(node.id)) {
+      if (groupUpdatedIds.includes(node.id) && canShowUpdate) {
         groundingStatus = "update_available"
       } else if (
         isBackendGroup &&
@@ -587,7 +621,10 @@ function RoadmapContent() {
           node.groundingStatus === "ungrounded" ||
           node.groundingStatus === "update_available")
       ) {
-        groundingStatus = node.groundingStatus
+        groundingStatus =
+          node.groundingStatus === "update_available" && !canShowUpdate
+            ? "grounded"
+            : node.groundingStatus
       } else if (matchedLectureFiles.length > 0) {
         groundingStatus = "grounded"
       }
@@ -611,6 +648,24 @@ function RoadmapContent() {
       })),
     [roadmapData]
   )
+
+  const difficultyCounts = React.useMemo(() => {
+    const counts = {
+      all: groundedNodes.length,
+      beginner: 0,
+      intermediate: 0,
+      advanced: 0,
+    }
+    for (const n of groundedNodes) {
+      const level = resolveNodeDifficulty(n)
+      if (level) counts[level] += 1
+    }
+    return counts
+  }, [groundedNodes])
+
+  React.useEffect(() => {
+    setDifficultyFilter("all")
+  }, [activeGroupId])
 
   const inProgressNodes: any[] = React.useMemo(
     () => mergedActiveNodes.filter((node: any) => node.status === "current"),
@@ -822,11 +877,65 @@ function RoadmapContent() {
     pipelineAbortRef.current?.abort()
     pipelineAbortRef.current = null
     setIsGenerating(false)
-    setPipelineDetail("")
     setPipelinePercent(0)
-    setPipelineGroundingProgress(null)
     showToastNotice("Skill Tree generation cancelled.")
   }, [showToastNotice])
+
+  const handleSyncRoadmap = React.useCallback(async () => {
+    if (!activeGroup || isSyncingRoadmap || isGenerating || !isUuid(activeGroup.id)) return
+    setIsSyncingRoadmap(true)
+    setUploadError(null)
+    try {
+      const res = await syncGroupRoadmap(activeGroup.id)
+      const latestGroups = await listGroups().catch(() => null)
+      const refreshedGroup = latestGroups?.find((g) => g.id === activeGroup.id)
+      const nextRoadmap = {
+        courseTitle: res.courseTitle || activeGroup.name,
+        nodes: res.nodes || [],
+      }
+
+      setCourseGroups((prev) =>
+        prev.map((g) => {
+          if (g.id !== activeGroup.id) return g
+          return {
+            ...g,
+            files: refreshedGroup?.files || g.files,
+            roadmap: nextRoadmap,
+          }
+        })
+      )
+      setCachedRoadmap(currentUser?.id, activeGroup.id, nextRoadmap)
+
+      if (res.updated_nodes && res.updated_nodes.length > 0) {
+        setUpdatedNodesByGroup((prev) => ({
+          ...prev,
+          [activeGroup.id]: Array.from(
+            new Set([...(prev[activeGroup.id] || []), ...res.updated_nodes])
+          ),
+        }))
+      }
+
+      if (!res.synced) {
+        setRefreshToast(res.message || "All documents are already synced.")
+      } else {
+        const parts: string[] = []
+        if (res.added_nodes_count > 0) {
+          parts.push(`+${res.added_nodes_count} new ${res.added_nodes_count === 1 ? "node" : "nodes"}`)
+        }
+        if (res.updated_nodes_count > 0) {
+          parts.push(
+            `${res.updated_nodes_count} ${res.updated_nodes_count === 1 ? "node" : "nodes"} marked Update Available`
+          )
+        }
+        setRefreshToast(parts.length > 0 ? `Synced: ${parts.join(", ")}` : "Roadmap synced.")
+      }
+      window.setTimeout(() => setRefreshToast(null), 4000)
+    } catch (err: any) {
+      setUploadError(err?.message || "Failed to sync roadmap with new documents.")
+    } finally {
+      setIsSyncingRoadmap(false)
+    }
+  }, [activeGroup, isSyncingRoadmap, isGenerating, currentUser?.id])
 
   const handleGenerateFromActiveGroup = React.useCallback(async () => {
     if (!activeGroup || activeGroup.files.length === 0 || isGenerating) return
@@ -840,9 +949,7 @@ function RoadmapContent() {
     clearWorkspaceCacheForGroup(currentUser?.id, targetGroupId)
     setIsGenerating(true)
     setPipelineStage("analyzing")
-    setPipelinePercent(8)
-    setPipelineDetail(`Scanning ${filesSnapshot.length} course document(s)...`)
-    setPipelineGroundingProgress(null)
+    setPipelinePercent(10)
     setGeneratingLabel(
       `${filesSnapshot.length} PDF${filesSnapshot.length > 1 ? "s" : ""} → ${courseName}`
     )
@@ -850,18 +957,15 @@ function RoadmapContent() {
     if (!isUuid(targetGroupId)) {
       window.setTimeout(() => {
         setPipelineStage("cow_check")
-        setPipelinePercent(25)
-        setPipelineDetail("Checking reusable syllabus...")
+        setPipelinePercent(28)
       }, 500)
       window.setTimeout(() => {
         setPipelineStage("generating")
-        setPipelinePercent(55)
-        setPipelineDetail("Synthesizing Skill Tree...")
+        setPipelinePercent(62)
       }, 1100)
       window.setTimeout(() => {
         setPipelineStage("grounding")
-        setPipelinePercent(85)
-        setPipelineDetail("Grounding nodes with RAG chunks...")
+        setPipelinePercent(90)
       }, 1800)
       window.setTimeout(() => {
         const generatedRoadmap = buildTemplateRoadmapForCourse(
@@ -896,49 +1000,28 @@ function RoadmapContent() {
         (evt) => {
           if (evt.stage === "analyzing") {
             setPipelineStage("analyzing")
-            setPipelinePercent(12)
-            setPipelineDetail(evt.message || "Scanning course documents...")
+            setPipelinePercent(15)
           } else if (evt.stage === "cow_check") {
             setPipelineStage("cow_check")
-            setPipelinePercent(24)
-            setPipelineDetail(evt.message || "Checking reusable syllabus (Copy-on-Write)...")
+            setPipelinePercent(28)
           } else if (evt.stage === "generating") {
             setPipelineStage("generating")
             const chars = Number(evt.chars || 0)
-            setPipelinePercent(Math.min(72, 32 + Math.round(chars / 35)))
-            setPipelineDetail(
-              chars > 0
-                ? `Receiving JSON from GPU... ${chars} chars`
-                : evt.message || "Synthesizing Skill Tree on GPU..."
-            )
+            setPipelinePercent(Math.min(72, 35 + Math.round(chars / 35)))
           } else if (evt.stage === "grounding") {
             setPipelineStage("grounding")
             const current = Number(evt.current || 0)
             const total = Number(evt.total || 0)
-            if (total > 0) {
-              setPipelineGroundingProgress({ current, total })
-            }
             const frac = total > 0 ? current / total : 0
-            setPipelinePercent(Math.min(82, 66 + Math.round(frac * 16)))
-            setPipelineDetail(
-              evt.node_label && total > 0
-                ? `Grounding "${evt.node_label}" (${current}/${total})...`
-                : evt.message || "Grounding nodes against RAG chunks..."
-            )
+            setPipelinePercent(Math.min(85, 74 + Math.round(frac * 11)))
           } else if (evt.stage === "preparing_first_node") {
             setPipelineStage("preparing_first_node")
             const chars = Number(evt.chars || 0)
-            setPipelinePercent(Math.min(97, 84 + Math.round(chars / 80)))
-            setPipelineDetail(
-              chars > 0
-                ? `Preparing Lesson 01... ${chars} chars`
-                : evt.message || "Preparing Lesson 01 (Theory & Quiz)..."
-            )
+            setPipelinePercent(Math.min(98, 86 + Math.round(chars / 65)))
           } else if (evt.stage === "done") {
             donePayload = evt
             setPipelineStage("done")
             setPipelinePercent(100)
-            setPipelineDetail("Skill Tree ready!")
           } else if (evt.stage === "error") {
             streamError = evt.message || "Failed to generate Skill Tree."
           }
@@ -1107,7 +1190,9 @@ function RoadmapContent() {
                     tasks: generatedTasks,
                     totalTasks: generatedTasks.length,
                     groundingStatus: nextGrounding,
-                    hasGeneratedTasks: generatedTasks.length >= 2,
+                    hasGeneratedTasks:
+                      generatedTasks.some((t: any) => t.type === "theory") ||
+                      generatedTasks.length >= 1,
                   }
                 : n
             )
@@ -1148,18 +1233,14 @@ function RoadmapContent() {
       setIsGenerating(true)
       setPipelineStage("analyzing")
       setPipelinePercent(15)
-      setPipelineDetail("Loading sample course documents...")
-      setPipelineGroundingProgress(null)
       setGeneratingLabel("CS101 - DSA & CS102 - OOP (Sample Groups)")
       window.setTimeout(() => {
         setPipelineStage("generating")
         setPipelinePercent(60)
-        setPipelineDetail("Building sample Skill Trees...")
       }, 700)
       window.setTimeout(() => {
         setPipelineStage("grounding")
         setPipelinePercent(90)
-        setPipelineDetail("Linking sample lecture slides...")
       }, 1450)
       window.setTimeout(() => {
         setPipelineStage("done")
@@ -1266,23 +1347,29 @@ function RoadmapContent() {
         }
       }
 
-      const lectureFiles = uploadedDocs.filter((f) => f.role === "lecture")
-      if (lectureFiles.length > 0 && targetGroup.roadmap?.nodes) {
-        const matchedIds = targetGroup.roadmap.nodes
-          .filter((node: any) =>
-            lectureFiles.some((f) => matchLectureFileToNode(f, node))
-          )
+      const pinnedLectureFiles = uploadedDocs.filter(
+        (f) => f.role === "lecture" && Array.isArray(f.pinnedNodeIds) && f.pinnedNodeIds.length > 0
+      )
+      if (pinnedLectureFiles.length > 0 && targetGroup.roadmap?.nodes) {
+        const pinnedTargetIds = new Set(pinnedLectureFiles.flatMap((f) => f.pinnedNodeIds || []))
+        const affectedIds = targetGroup.roadmap.nodes
+          .filter((node: any) => {
+            if (!pinnedTargetIds.has(node.id)) return false
+            const hasTasks =
+              (Array.isArray(node.tasks) && node.tasks.length > 0) ||
+              Number(node.totalTasks || 0) > 0 ||
+              Boolean(node.hasGeneratedTasks)
+            return hasTasks && node.status !== "locked"
+          })
           .map((n: any) => n.id)
-        const targetIds =
-          matchedIds.length > 0
-            ? matchedIds
-            : targetGroup.roadmap.nodes.slice(0, 1).map((n: any) => n.id)
-        setUpdatedNodesByGroup((prev) => ({
-          ...prev,
-          [targetGroup!.id]: Array.from(
-            new Set([...(prev[targetGroup!.id] || []), ...targetIds])
-          ),
-        }))
+        if (affectedIds.length > 0) {
+          setUpdatedNodesByGroup((prev) => ({
+            ...prev,
+            [targetGroup!.id]: Array.from(
+              new Set([...(prev[targetGroup!.id] || []), ...affectedIds])
+            ),
+          }))
+        }
       }
     },
     [activeGroup, courseGroups.length, scheduleFileIndexing, showToastNotice]
@@ -1403,16 +1490,22 @@ function RoadmapContent() {
           setUploadError(err?.message || "Failed to update pinned nodes.")
         })
       }
-      if (nextPinnedIds.length > 0) {
-        setUpdatedNodesByGroup((prev) => ({
-          ...prev,
-          [activeGroupId]: Array.from(
-            new Set([...(prev[activeGroupId] || []), ...nextPinnedIds])
-          ),
-        }))
-      }
+      const targetNodes = activeGroup?.roadmap?.nodes || []
+      const eligiblePinnedIds = nextPinnedIds.filter((nid) => {
+        const node = targetNodes.find((n: any) => n.id === nid)
+        if (!node || node.status === "locked") return false
+        return (
+          (Array.isArray(node.tasks) && node.tasks.length > 0) ||
+          Number(node.totalTasks || 0) > 0 ||
+          Boolean(node.hasGeneratedTasks)
+        )
+      })
+      setUpdatedNodesByGroup((prev) => ({
+        ...prev,
+        [activeGroupId]: eligiblePinnedIds,
+      }))
     },
-    [activeGroupId]
+    [activeGroupId, activeGroup?.roadmap?.nodes]
   )
 
   const handleLinkExistingFileToNode = React.useCallback(
@@ -1450,22 +1543,146 @@ function RoadmapContent() {
     [activeGroupId]
   )
 
+  const executeRetryFileInPlace = React.useCallback(
+    async (groupId: string, fileId: string, file?: File) => {
+      if (retryingFileIds.has(fileId)) return
+      setUploadError(null)
+      setRetryingFileIds((prev) => {
+        const next = new Set(prev)
+        next.add(fileId)
+        return next
+      })
+      setCourseGroups((prev) =>
+        prev.map((g) =>
+          g.id === groupId
+            ? {
+                ...g,
+                files: g.files.map((f) =>
+                  f.id === fileId
+                    ? {
+                        ...f,
+                        status: "indexing",
+                        stage: "queued",
+                        processedChunks: 0,
+                        totalChunks: 0,
+                        errorMessage: null,
+                      }
+                    : f
+                ),
+              }
+            : g
+        )
+      )
+
+      try {
+        const updated = await retryGroupDocument(groupId, fileId, file)
+        if (file) {
+          uploadedFileCacheRef.current.set(fileId, file)
+        }
+        setCourseGroups((prev) =>
+          prev.map((g) =>
+            g.id === groupId
+              ? {
+                  ...g,
+                  files: g.files.map((f) =>
+                    f.id === fileId
+                      ? {
+                          ...f,
+                          ...updated,
+                          stage: updated.status === "indexing" ? "queued" : "done",
+                          processedChunks: updated.status === "indexing" ? 0 : updated.chunks,
+                          totalChunks: updated.status === "indexing" ? 0 : updated.chunks,
+                          errorMessage: null,
+                        }
+                      : f
+                  ),
+                }
+              : g
+          )
+        )
+      } catch (err: any) {
+        const errCode = err?.data?.details?.code
+        if (errCode === "REUPLOAD_REQUIRED" && !file) {
+          setCourseGroups((prev) =>
+            prev.map((g) =>
+              g.id === groupId
+                ? {
+                    ...g,
+                    files: g.files.map((f) =>
+                      f.id === fileId
+                        ? {
+                            ...f,
+                            status: "error",
+                            stage: "error",
+                            errorMessage:
+                              err?.message || "Please re-select the PDF file to retry.",
+                          }
+                        : f
+                    ),
+                  }
+                : g
+            )
+          )
+          pendingRetryDocIdRef.current = fileId
+          retryFileInputRef.current?.click()
+        } else {
+          const message = err?.message || "Failed to retry document indexing."
+          setCourseGroups((prev) =>
+            prev.map((g) =>
+              g.id === groupId
+                ? {
+                    ...g,
+                    files: g.files.map((f) =>
+                      f.id === fileId
+                        ? { ...f, status: "error", stage: "error", errorMessage: message }
+                        : f
+                    ),
+                  }
+                : g
+            )
+          )
+        }
+      } finally {
+        setRetryingFileIds((prev) => {
+          const next = new Set(prev)
+          next.delete(fileId)
+          return next
+        })
+      }
+    },
+    [retryingFileIds]
+  )
+
   const handleRetryFile = React.useCallback(
     async (fileId: string) => {
       if (!activeGroupId || !activeGroup) return
+      if (retryingFileIds.has(fileId)) return
       const target = activeGroup.files.find((f) => f.id === fileId)
-      const cachedFile = uploadedFileCacheRef.current.get(fileId)
       if (!target) return
 
-      if (!cachedFile) {
-        stageFileInputRef.current?.click()
+      if (!isUuid(activeGroupId) || !isUuid(fileId)) {
+        setCourseGroups((prev) =>
+          prev.map((g) =>
+            g.id === activeGroupId
+              ? {
+                  ...g,
+                  files: g.files.map((f) =>
+                    f.id === fileId
+                      ? { ...f, status: "reading", stage: "queued", errorMessage: null }
+                      : f
+                  ),
+                }
+              : g
+          )
+        )
+        scheduleFileIndexing(activeGroupId, [fileId])
         return
       }
 
-      await handleDeleteFile(fileId)
-      await handleUploadFilesToActiveGroup([cachedFile], target.role)
+      const cachedFile = uploadedFileCacheRef.current.get(fileId)
+      await executeRetryFileInPlace(activeGroupId, fileId, cachedFile)
     },
-    [activeGroupId, activeGroup, handleDeleteFile, handleUploadFilesToActiveGroup]
+    [activeGroupId, activeGroup, retryingFileIds, scheduleFileIndexing, executeRetryFileInPlace]
   )
 
   const handleSelectCanvasNode = React.useCallback((nodeId: string) => {
@@ -1506,6 +1723,21 @@ function RoadmapContent() {
 
   return (
     <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-background p-2.5 font-sans text-text-secondary selection:bg-primary/30 selection:text-text-primary md:p-3">
+      <input
+        ref={retryFileInputRef}
+        type="file"
+        accept=".pdf,application/pdf"
+        onChange={(e) => {
+          const picked = e.target.files?.[0]
+          const targetDocId = pendingRetryDocIdRef.current
+          pendingRetryDocIdRef.current = null
+          e.target.value = ""
+          if (picked && targetDocId && activeGroupId) {
+            void executeRetryFileInPlace(activeGroupId, targetDocId, picked)
+          }
+        }}
+        className="hidden"
+      />
       <main className="relative z-10 grid h-full min-h-0 w-full flex-1 grid-cols-1 gap-2.5 lg:grid-cols-12 overflow-hidden">
         <section className="flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface shadow-sm lg:col-span-8 xl:col-span-9">
           <div className="flex h-13 shrink-0 items-center justify-between gap-3 border-b border-border-subtle bg-surface px-4">
@@ -1535,17 +1767,46 @@ function RoadmapContent() {
               />
             </div>
 
-            <div className="hidden min-w-[260px] max-w-[420px] flex-1 items-center gap-2 rounded-md border border-border-subtle bg-surface-secondary px-3 py-1.5 text-xs text-text-muted transition-colors focus-within:border-primary/60 md:flex">
-              <Search className="size-3.5 shrink-0 text-text-muted" />
-              <input
-                type="text"
-                placeholder="Search concepts, algorithms..."
-                className="min-w-0 flex-1 bg-transparent text-xs text-text-primary placeholder:text-text-muted focus:outline-none"
-              />
-              <kbd className="shrink-0 whitespace-nowrap rounded border border-border-subtle bg-surface px-1.5 py-0.5 font-mono text-[9px] text-text-muted">
-                Ctrl K
-              </kbd>
-            </div>
+            {isGeneratedReady && groundedNodes.length > 0 && (
+              <div
+                role="tablist"
+                aria-label="Filter roadmap nodes by difficulty"
+                className="hidden items-center gap-0.5 rounded-lg border border-border-subtle bg-surface-secondary p-0.5 md:inline-flex"
+              >
+                {(
+                  [
+                    { key: "all", label: "All" },
+                    { key: "beginner", label: "Beginner" },
+                    { key: "intermediate", label: "Intermediate" },
+                    { key: "advanced", label: "Advanced" },
+                  ] as const
+                ).map((item) => {
+                  const count = difficultyCounts[item.key]
+                  const isActive = difficultyFilter === item.key
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      onClick={() =>
+                        setDifficultyFilter((prev) =>
+                          prev === item.key && item.key !== "all" ? "all" : item.key
+                        )
+                      }
+                      className={`cursor-pointer rounded-md px-2.5 py-1 font-mono text-[11px] font-semibold transition-all duration-150 ${
+                        isActive
+                          ? "bg-[#4F46E5] text-white shadow-xs dark:bg-[#24283b] dark:text-[#7dcfff]"
+                          : "text-text-secondary hover:text-text-primary"
+                      }`}
+                    >
+                      {item.label}
+                      {count > 0 ? ` (${count})` : ""}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
 
             <div className="flex shrink-0 items-center gap-2.5 sm:gap-3">
               <div className="flex items-center gap-2">
@@ -1605,6 +1866,7 @@ function RoadmapContent() {
                 roadmapNodes={groundedNodes}
                 activeGroupId={activeGroupId}
                 selectedNodeId={selectedNodeId}
+                difficultyFilter={difficultyFilter}
                 onSelectNode={handleSelectCanvasNode}
                 onDeselectNode={handleDeselectNode}
               />
@@ -1726,7 +1988,7 @@ function RoadmapContent() {
                       </h2>
 
                       <p className="mb-5 max-w-sm text-xs leading-relaxed text-[#4B5563] dark:text-[#787c99]">
-                        Drop multiple PDFs (Syllabus &amp; Lecture slides) to upload and index files for this course group, then build your isolated Skill Tree.
+                        Upload your syllabus &amp; lecture PDFs to build an interactive skill tree.
                       </p>
 
                       <button
@@ -1753,6 +2015,10 @@ function RoadmapContent() {
                         >
                           sample CS101 DSA &amp; CS102 OOP groups
                         </button>
+                      </p>
+
+                      <p className="mt-3 text-xs text-slate-400/70">
+                        Academic PDFs only • Original files stay private.
                       </p>
                     </div>
                   ) : (
@@ -1785,6 +2051,38 @@ function RoadmapContent() {
                           </p>
                         </div>
                       </div>
+
+                      {(() => {
+                        const stageIngestionEta = getIngestionEtaSummary(activeGroup?.files || [])
+                        if (!stageIngestionEta) return null
+                        return (
+                          <div
+                            className={`mb-3 flex items-start gap-2 rounded-lg border px-3 py-2 text-[11px] leading-relaxed ${
+                              stageIngestionEta.isCacheHit
+                                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                                : "border-indigo-500/30 bg-indigo-500/10 text-indigo-800 dark:text-indigo-200"
+                            }`}
+                          >
+                            {stageIngestionEta.isCacheHit ? (
+                              <Zap className="mt-0.5 size-3.5 shrink-0 text-emerald-500 dark:text-emerald-400" />
+                            ) : (
+                              <Clock className="mt-0.5 size-3.5 shrink-0 text-indigo-500 dark:text-cyan-400" />
+                            )}
+                            <span>
+                              {stageIngestionEta.isCacheHit ? (
+                                "Matched pre-seeded chunks — finishing up in a few seconds!"
+                              ) : (
+                                <>
+                                  <strong className="font-semibold">
+                                    Estimated time: {stageIngestionEta.etaLabel}.
+                                  </strong>{" "}
+                                  Keep this tab open — you can safely switch tabs and check back shortly.
+                                </>
+                              )}
+                            </span>
+                          </div>
+                        )
+                      })()}
 
                       <div className="max-h-[210px] space-y-2 overflow-y-auto pr-1 custom-description-scrollbar">
                         {(activeGroup?.files || []).map((item) => {
@@ -1867,19 +2165,35 @@ function RoadmapContent() {
                               <FileProgressBar file={item} />
 
                               {item.status === "error" && (
-                                <div className="flex items-center justify-between gap-2 rounded-md border border-red-500/25 bg-red-500/10 px-2 py-1">
-                                  <span
-                                    className="truncate font-mono text-[10px] text-red-400"
-                                    title={item.errorMessage || "Indexing failed"}
-                                  >
-                                    {item.errorMessage || "Embedding failed (check Ollama)."}
-                                  </span>
+                                <div className="flex items-start justify-between gap-2 rounded-md border border-red-500/25 bg-red-500/10 px-2 py-1">
                                   <button
                                     type="button"
-                                    onClick={() => handleRetryFile(item.id)}
-                                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded bg-red-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-red-300 hover:bg-red-500/30 transition-colors"
+                                    onClick={() =>
+                                      setExpandedErrorIds((prev) => ({
+                                        ...prev,
+                                        [item.id]: !prev[item.id],
+                                      }))
+                                    }
+                                    title={item.errorMessage || "Indexing failed"}
+                                    className={`min-w-0 flex-1 cursor-pointer text-left font-mono text-[10px] text-red-400 hover:text-red-300 ${
+                                      expandedErrorIds[item.id]
+                                        ? "whitespace-pre-wrap break-all"
+                                        : "truncate"
+                                    }`}
                                   >
-                                    <RotateCcw className="size-2.5" />
+                                    {item.errorMessage || "Embedding failed (check Ollama)."}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={retryingFileIds.has(item.id)}
+                                    onClick={() => handleRetryFile(item.id)}
+                                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded bg-red-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-red-300 hover:bg-red-500/30 disabled:cursor-not-allowed disabled:opacity-50 transition-colors"
+                                  >
+                                    {retryingFileIds.has(item.id) ? (
+                                      <Loader2 className="size-2.5 animate-spin" />
+                                    ) : (
+                                      <RotateCcw className="size-2.5" />
+                                    )}
                                     Retry
                                   </button>
                                 </div>
@@ -1930,101 +2244,86 @@ function RoadmapContent() {
               </div>
             )}
 
-            {isGenerating && (
-              <div className="absolute top-1/2 left-1/2 z-30 w-[92%] max-w-[460px] -translate-x-1/2 -translate-y-1/2">
-                <div className="rounded-xl border border-[#292e42] bg-[#16161e] p-5 shadow-2xl text-[#c0caf5]">
-                  <div className="flex items-center justify-between gap-3 border-b border-[#292e42] pb-3">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-[#7aa2f7]/30 bg-[#7aa2f7]/10 text-[#7aa2f7]">
-                        <Sparkles className="size-4.5 animate-spin" />
-                      </div>
-                      <div className="min-w-0">
-                        <h2 className="text-sm font-bold text-white">
-                          Skill Tree Pipeline
-                        </h2>
-                        <p className="truncate font-mono text-[10.5px] text-[#787c99]">
-                          {generatingLabel}
-                        </p>
-                      </div>
-                    </div>
-                    <span className="shrink-0 rounded-md border border-[#292e42] bg-[#1a1b26] px-2 py-1 font-mono text-[10.5px] text-[#a9b1d6]">
-                      Elapsed: {pipelineElapsedSec}s
-                    </span>
-                  </div>
-
-                  <div className="mt-3.5">
-                    <div className="mb-1.5 flex items-center justify-between font-mono text-[10.5px] text-[#787c99]">
-                      <span className="truncate pr-2 text-[#a9b1d6]">
-                        {pipelineDetail || "Starting pipeline..."}
-                      </span>
-                      <span className="shrink-0 font-semibold text-[#7aa2f7]">
-                        {pipelinePercent}%
-                      </span>
-                    </div>
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-[#24283b]">
-                      <div
-                        className={`h-full rounded-full bg-gradient-to-r from-[#7aa2f7] to-[#7dcfff] transition-[width] duration-500 ease-out ${
-                          pipelineStage === "generating" || pipelineStage === "preparing_first_node"
-                            ? "animate-pulse"
-                            : ""
-                        }`}
-                        style={{ width: `${Math.max(4, Math.min(100, pipelinePercent))}%` }}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="mt-4 space-y-2">
-                    {PIPELINE_STEPS.map((step, idx) => {
-                      const activeIdx =
-                        pipelineStage === "done"
-                          ? PIPELINE_STEPS.length
-                          : PIPELINE_STEPS.findIndex((s) => s.id === pipelineStage)
-                      const isDone = activeIdx > idx
-                      const isActive = activeIdx === idx
-                      return (
-                        <div
-                          key={step.id}
-                          className={`flex items-center justify-between gap-2.5 rounded-lg border px-3 py-2 font-mono text-xs transition-colors ${
-                            isDone
-                              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                              : isActive
-                              ? "border-[#7aa2f7]/50 bg-[#7aa2f7]/10 text-[#c0caf5]"
-                              : "border-[#292e42] bg-[#1a1b26]/60 text-[#565f89]"
-                          }`}
-                        >
-                          <div className="flex min-w-0 items-center gap-2.5">
-                            {isDone ? (
-                              <CheckCircle2 className="size-4 shrink-0 text-emerald-400" />
-                            ) : isActive ? (
-                              <Loader2 className="size-4 shrink-0 animate-spin text-[#7aa2f7]" />
-                            ) : (
-                              <span className="size-4 shrink-0 rounded-full border border-[#3b4261]" />
-                            )}
-                            <span className="truncate">{step.label}</span>
-                          </div>
-                          {step.id === "grounding" && pipelineGroundingProgress && (
-                            <span className="shrink-0 text-[10.5px] font-semibold text-[#7dcfff]">
-                              {pipelineGroundingProgress.current}/{pipelineGroundingProgress.total}
-                            </span>
-                          )}
+            {isGenerating && (() => {
+              const displayStage = getPipelineDisplay(pipelineStage, pipelineElapsedSec)
+              const isDone = displayStage.key === "done"
+              const roadmapEta = estimateRoadmapEta(activeGroup?.files.length || 1)
+              return (
+                <div className="absolute top-1/2 left-1/2 z-30 w-[92%] max-w-[440px] -translate-x-1/2 -translate-y-1/2">
+                  <div className="rounded-xl border border-[#292e42] bg-[#16161e] p-5 shadow-2xl text-[#c0caf5]">
+                    <div className="flex items-center justify-between gap-3 border-b border-[#292e42] pb-3.5">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-[#7aa2f7]/30 bg-[#7aa2f7]/10 text-[#7aa2f7]">
+                          <Sparkles className="size-4.5 animate-spin" />
                         </div>
-                      )
-                    })}
-                  </div>
+                        <div className="min-w-0">
+                          <h2 className="text-sm font-bold text-white">
+                            Skill Tree Pipeline
+                          </h2>
+                          <p className="truncate font-mono text-[10.5px] text-[#787c99]">
+                            {generatingLabel}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="shrink-0 rounded-md border border-[#292e42] bg-[#1a1b26] px-2 py-1 font-mono text-[10.5px] tabular-nums text-[#a9b1d6]">
+                        Elapsed: {pipelineElapsedSec}s
+                      </span>
+                    </div>
 
-                  <div className="mt-4 flex justify-end border-t border-[#292e42] pt-3">
-                    <button
-                      type="button"
-                      onClick={handleCancelGeneration}
-                      className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[#3b4261] bg-[#1a1b26] px-3 font-mono text-[11px] font-medium text-[#a9b1d6] transition-colors hover:border-red-400/50 hover:bg-red-500/10 hover:text-red-300"
-                    >
-                      <X className="size-3.5" />
-                      <span>Cancel</span>
-                    </button>
+                    <div className="mt-4 space-y-2.5">
+                      <div className="flex h-6 items-center justify-between gap-2.5 font-mono text-xs">
+                        <div className="flex min-w-0 items-center gap-2">
+                          {isDone ? (
+                            <CheckCircle2 className="size-3.5 shrink-0 text-emerald-400" />
+                          ) : (
+                            <Loader2 className="size-3.5 shrink-0 animate-spin text-[#7aa2f7]" />
+                          )}
+                          <span
+                            key={displayStage.key}
+                            className="truncate text-[#c0caf5] animate-[pipelineTickerIn_260ms_ease-out]"
+                          >
+                            {displayStage.label}
+                          </span>
+                        </div>
+                        <span className="shrink-0 font-semibold tabular-nums text-[#7aa2f7]">
+                          {pipelinePercent}%
+                        </span>
+                      </div>
+
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#24283b]">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-[#7aa2f7] to-[#7dcfff] transition-all duration-500 ease-out"
+                          style={{ width: `${Math.max(4, Math.min(100, pipelinePercent))}%` }}
+                        />
+                      </div>
+
+                      {!isDone && (
+                        <div className="flex items-start gap-2 rounded-lg border border-cyan-500/20 bg-[#131726] px-2.5 py-2 text-[10.5px] leading-relaxed text-[#a9b1d6]">
+                          <Clock className="mt-0.5 size-3.5 shrink-0 text-[#7dcfff]" />
+                          <span>
+                            <strong className="font-semibold text-[#c0caf5]">
+                              Estimated time: {roadmapEta}.
+                            </strong>{" "}
+                            Feel free to switch tabs and check back in a moment while Zero builds your roadmap.
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="mt-4 flex justify-end border-t border-[#292e42] pt-3">
+                      <button
+                        type="button"
+                        onClick={handleCancelGeneration}
+                        className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[#3b4261] bg-[#1a1b26] px-3 font-mono text-[11px] font-medium text-[#a9b1d6] transition-colors hover:border-red-400/50 hover:bg-red-500/10 hover:text-red-300"
+                      >
+                        <X className="size-3.5" />
+                        <span>Cancel</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            )}
+              )
+            })()}
           </div>
 
           <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-t border-border-subtle bg-surface px-4 text-xs">
@@ -2126,14 +2425,14 @@ function RoadmapContent() {
             </div>
 
             {!(isGeneratedReady && inspectedNode) && (
-              <div className="mt-3 grid grid-cols-2 rounded-lg border border-[#C5DCEF] bg-[#E3F0FA] dark:border-[#292e42] dark:bg-[#16161e] p-1 gap-1">
+              <div className="mt-3 grid grid-cols-2 rounded-lg border border-[#C5DCEF] bg-[#E3F0FA] dark:border-[#292e42] dark:bg-[#131622] p-1 gap-1">
                 <button
                   type="button"
                   onClick={() => setRightSidebarTab("progress")}
-                  className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-bold transition-all cursor-pointer ${
+                  className={`flex items-center justify-center gap-1.5 rounded-md border py-1.5 text-xs font-semibold transition-all cursor-pointer ${
                     rightSidebarTab === "progress"
-                      ? "bg-[#FFFFFF] text-[#1D6FA5] shadow-sm border border-[#8EC5E8] dark:bg-[#7aa2f7] dark:text-[#16161e] dark:border-transparent"
-                      : "text-[#4B6B88] hover:text-[#0F2942] dark:text-[#565f89] dark:hover:text-[#c0caf5]"
+                      ? "bg-[#FFFFFF] text-[#1D6FA5] border-[#8EC5E8] shadow-xs dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/30"
+                      : "border-transparent text-[#4B6B88] hover:text-[#0F2942] dark:text-[#787c99] dark:hover:text-[#c0caf5]"
                   }`}
                 >
                   <BarChart2 className="size-3.5" />
@@ -2143,10 +2442,10 @@ function RoadmapContent() {
                 <button
                   type="button"
                   onClick={() => setRightSidebarTab("rag")}
-                  className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-bold transition-all cursor-pointer ${
+                  className={`flex items-center justify-center gap-1.5 rounded-md border py-1.5 text-xs font-semibold transition-all cursor-pointer ${
                     rightSidebarTab === "rag"
-                      ? "bg-[#FFFFFF] text-[#1D6FA5] shadow-sm border border-[#8EC5E8] dark:bg-[#bb9af7] dark:text-[#16161e] dark:border-transparent"
-                      : "text-[#4B6B88] hover:text-[#0F2942] dark:text-[#565f89] dark:hover:text-[#c0caf5]"
+                      ? "bg-[#FFFFFF] text-[#6D28D9] border-[#C4B5FD] shadow-xs dark:bg-purple-500/15 dark:text-purple-300 dark:border-purple-500/30"
+                      : "border-transparent text-[#4B6B88] hover:text-[#0F2942] dark:text-[#787c99] dark:hover:text-[#c0caf5]"
                   }`}
                 >
                   <Database className="size-3.5" />
@@ -2182,50 +2481,60 @@ function RoadmapContent() {
           ) : (
             <>
               {rightSidebarTab === "progress" && (
-            <div className="flex flex-1 flex-col min-h-0 px-4 py-3 overflow-hidden bg-[#F8FBFE] dark:bg-transparent">
-              <div className="shrink-0 mb-3 rounded-xl border border-[#C5DCEF] bg-[#FFFFFF] dark:border-[#292e42] dark:bg-[#16161e]/60 p-3">
+            <div className="flex flex-1 flex-col min-h-0 px-4 py-3.5 overflow-hidden bg-[#F8FBFE] dark:bg-transparent">
+              <div className="shrink-0 mb-3.5 rounded-xl border border-[#C5DCEF] bg-[#FFFFFF] dark:border-[#292e42] dark:bg-[#141724] p-3.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold text-[#4B6B88] dark:text-[#565f89] uppercase tracking-wider">
+                  <span className="font-mono text-[10.5px] font-bold text-[#4B6B88] dark:text-[#787c99] uppercase tracking-wider">
                     Tree Mastery
                   </span>
                   <span className="font-mono text-base font-extrabold text-[#1D6FA5] dark:text-[#7aa2f7] tabular-nums">
                     {completionPercent}%
                   </span>
                 </div>
-                <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[#E3F0FA] dark:bg-[#16161e] border border-[#C5DCEF] dark:border-[#292e42]">
+                <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[#E3F0FA] dark:bg-[#0f121d] border border-[#C5DCEF] dark:border-[#292e42]">
                   <div
                     className="h-full rounded-full bg-[#1D6FA5] dark:bg-[#7aa2f7] transition-all duration-500"
                     style={{ width: `${completionPercent}%` }}
                   />
                 </div>
-                <div className="mt-2 flex items-center justify-between text-[11px] text-[#4B6B88] dark:text-[#565f89]">
-                  <span>{activeGroup?.name || "No active course"}</span>
-                  <span className="font-mono font-bold text-[#0F2942] dark:text-white tabular-nums">
-                    {unlockedCount}/{totalCount} Unlocked
+                <div className="mt-2.5 flex items-center justify-between gap-2 font-mono text-[10.5px] text-[#4B6B88] dark:text-[#9aa5ce]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="size-2 rounded-full bg-emerald-400" />
+                    <span className="tabular-nums">{completedNodes.length} Completed</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="size-2 rounded-full bg-[#60a5fa]" />
+                    <span className="tabular-nums">{inProgressNodes.length} Active</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="size-2 rounded-full bg-[#565f89]" />
+                    <span className="tabular-nums">
+                      {Math.max(0, totalCount - completedNodes.length - inProgressNodes.length)} Locked
+                    </span>
                   </span>
                 </div>
               </div>
 
               <div className="shrink-0 mb-2.5 flex items-center justify-between gap-1">
-                <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#4B6B88] dark:text-[#565f89]">
+                <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#4B6B88] dark:text-[#787c99]">
                   Nodes
                 </span>
-                <div className="flex items-center gap-1 bg-[#E3F0FA] dark:bg-[#16161e] p-0.5 rounded-lg border border-[#C5DCEF] dark:border-[#292e42]">
+                <div className="flex items-center gap-0.5 bg-[#E3F0FA] dark:bg-[#131622] p-0.5 rounded-lg border border-[#C5DCEF] dark:border-[#292e42]">
                   {(
                     [
+                      { key: "all", label: `All (${mergedActiveNodes.length})` },
                       { key: "in_progress", label: `Active (${inProgressNodes.length})` },
                       { key: "completed", label: `Done (${completedNodes.length})` },
-                      { key: "all", label: `All (${mergedActiveNodes.length})` },
                     ] as const
                   ).map((item) => (
                     <button
                       key={item.key}
                       type="button"
                       onClick={() => setNodeFilter(item.key)}
-                      className={`px-2 py-0.5 text-[10px] font-bold rounded font-mono transition-colors cursor-pointer ${
+                      className={`px-2 py-0.5 text-[10px] font-semibold rounded-md border font-mono transition-colors cursor-pointer ${
                         nodeFilter === item.key
-                          ? "bg-[#FFFFFF] text-[#1D6FA5] border border-[#8EC5E8] dark:bg-[#7aa2f7] dark:text-[#16161e] dark:border-transparent"
-                          : "text-[#4B6B88] hover:text-[#0F2942] dark:text-[#565f89] dark:hover:text-[#c0caf5]"
+                          ? "bg-[#FFFFFF] text-[#1D6FA5] border-[#8EC5E8] dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/30"
+                          : "border-transparent text-[#4B6B88] hover:text-[#0F2942] dark:text-[#787c99] dark:hover:text-[#c0caf5]"
                       }`}
                     >
                       {item.label}
@@ -2240,6 +2549,16 @@ function RoadmapContent() {
                     const isSelected = node.id === selectedResumeNodeId
                     const isCompleted = node.status === "completed"
                     const isCurrent = node.status === "current"
+                    const isLocked = !isCompleted && !isCurrent
+                    const normalizedDiff = resolveNodeDifficulty(node)
+                    const diffLabel =
+                      normalizedDiff === "beginner"
+                        ? "Beginner"
+                        : normalizedDiff === "intermediate"
+                        ? "Intermediate"
+                        : normalizedDiff === "advanced"
+                        ? "Advanced"
+                        : null
                     return (
                       <div
                         key={node.id}
@@ -2249,18 +2568,22 @@ function RoadmapContent() {
                         }}
                         className={`group flex items-center justify-between rounded-xl p-3 transition-all cursor-pointer border ${
                           isSelected
-                            ? "border-[#1D6FA5] bg-[#D8EEFA] dark:border-[#7aa2f7] dark:bg-[#24283b]"
-                            : "border-[#C5DCEF] bg-[#FFFFFF] hover:border-[#1D6FA5]/50 dark:border-[#292e42] dark:bg-[#16161e]/80 dark:hover:border-[#3b4261]"
+                            ? "border-[#1D6FA5] bg-[#D8EEFA]/80 dark:border-blue-500/50 dark:bg-[#1e2438]"
+                            : isCurrent
+                            ? "border-[#8EC5E8] bg-[#FFFFFF] hover:border-[#1D6FA5] dark:border-blue-500/30 dark:bg-[#161a29] dark:hover:border-blue-400/50"
+                            : isLocked
+                            ? "border-[#C5DCEF]/80 bg-[#FFFFFF]/80 opacity-70 hover:opacity-95 dark:border-[#24283b] dark:bg-[#141724]/70 dark:hover:border-[#3b4261]"
+                            : "border-[#C5DCEF] bg-[#FFFFFF] hover:border-[#1D6FA5]/50 dark:border-[#292e42] dark:bg-[#141724] dark:hover:border-[#3b4261]"
                         }`}
                       >
                         <div className="flex min-w-0 items-center gap-3">
                           <div
                             className={`flex size-8 shrink-0 items-center justify-center rounded-lg font-mono text-xs font-extrabold ${
                               isCompleted
-                                ? "bg-[#DCFCE7] text-[#15803D] border border-[#86EFAC] dark:bg-emerald-500/20 dark:text-emerald-400 dark:border-emerald-500/40"
+                                ? "bg-[#DCFCE7] text-[#15803D] border border-[#86EFAC] dark:bg-emerald-500/15 dark:text-emerald-400 dark:border-emerald-500/35"
                                 : isCurrent
-                                ? "bg-[#D8EEFA] text-[#0F4C75] border border-[#8EC5E8] dark:bg-[#60a5fa]/20 dark:text-[#60a5fa] dark:border-[#60a5fa]/40"
-                                : "bg-[#F1F5F9] text-[#6B8DAA] border border-[#C5DCEF] dark:bg-[#24283b] dark:text-[#565f89] dark:border-[#292e42]"
+                                ? "bg-[#D8EEFA] text-[#0F4C75] border border-[#8EC5E8] dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/35"
+                                : "bg-[#F1F5F9] text-[#6B8DAA] border border-[#C5DCEF] dark:bg-[#1c2030] dark:text-[#565f89] dark:border-[#292e42]"
                             }`}
                           >
                             {node.shortCode || "01"}
@@ -2269,16 +2592,27 @@ function RoadmapContent() {
                             <h4 className="text-xs font-bold leading-snug line-clamp-1 text-[#0F2942] dark:text-[#c0caf5]">
                               {node.label}
                             </h4>
-                            <div className="mt-1 flex items-center gap-2 text-[10.5px] font-mono text-[#6B8DAA] dark:text-[#565f89]">
-                              <span>{node.target_complexity || node.complexity || "O(N)"}</span>
-                              <span>•</span>
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-[#6B8DAA] dark:text-[#787c99]">
+                              {diffLabel && (
+                                <span
+                                  className={`rounded px-1.5 py-0.5 text-[9.5px] font-semibold border ${
+                                    normalizedDiff === "beginner"
+                                      ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300"
+                                      : normalizedDiff === "intermediate"
+                                      ? "border-blue-500/25 bg-blue-500/10 text-blue-600 dark:text-blue-300"
+                                      : "border-purple-500/25 bg-purple-500/10 text-purple-600 dark:text-purple-300"
+                                  }`}
+                                >
+                                  {diffLabel}
+                                </span>
+                              )}
                               <span>
                                 {node.totalTasks > 0
                                   ? `${node.completedTasks}/${node.totalTasks} Tasks`
                                   : node.isPrefetching
                                   ? "Preparing..."
                                   : node.status === "locked"
-                                  ? "—"
+                                  ? "Locked"
                                   : "Ready"}
                               </span>
                             </div>
@@ -2289,7 +2623,7 @@ function RoadmapContent() {
                           {isCompleted ? (
                             <CheckCircle2 className="size-4 text-[#15803D] dark:text-emerald-400" />
                           ) : isCurrent ? (
-                            <div className="size-3.5 rounded-full border-2 border-[#1D6FA5] dark:border-[#60a5fa]" />
+                            <ArrowRight className="size-3.5 text-[#1D6FA5] dark:text-blue-400 transition-transform group-hover:translate-x-0.5" />
                           ) : (
                             <Lock className="size-3.5 text-[#6B8DAA] dark:text-[#565f89]" />
                           )}
@@ -2299,7 +2633,7 @@ function RoadmapContent() {
                   })
                 ) : (
                   <div className="flex flex-col items-center justify-center py-8 text-center text-xs text-[#6B8DAA] dark:text-[#565f89]">
-                    <p>No roadmap generated for this group yet.</p>
+                    <p>No nodes match this filter.</p>
                   </div>
                 )}
               </div>
@@ -2319,6 +2653,9 @@ function RoadmapContent() {
               onUpdateFilePins={handleUpdateFilePins}
               onDeleteFile={handleDeleteFile}
               onRetryFile={handleRetryFile}
+              retryingFileIds={retryingFileIds}
+              onSyncRoadmap={handleSyncRoadmap}
+              isSyncingRoadmap={isSyncingRoadmap}
             />
           )}
 

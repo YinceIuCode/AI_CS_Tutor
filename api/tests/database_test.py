@@ -1125,3 +1125,73 @@ def test_clone_roadmap_to_group_and_grounding_helpers():
     )
     assert meta is not None
     assert meta["source_syllabus_hash"] == "sha256-dsa"
+
+
+def test_upsert_document_chunks_splits_75_chunks_into_30_30_15_batches():
+    batch_sizes: list[int] = []
+
+    class _FakeExec:
+        def __init__(self, rows):
+            self.data = rows
+
+    class _FakeTable:
+        def upsert(self, payloads, on_conflict=None):
+            batch_sizes.append(len(payloads))
+            self._rows = payloads
+            return self
+
+        def execute(self):
+            return _FakeExec(self._rows)
+
+    class _FakeClient:
+        def table(self, name):
+            assert name == "document_chunks"
+            return _FakeTable()
+
+    db = DatabaseService(client=_FakeClient())
+    chunks = [
+        {
+            "file_hash": "sha256-doc",
+            "chunk_index": i,
+            "content": f"Chunk content {i}",
+            "content_length": 15,
+            "embedding": [0.1, 0.2, 0.3],
+        }
+        for i in range(75)
+    ]
+
+    saved = db.upsert_document_chunks(chunks)
+    assert len(saved) == 75
+    assert batch_sizes == [30, 30, 15]
+
+
+def test_execute_query_retries_on_transient_remote_protocol_error(monkeypatch):
+    import httpx
+    from services.database import base as db_base
+
+    sleep_delays: list[float] = []
+    monkeypatch.setattr(db_base.time, "sleep", lambda d: sleep_delays.append(d))
+
+    attempts = {"count": 0}
+
+    class _FakeQuery:
+        def execute(self):
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise httpx.RemoteProtocolError("Server disconnected")
+            return SimpleNamespace(data=[{"id": "ok-1"}])
+
+    class _FakeClient:
+        def table(self, name):
+            return self
+
+        def select(self, cols):
+            return _FakeQuery()
+
+    db = DatabaseService(client=_FakeClient())
+    rows = db._execute_query("test_retry_op", lambda client: client.table("users").select("*"))
+
+    assert attempts["count"] == 2
+    assert sleep_delays == [0.5]
+    assert rows == [{"id": "ok-1"}]
+

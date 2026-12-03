@@ -24,6 +24,9 @@ interface DashboardModuleProps {
   usersCount: number
   documentsCount: number
   nodesCount: number
+  tasksCount?: number
+  chunksCount?: number
+  uniqueHashesCount?: number
   studentsList: any[]
   selectedStudentId: string
   onSelectStudentId: (id: string) => void
@@ -38,6 +41,9 @@ export function DashboardModule({
   usersCount,
   documentsCount,
   nodesCount,
+  tasksCount = 0,
+  chunksCount = 0,
+  uniqueHashesCount = 0,
   studentsList,
   selectedStudentId,
   onSelectStudentId,
@@ -88,67 +94,74 @@ export function DashboardModule({
           </div>
           <div className="mt-3 flex items-baseline gap-2">
             <span className="text-2xl font-bold text-slate-100 font-mono">
-              {usersCount ? usersCount.toLocaleString() : "1,428"}
+              {usersCount.toLocaleString()}
             </span>
-            <span className="text-[11px] font-semibold text-emerald-400 flex items-center gap-0.5">
-              <TrendingUp className="size-3" />
-              +12.4%
+            <span className="text-[11px] font-semibold text-emerald-400">
+              Supabase Live
             </span>
           </div>
-          <p className="text-[11px] text-slate-500 mt-1">Across 3 active cohorts</p>
+          <p className="text-[11px] text-slate-500 mt-1">Registered &amp; staff accounts</p>
           <div className="absolute inset-x-0 bottom-0 h-0.5 bg-gradient-to-r from-blue-500 to-transparent opacity-0 group-hover:opacity-100 transition-opacity" />
         </div>
 
         {/* KPI 2 */}
         <div className="rounded-xl border border-[#1e2433] bg-[#121520] p-4 shadow-sm relative overflow-hidden group hover:border-[#2d374d] transition-all">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-400">Active Syllabi & Nodes</span>
+            <span className="text-xs font-medium text-slate-400">Knowledge &amp; Skill Tree</span>
             <div className="size-8 rounded-lg bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-400">
               <BookOpen className="size-4" />
             </div>
           </div>
           <div className="mt-3 flex items-baseline gap-2">
             <span className="text-2xl font-bold text-slate-100 font-mono">
-              {documentsCount || 2} Docs / {nodesCount || 15} Nodes
+              {documentsCount} Docs / {nodesCount} Nodes
             </span>
-            <span className="text-[11px] font-semibold text-purple-400">CS101 & CS102</span>
           </div>
-          <p className="text-[11px] text-slate-500 mt-1">45 theory, quiz & code tasks</p>
+          <p className="text-[11px] text-slate-500 mt-1">
+            {tasksCount.toLocaleString()} total tasks in database
+          </p>
           <div className="absolute inset-x-0 bottom-0 h-0.5 bg-gradient-to-r from-purple-500 to-transparent opacity-0 group-hover:opacity-100 transition-opacity" />
         </div>
 
         {/* KPI 3 */}
         <div className="rounded-xl border border-[#1e2433] bg-[#121520] p-4 shadow-sm relative overflow-hidden group hover:border-[#2d374d] transition-all">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-400">C++ First-Try Pass Rate</span>
+            <span className="text-xs font-medium text-slate-400">Indexed RAG Chunks</span>
             <div className="size-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
-              <Code2 className="size-4" />
+              <Database className="size-4" />
             </div>
           </div>
           <div className="mt-3 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-slate-100 font-mono">78.6%</span>
-            <span className="text-[11px] font-semibold text-emerald-400 flex items-center gap-0.5">
-              <TrendingUp className="size-3" />
-              +5.2%
+            <span className="text-2xl font-bold text-slate-100 font-mono">
+              {chunksCount.toLocaleString()}
+            </span>
+            <span className="text-[11px] font-semibold text-emerald-400">
+              bge-m3
             </span>
           </div>
-          <p className="text-[11px] text-slate-500 mt-1">Sandbox timeout rate &lt; 1.2%</p>
+          <p className="text-[11px] text-slate-500 mt-1">
+            {uniqueHashesCount.toLocaleString()} unique content hashes
+          </p>
           <div className="absolute inset-x-0 bottom-0 h-0.5 bg-gradient-to-r from-emerald-500 to-transparent opacity-0 group-hover:opacity-100 transition-opacity" />
         </div>
 
         {/* KPI 4 */}
         <div className="rounded-xl border border-[#1e2433] bg-[#121520] p-4 shadow-sm relative overflow-hidden group hover:border-[#2d374d] transition-all">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-400">Socratic AI Hints Served</span>
+            <span className="text-xs font-medium text-slate-400">Curriculum Tasks</span>
             <div className="size-8 rounded-lg bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center text-cyan-400">
               <Sparkles className="size-4" />
             </div>
           </div>
           <div className="mt-3 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-slate-100 font-mono">342</span>
-            <span className="text-[11px] font-semibold text-cyan-400">1.8 / problem</span>
+            <span className="text-2xl font-bold text-slate-100 font-mono">
+              {tasksCount.toLocaleString()}
+            </span>
+            <span className="text-[11px] font-semibold text-cyan-400">
+              Progressive
+            </span>
           </div>
-          <p className="text-[11px] text-slate-500 mt-1">Zero-Spoiler guardrail active</p>
+          <p className="text-[11px] text-slate-500 mt-1">Theory, Quiz &amp; optional Coding</p>
           <div className="absolute inset-x-0 bottom-0 h-0.5 bg-gradient-to-r from-cyan-500 to-transparent opacity-0 group-hover:opacity-100 transition-opacity" />
         </div>
       </div>

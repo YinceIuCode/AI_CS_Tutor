@@ -1,26 +1,124 @@
+import asyncio
 import hashlib
 import logging
+import os
 import re
 import threading
-from typing import Any
+import time
+import weakref
+from typing import Any, Literal
 
 import httpx
 
-from modules.common.config import EMBEDDING_MODEL, EMBEDDING_NUM_GPU, LLM_BASE_URL
+from modules.common.config import (
+    EMBEDDING_API_KEY,
+    EMBEDDING_BASE_URL,
+    EMBEDDING_BATCH_SIZE,
+    EMBEDDING_DIMENSIONS,
+    EMBEDDING_MODEL,
+    EMBEDDING_NUM_GPU,
+    LLM_BASE_URL,
+    is_local_ollama,
+)
 from services.database import DatabaseService
+from services.database.chunks import sanitize_postgres_text, validate_embedding_vector
 
 logger = logging.getLogger(__name__)
 
 CHUNK_TARGET_SIZE = 700
 CHUNK_OVERLAP = 100
-EMBED_BATCH_SIZE = 4
-UPSERT_BATCH_SIZE = 50
+EMBED_BATCH_SIZE = EMBEDDING_BATCH_SIZE
+UPSERT_BATCH_SIZE = 20
 OLLAMA_KEEP_ALIVE = "5s"
+MAX_CACHED_PDF_BYTES_ENTRIES = 16
+EMBED_MAX_RETRIES = 3
 
 _PROGRESS_LOCK = threading.Lock()
 _INGESTION_LOCK = threading.Lock()
+_SYNC_EMBED_SEMAPHORE = threading.Semaphore(2)
+_LOOP_EMBED_SEMAPHORES: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = (
+    weakref.WeakKeyDictionary()
+)
 _INGESTION_PROGRESS: dict[str, dict[str, Any]] = {}
 _DOCUMENT_TEXT_CACHE: dict[str, str] = {}
+_DOCUMENT_BYTES_CACHE: dict[str, bytes] = {}
+
+
+def _get_embed_async_semaphore() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    sem = _LOOP_EMBED_SEMAPHORES.get(loop)
+    if sem is None:
+        sem = asyncio.Semaphore(2)
+        _LOOP_EMBED_SEMAPHORES[loop] = sem
+    return sem
+
+
+def _get_embedding_runtime() -> dict[str, Any]:
+    base_url = (
+        os.getenv("EMBEDDING_BASE_URL", "").strip()
+        or os.getenv("OLLAMA_BASE_URL", "").strip()
+        or EMBEDDING_BASE_URL
+        or os.getenv("LLM_BASE_URL", "").strip()
+        or LLM_BASE_URL
+        or "http://localhost:11434/v1"
+    ).rstrip("/")
+    api_key = os.getenv("EMBEDDING_API_KEY", "").strip() or EMBEDDING_API_KEY or "ollama"
+    model = os.getenv("EMBEDDING_MODEL", "").strip() or EMBEDDING_MODEL or "bge-m3"
+    raw_dims = os.getenv("EMBEDDING_DIMENSIONS", "").strip()
+    dimensions = int(raw_dims) if raw_dims.isdigit() and int(raw_dims) > 0 else EMBEDDING_DIMENSIONS
+    raw_batch = (
+        os.getenv("EMBEDDING_BATCH_SIZE", "").strip()
+        or os.getenv("EMBED_BATCH_SIZE", "").strip()
+    )
+    batch_size = int(raw_batch) if raw_batch.isdigit() and int(raw_batch) > 0 else EMBEDDING_BATCH_SIZE
+    return {
+        "base_url": base_url,
+        "api_key": api_key,
+        "model": model,
+        "dimensions": dimensions,
+        "batch_size": max(1, batch_size),
+        "is_local": is_local_ollama(base_url),
+    }
+
+
+def _normalize_embeddings_url(base_url: str) -> str:
+    cleaned = base_url.rstrip("/")
+    if cleaned.lower().endswith("/embeddings"):
+        return cleaned
+    return f"{cleaned}/embeddings"
+
+
+def _parse_openai_embeddings(data: dict[str, Any], expected_count: int) -> list[list[float]]:
+    items = data.get("data")
+    if not isinstance(items, list) or len(items) != expected_count:
+        raise RuntimeError("OpenAI-compatible embedding endpoint returned unexpected item count.")
+    ordered = sorted(enumerate(items), key=lambda pair: pair[1].get("index", pair[0]))
+    vectors = [item.get("embedding") for _, item in ordered]
+    if not all(isinstance(v, list) and len(v) > 0 for v in vectors):
+        raise RuntimeError("OpenAI-compatible embedding endpoint returned empty vector.")
+    return vectors
+
+
+def cache_document_bytes(doc_id: str, file_bytes: bytes) -> None:
+    if not doc_id or not file_bytes:
+        return
+    with _PROGRESS_LOCK:
+        if len(_DOCUMENT_BYTES_CACHE) >= MAX_CACHED_PDF_BYTES_ENTRIES and doc_id not in _DOCUMENT_BYTES_CACHE:
+            oldest_key = next(iter(_DOCUMENT_BYTES_CACHE))
+            _DOCUMENT_BYTES_CACHE.pop(oldest_key, None)
+        _DOCUMENT_BYTES_CACHE[doc_id] = file_bytes
+
+
+def get_cached_document_bytes(doc_id: str) -> bytes | None:
+    if not doc_id:
+        return None
+    with _PROGRESS_LOCK:
+        return _DOCUMENT_BYTES_CACHE.get(doc_id)
+
+
+def clear_cached_document_bytes(doc_id: str) -> None:
+    with _PROGRESS_LOCK:
+        _DOCUMENT_BYTES_CACHE.pop(doc_id, None)
 
 
 def cache_document_text(file_hash: str, text: str) -> None:
@@ -68,8 +166,17 @@ def compute_file_hash(file_bytes: bytes) -> str:
     return hashlib.sha256(file_bytes).hexdigest()
 
 
+def normalize_chunk_text(text: str) -> str:
+    cleaned = sanitize_postgres_text(text or "")
+    return re.sub(r"\s+", " ", cleaned).strip().lower()
+
+
+def compute_content_hash(text: str) -> str:
+    return hashlib.sha256(normalize_chunk_text(text).encode("utf-8")).hexdigest()
+
+
 def _resolve_ollama_base_url() -> str:
-    base = (LLM_BASE_URL or "http://localhost:11434/v1").rstrip("/")
+    base = _get_embedding_runtime()["base_url"]
     if base.endswith("/v1"):
         return base[:-3]
     return base
@@ -81,6 +188,27 @@ def _build_ollama_options() -> dict[str, Any] | None:
     return None
 
 
+def unload_embedding_model(timeout: float = 15.0) -> None:
+    cfg = _get_embedding_runtime()
+    if not cfg["is_local"]:
+        return
+    ollama_base = _resolve_ollama_base_url()
+    model = cfg["model"]
+    try:
+        with httpx.Client(timeout=timeout) as client:
+            resp = client.post(
+                f"{ollama_base}/api/embed",
+                json={"model": model, "input": "", "keep_alive": 0},
+            )
+            if resp.status_code >= 400:
+                client.post(
+                    f"{ollama_base}/api/embeddings",
+                    json={"model": model, "prompt": "", "keep_alive": 0},
+                )
+    except Exception:
+        logger.warning("Failed to unload embedding model=%s from VRAM", model)
+
+
 def extract_pdf_pages(file_bytes: bytes) -> tuple[list[tuple[int, str]], int]:
     import fitz
 
@@ -88,7 +216,7 @@ def extract_pdf_pages(file_bytes: bytes) -> tuple[list[tuple[int, str]], int]:
     with fitz.open(stream=file_bytes, filetype="pdf") as doc:
         page_count = len(doc)
         for idx in range(page_count):
-            raw_text = doc[idx].get_text("text") or ""
+            raw_text = sanitize_postgres_text(doc[idx].get_text("text") or "")
             cleaned = re.sub(r"\s+", " ", raw_text).strip()
             if cleaned:
                 pages.append((idx + 1, cleaned))
@@ -105,7 +233,10 @@ def chunk_pages(
     chunk_index = 0
     step = max(1, chunk_size - overlap)
 
-    for page_number, text in pages:
+    for page_number, raw_text in pages:
+        text = sanitize_postgres_text(raw_text).strip()
+        if not text:
+            continue
         if len(text) <= chunk_size:
             chunks.append(
                 {
@@ -114,6 +245,7 @@ def chunk_pages(
                     "chunk_index": chunk_index,
                     "content": text,
                     "content_length": len(text),
+                    "content_hash": compute_content_hash(text),
                 }
             )
             chunk_index += 1
@@ -123,7 +255,7 @@ def chunk_pages(
         text_len = len(text)
         while start < text_len:
             end = min(start + chunk_size, text_len)
-            segment = text[start:end].strip()
+            segment = sanitize_postgres_text(text[start:end]).strip()
             if segment:
                 chunks.append(
                     {
@@ -132,6 +264,7 @@ def chunk_pages(
                         "chunk_index": chunk_index,
                         "content": segment,
                         "content_length": len(segment),
+                        "content_hash": compute_content_hash(segment),
                     }
                 )
                 chunk_index += 1
@@ -166,12 +299,124 @@ def _embed_single_fallback(
     return embedding
 
 
-def embed_batch(texts: list[str], timeout: float = 90.0) -> list[list[float]]:
+def _is_retryable_status(status_code: int) -> bool:
+    return status_code == 429 or status_code >= 500
+
+
+def _embed_batch_openai_sync(
+    texts: list[str],
+    cfg: dict[str, Any],
+    input_type: Literal["passage", "query"],
+    timeout: float,
+) -> list[list[float]]:
+    endpoint = _normalize_embeddings_url(cfg["base_url"])
+    headers = {
+        "Authorization": f"Bearer {cfg['api_key']}",
+        "Content-Type": "application/json",
+    }
+    payload: dict[str, Any] = {
+        "model": cfg["model"],
+        "input": texts,
+        "dimensions": cfg["dimensions"],
+        "input_type": input_type,
+        "truncate": "END",
+    }
+
+    last_exc: Exception | None = None
+    with _SYNC_EMBED_SEMAPHORE:
+        with httpx.Client(timeout=timeout) as client:
+            for attempt in range(EMBED_MAX_RETRIES):
+                try:
+                    resp = client.post(endpoint, headers=headers, json=payload)
+                    if _is_retryable_status(resp.status_code) and attempt < EMBED_MAX_RETRIES - 1:
+                        time.sleep(min(2**attempt, 8))
+                        continue
+                    resp.raise_for_status()
+                    return _parse_openai_embeddings(resp.json(), len(texts))
+                except httpx.HTTPStatusError as exc:
+                    last_exc = exc
+                    if _is_retryable_status(exc.response.status_code) and attempt < EMBED_MAX_RETRIES - 1:
+                        time.sleep(min(2**attempt, 8))
+                        continue
+                    raise
+                except httpx.TransportError as exc:
+                    last_exc = exc
+                    if attempt < EMBED_MAX_RETRIES - 1:
+                        time.sleep(min(2**attempt, 8))
+                        continue
+                    raise
+    if last_exc:
+        raise last_exc
+    raise RuntimeError("Embedding request failed.")
+
+
+async def aembed_batch(
+    texts: list[str],
+    timeout: float = 90.0,
+    input_type: Literal["passage", "query"] = "passage",
+) -> list[list[float]]:
     if not texts:
         return []
 
+    cfg = _get_embedding_runtime()
+    if cfg["is_local"]:
+        return await asyncio.to_thread(embed_batch, texts, timeout, input_type)
+
+    endpoint = _normalize_embeddings_url(cfg["base_url"])
+    headers = {
+        "Authorization": f"Bearer {cfg['api_key']}",
+        "Content-Type": "application/json",
+    }
+    payload: dict[str, Any] = {
+        "model": cfg["model"],
+        "input": texts,
+        "dimensions": cfg["dimensions"],
+        "input_type": input_type,
+        "truncate": "END",
+    }
+
+    last_exc: Exception | None = None
+    async with _get_embed_async_semaphore():
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            for attempt in range(EMBED_MAX_RETRIES):
+                try:
+                    resp = await client.post(endpoint, headers=headers, json=payload)
+                    if _is_retryable_status(resp.status_code) and attempt < EMBED_MAX_RETRIES - 1:
+                        await asyncio.sleep(min(2**attempt, 8))
+                        continue
+                    resp.raise_for_status()
+                    return _parse_openai_embeddings(resp.json(), len(texts))
+                except httpx.HTTPStatusError as exc:
+                    last_exc = exc
+                    if _is_retryable_status(exc.response.status_code) and attempt < EMBED_MAX_RETRIES - 1:
+                        await asyncio.sleep(min(2**attempt, 8))
+                        continue
+                    raise
+                except httpx.TransportError as exc:
+                    last_exc = exc
+                    if attempt < EMBED_MAX_RETRIES - 1:
+                        await asyncio.sleep(min(2**attempt, 8))
+                        continue
+                    raise
+    if last_exc:
+        raise last_exc
+    raise RuntimeError("Async embedding request failed.")
+
+
+def embed_batch(
+    texts: list[str],
+    timeout: float = 90.0,
+    input_type: Literal["passage", "query"] = "passage",
+) -> list[list[float]]:
+    if not texts:
+        return []
+
+    cfg = _get_embedding_runtime()
+    if not cfg["is_local"]:
+        return _embed_batch_openai_sync(texts, cfg, input_type=input_type, timeout=timeout)
+
     ollama_base = _resolve_ollama_base_url()
-    model = EMBEDDING_MODEL or "bge-m3"
+    model = cfg["model"]
     options = _build_ollama_options()
 
     payload: dict[str, Any] = {
@@ -204,7 +449,7 @@ def embed_batch(texts: list[str], timeout: float = 90.0) -> list[list[float]]:
 
 
 def embed_text_cpu(text: str, timeout: float = 60.0) -> list[float]:
-    vectors = embed_batch([text], timeout=timeout)
+    vectors = embed_batch([text], timeout=timeout, input_type="query")
     return vectors[0]
 
 
@@ -214,10 +459,14 @@ def process_uploaded_pdf_background(
     file_hash: str,
     role: str,
     group_id: str | None = None,
+    force_reindex: bool = False,
+    file_name: str | None = None,
 ) -> None:
+    cache_document_bytes(doc_id, file_bytes)
     set_ingestion_progress(doc_id, stage="queued", processed_chunks=0, total_chunks=0)
     with _INGESTION_LOCK:
         set_ingestion_progress(doc_id, stage="extracting", processed_chunks=0, total_chunks=0)
+        did_call_ollama = False
         try:
             pages, page_count = extract_pdf_pages(file_bytes)
             full_text = "\n".join(f"(Page {p}) {txt}" for p, txt in pages)
@@ -233,52 +482,96 @@ def process_uploaded_pdf_background(
                         "chunks_count": 0,
                     },
                 )
+                clear_cached_document_bytes(doc_id)
                 set_ingestion_progress(doc_id, stage="done", processed_chunks=0, total_chunks=0)
                 return
 
-            cached_count = DatabaseService.has_chunks_for_hash(file_hash)
-            if cached_count > 0:
-                DatabaseService.update_document(
-                    doc_id,
-                    {
-                        "status": "cached",
-                        "page_count": page_count,
-                        "chunks_count": cached_count,
-                    },
-                )
-                set_ingestion_progress(
-                    doc_id,
-                    stage="done",
-                    processed_chunks=cached_count,
-                    total_chunks=cached_count,
-                )
-                if group_id:
-                    from services.rag.roadmap_pipeline import refresh_ungrounded_nodes_for_group
+            if force_reindex:
+                try:
+                    DatabaseService.delete_chunks_by_file_hash(file_hash)
+                except Exception:
+                    logger.warning("Failed to clear partial chunks for hash=%s", file_hash)
+            else:
+                cached_count = DatabaseService.has_chunks_for_hash(file_hash)
+                if cached_count > 0:
+                    DatabaseService.update_document(
+                        doc_id,
+                        {
+                            "status": "cached",
+                            "page_count": page_count,
+                            "chunks_count": cached_count,
+                        },
+                    )
+                    clear_cached_document_bytes(doc_id)
+                    set_ingestion_progress(
+                        doc_id,
+                        stage="done",
+                        processed_chunks=cached_count,
+                        total_chunks=cached_count,
+                    )
+                    if group_id:
+                        from services.rag.roadmap_pipeline import refresh_ungrounded_nodes_for_group
 
-                    refresh_ungrounded_nodes_for_group(group_id)
-                return
+                        refresh_ungrounded_nodes_for_group(group_id)
+                    return
 
             chunks = chunk_pages(pages, file_hash=file_hash)
             total_chunks = len(chunks)
+            for chunk in chunks:
+                if not chunk.get("content_hash"):
+                    chunk["content_hash"] = compute_content_hash(chunk["content"])
+
+            unique_hashes = list(
+                dict.fromkeys(c["content_hash"] for c in chunks if c.get("content_hash"))
+            )
+            cached_vectors = DatabaseService.get_embeddings_by_content_hashes(unique_hashes)
+
+            resolved_vectors: dict[int, list[float]] = {}
+            miss_indices: list[int] = []
+            expected_dim: int | None = None
+
+            for idx, chunk in enumerate(chunks):
+                existing_vec = cached_vectors.get(chunk["content_hash"])
+                if existing_vec is not None:
+                    validated = validate_embedding_vector(existing_vec, expected_dim=expected_dim)
+                    expected_dim = len(validated)
+                    resolved_vectors[idx] = validated
+                else:
+                    miss_indices.append(idx)
+
+            reused_count = len(resolved_vectors)
+            embedded_count = 0
             set_ingestion_progress(
                 doc_id,
                 stage="embedding",
-                processed_chunks=0,
+                processed_chunks=reused_count,
                 total_chunks=total_chunks,
             )
 
-            embedded_rows: list[dict[str, Any]] = []
-            for start in range(0, total_chunks, EMBED_BATCH_SIZE):
-                batch_chunks = chunks[start : start + EMBED_BATCH_SIZE]
-                vectors = embed_batch([c["content"] for c in batch_chunks])
-                for chunk, vector in zip(batch_chunks, vectors):
-                    embedded_rows.append({**chunk, "embedding": vector})
+            embed_cfg = _get_embedding_runtime()
+            batch_size = embed_cfg["batch_size"]
+            for start in range(0, len(miss_indices), batch_size):
+                batch_indices = miss_indices[start : start + batch_size]
+                batch_texts = [chunks[i]["content"] for i in batch_indices]
+                did_call_ollama = embed_cfg["is_local"]
+                vectors = embed_batch(batch_texts)
+                for idx, vector in zip(batch_indices, vectors):
+                    validated = validate_embedding_vector(vector, expected_dim=expected_dim)
+                    expected_dim = len(validated)
+                    resolved_vectors[idx] = validated
+                    embedded_count += 1
                 set_ingestion_progress(
                     doc_id,
                     stage="embedding",
-                    processed_chunks=len(embedded_rows),
+                    processed_chunks=reused_count + embedded_count,
                     total_chunks=total_chunks,
                 )
+
+            embedded_rows = [
+                {**chunk, "embedding": resolved_vectors[idx]}
+                for idx, chunk in enumerate(chunks)
+                if idx in resolved_vectors
+            ]
 
             set_ingestion_progress(
                 doc_id,
@@ -299,6 +592,14 @@ def process_uploaded_pdf_background(
                     "chunks_count": len(embedded_rows),
                 },
             )
+            clear_cached_document_bytes(doc_id)
+            logger.info(
+                "[Ingestion] file=%s total=%d reused=%d embedded=%d",
+                file_name or doc_id,
+                total_chunks,
+                reused_count,
+                embedded_count,
+            )
             set_ingestion_progress(
                 doc_id,
                 stage="done",
@@ -311,15 +612,18 @@ def process_uploaded_pdf_background(
                 refresh_ungrounded_nodes_for_group(group_id)
         except Exception as exc:
             logger.exception("PDF background ingestion failed for doc_id=%s", doc_id)
-            short_error = str(exc).strip()[:160] or "Embedding failed"
+            error_detail = sanitize_postgres_text(str(exc)).strip()[:800] or "Embedding failed"
             set_ingestion_progress(
                 doc_id,
                 stage="error",
                 processed_chunks=0,
                 total_chunks=0,
-                error_message=short_error,
+                error_message=error_detail,
             )
             try:
                 DatabaseService.update_document(doc_id, {"status": "error"})
             except Exception:
                 logger.exception("Failed to mark doc_id=%s as error", doc_id)
+        finally:
+            if did_call_ollama:
+                unload_embedding_model()

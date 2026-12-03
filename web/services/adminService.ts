@@ -17,7 +17,9 @@ const ADMIN_ID_SET = new Set<string>(DEMO_ADMIN_IDS)
 
 export const SUPPORTED_TABLES = [
   "users",
+  "course_groups",
   "knowledge_documents",
+  "document_chunks",
   "roadmap_nodes",
   "tasks",
   "user_progress",
@@ -25,6 +27,40 @@ export const SUPPORTED_TABLES = [
 ] as const
 
 export type SupportedTableName = (typeof SUPPORTED_TABLES)[number]
+
+export interface AdminAiStatusResponse {
+  models: {
+    embedding_model: string
+    embedding_provider?: string
+    embedding_dimensions?: number
+    embedding_batch_size?: number
+    embedding_num_gpu: number | null
+    fast_llm_model: string
+    fast_llm_provider?: string
+    strong_llm_model: string
+    strong_llm_provider?: string
+    use_external_llm: boolean
+    external_fallback_to_ollama: boolean
+  }
+  stats: {
+    documents_count: number
+    chunks_count: number
+    unique_content_hashes: number
+    dedup_saved_chunks: number
+  }
+  checkedAt: string
+}
+
+export interface AdminKnowledgeStatus {
+  id: string
+  status: string
+  chunks_count: number
+  page_count: number
+  stage: "queued" | "extracting" | "embedding" | "saving" | "done" | "error"
+  processed_chunks: number
+  total_chunks: number
+  error_message: string | null
+}
 
 function isValidUuid(val: unknown): val is string {
   return typeof val === "string" && UUID_REGEX.test(val)
@@ -101,6 +137,41 @@ export async function seedOopSyllabusToSupabase(): Promise<{ success: boolean; e
   }
 }
 
+export async function fetchAdminAiStatus(): Promise<AdminAiStatusResponse> {
+  const res = await apiClient.get<any>("/api/admin/ai-status")
+  return (res?.data || res) as AdminAiStatusResponse
+}
+
+export async function uploadAdminCorePdf(
+  file: File,
+  options: { role: "lecture" | "syllabus"; courseTag?: string }
+): Promise<any> {
+  const formData = new FormData()
+  formData.append("file", file)
+  formData.append("role", options.role)
+  if (options.courseTag && options.courseTag.trim()) {
+    formData.append("course_tag", options.courseTag.trim())
+  }
+  const res = await apiClient.upload<any>("/api/admin/knowledge/upload", formData)
+  return res?.document || res?.data?.document || res
+}
+
+export async function fetchAdminKnowledgeStatus(docId: string): Promise<AdminKnowledgeStatus> {
+  const res = await apiClient.get<any>(
+    `/api/admin/knowledge/status/${encodeURIComponent(docId)}`
+  )
+  return (res?.data || res) as AdminKnowledgeStatus
+}
+
+export async function deleteAdminCoreKnowledge(docId: string): Promise<{ deleted: boolean; chunksDeleted?: boolean }> {
+  const res = await apiClient.delete<any>(
+    `/api/admin/knowledge/${encodeURIComponent(docId)}`
+  )
+  const currentRows = getCachedTableData("knowledge_documents")
+  setCachedTableData("knowledge_documents", currentRows.filter((r) => r.id !== docId))
+  return (res?.data || res || { deleted: true }) as { deleted: boolean; chunksDeleted?: boolean }
+}
+
 export async function fetchTableData(
   tableName: string
 ): Promise<{ data: any[]; source: "supabase" | "cache" }> {
@@ -109,13 +180,10 @@ export async function fetchTableData(
   }
 
   try {
-    const endpoint =
-      tableName === "knowledge_documents"
-        ? "/api/documents"
-        : `/api/admin/tables/${encodeURIComponent(tableName)}`
+    const endpoint = `/api/admin/tables/${encodeURIComponent(tableName)}`
     const payload = await apiClient.get<any>(endpoint, { unwrapEnvelope: false })
-    const rows = tableName === "knowledge_documents" ? payload?.documents : payload?.data
-    if (Array.isArray(rows) && rows.length > 0) {
+    const rows = payload?.data
+    if (Array.isArray(rows)) {
       let uniqueRows = Array.from(new Map(rows.map((item: any) => [item.id, item])).values())
       if (tableName === "user_progress") {
         uniqueRows = filterNonAdminProgressRows(uniqueRows)
@@ -123,7 +191,11 @@ export async function fetchTableData(
       setCachedTableData(tableName, uniqueRows)
       return { data: uniqueRows, source: "supabase" }
     }
-  } catch {}
+  } catch (err: any) {
+    if (err?.status === 401 || err?.status === 403) {
+      throw err
+    }
+  }
 
   const cached = getCachedTableData(tableName)
   let uniqueCached = Array.from(new Map(cached.map((item: any) => [item.id, item])).values())
@@ -179,14 +251,7 @@ export async function saveRecord(tableName: string, record: Record<string, any>)
     finalRecord.hints_remaining = { default: finalRecord.hints_remaining }
   }
 
-  let supabaseSuccess = false
-
-  try {
-    await apiClient.post(`/api/admin/tables/${encodeURIComponent(tableName)}`, finalRecord)
-    supabaseSuccess = true
-  } catch (e: any) {
-    console.warn(`[AdminService] Backend ${tableName} write failed, updating cache:`, e?.message)
-  }
+  await apiClient.post(`/api/admin/tables/${encodeURIComponent(tableName)}`, finalRecord)
 
   const currentRows = getCachedTableData(tableName)
   let updatedRows: any[]
@@ -204,7 +269,7 @@ export async function saveRecord(tableName: string, record: Record<string, any>)
     syncCurriculumOverride(tableName, finalRecord)
   }
 
-  return { success: true, record: finalRecord, syncedSupabase: supabaseSuccess }
+  return { success: true, record: finalRecord, syncedSupabase: true }
 }
 
 export async function deleteRecord(tableName: string, id: string) {
@@ -212,13 +277,9 @@ export async function deleteRecord(tableName: string, id: string) {
     throw new Error(`Unsupported table: ${tableName}`)
   }
 
-  try {
-    await apiClient.delete(
-      `/api/admin/tables/${encodeURIComponent(tableName)}/${encodeURIComponent(id)}`
-    )
-  } catch (e: any) {
-    console.warn(`[AdminService] Backend delete error:`, e?.message)
-  }
+  await apiClient.delete(
+    `/api/admin/tables/${encodeURIComponent(tableName)}/${encodeURIComponent(id)}`
+  )
 
   const currentRows = getCachedTableData(tableName)
   setCachedTableData(tableName, currentRows.filter((r) => r.id !== id))
@@ -260,7 +321,11 @@ export async function toggleUserNodeStatus(
   }
 
   const completedMap: Record<string, boolean> = { ...(prog.completed_tasks || {}) }
-  const tasks = [`${nodeId}-task-1`, `${nodeId}-task-2`, `${nodeId}-task-3`]
+  const nodeTaskIds = getCachedTableData("tasks")
+    .filter((t) => String(t.node_id) === String(nodeId))
+    .sort((a, b) => Number(a.sequence_order || 0) - Number(b.sequence_order || 0))
+    .map((t) => String(t.id))
+  const tasks = nodeTaskIds.length > 0 ? nodeTaskIds : [`${nodeId}-task-1`, `${nodeId}-task-2`]
 
   if (currentStatus === "completed") {
     tasks.forEach((t) => delete completedMap[t])
@@ -269,9 +334,8 @@ export async function toggleUserNodeStatus(
       completedMap[t] = true
     })
   } else {
-    completedMap[tasks[0]] = true
-    delete completedMap[tasks[1]]
-    delete completedMap[tasks[2]]
+    if (tasks[0]) completedMap[tasks[0]] = true
+    tasks.slice(1).forEach((t) => delete completedMap[t])
   }
 
   const updatedProg = {

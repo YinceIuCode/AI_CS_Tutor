@@ -1,3 +1,5 @@
+import asyncio
+import json
 import logging
 import queue
 import random
@@ -6,7 +8,7 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
-from services.ai.llm_client import call_llm_json, parse_llm_json
+from services.ai.llm_client import ModelRoute, acall_llm_json, call_llm_json, parse_llm_json
 from services.database import DatabaseService
 from services.database.groups import build_group_scoped_id
 from services.rag.ingestion import (
@@ -232,6 +234,7 @@ def _call_ollama_json(
     temperature: float = 0.25,
     timeout: float = 90.0,
     on_progress: Callable[[int], None] | None = None,
+    route: ModelRoute = "auto",
 ) -> dict[str, Any]:
     return call_llm_json(
         system_prompt=system_prompt,
@@ -239,6 +242,7 @@ def _call_ollama_json(
         temperature=temperature,
         timeout=timeout,
         on_progress=on_progress,
+        route=route,
     )
 
 
@@ -616,6 +620,13 @@ def _normalize_generated_nodes(
         retrieval_query = str(
             item.get("retrieval_query") or f"{label} {description}"
         ).strip()
+        raw_has_coding = item.get("has_coding", item.get("requires_coding", item.get("include_coding")))
+        has_coding = (
+            bool(raw_has_coding)
+            if isinstance(raw_has_coding, bool)
+            else _should_include_coding(label, description, f"{group_name} {outline_text[:600]}")
+        )
+        expected_task_types = ["theory", "quiz", "coding"] if has_coding else ["theory", "quiz"]
 
         normalized.append(
             {
@@ -633,12 +644,58 @@ def _normalize_generated_nodes(
                     "tier": tier,
                     "source_doc_indices": doc_indices,
                     "source_file_hashes": source_file_hashes,
+                    "has_coding": has_coding,
+                    "expected_task_types": expected_task_types,
                 },
                 "grounding_status": "ungrounded",
             }
         )
 
     return postprocess_tiered_dag(normalized)
+
+
+def _node_has_generated_content(node: dict[str, Any]) -> bool:
+    tasks = node.get("tasks")
+    return isinstance(tasks, list) and len(tasks) > 0
+
+
+def _doc_affects_node_for_update(
+    doc: dict[str, Any],
+    node: dict[str, Any],
+) -> bool:
+    doc_status = str(doc.get("status") or "").lower()
+    if doc_status not in ("indexed", "cached", "ready"):
+        return False
+    node_id = str(node.get("id") or "")
+    raw_pins = doc.get("pinned_node_ids") if isinstance(doc.get("pinned_node_ids"), list) else []
+    pins = [str(p) for p in raw_pins if p]
+    if pins:
+        return node_id in pins
+
+    doc_created = str(doc.get("created_at") or "").strip()
+    if not doc_created:
+        return False
+    tasks = node.get("tasks") if isinstance(node.get("tasks"), list) else []
+    task_times = [str(t.get("created_at") or "").strip() for t in tasks if t.get("created_at")]
+    ref_time = max(task_times) if task_times else str(node.get("created_at") or "").strip()
+    if not ref_time:
+        return False
+    return doc_created > ref_time
+
+
+def compute_update_available_node_ids(
+    nodes: list[dict[str, Any]],
+    docs: list[dict[str, Any]],
+) -> set[str]:
+    affected: set[str] = set()
+    for node in nodes:
+        if not _node_has_generated_content(node):
+            continue
+        if str(node.get("status") or "").lower() == "locked":
+            continue
+        if any(_doc_affects_node_for_update(doc, node) for doc in docs):
+            affected.add(str(node["id"]))
+    return affected
 
 
 def evaluate_group_grounding(
@@ -719,10 +776,13 @@ def evaluate_group_grounding(
                 (float(m.get("similarity") or 0.0) for m in matches),
                 default=0.0,
             )
-            has_existing_tasks = bool(node.get("tasks"))
+            has_existing_tasks = _node_has_generated_content(node)
+            has_affecting_doc = any(_doc_affects_node_for_update(d, node) for d in group_docs)
             if matches or has_mapped_indexed_doc:
                 resolved_status = (
-                    "update_available" if (only_ungrounded and has_existing_tasks) else "grounded"
+                    "update_available"
+                    if (only_ungrounded and has_existing_tasks and has_affecting_doc)
+                    else "grounded"
                 )
                 status_updates[node_id] = resolved_status
             else:
@@ -912,6 +972,7 @@ def generate_group_skeleton(
             system_prompt,
             user_prompt,
             temperature=0.2,
+            route="strong",
             on_progress=(
                 (lambda count: _emit({"stage": "generating", "chars": count, "message": "Synthesizing Skill Tree on GPU..."}))
                 if emit
@@ -1126,6 +1187,35 @@ def _should_include_coding(label: str, description: str, rag_context: str) -> bo
     return False
 
 
+def resolve_node_expected_task_types(
+    node: dict[str, Any],
+    rag_context: str = "",
+    existing_tasks: list[dict[str, Any]] | None = None,
+) -> tuple[bool, list[str]]:
+    if existing_tasks and any(
+        str(t.get("task_type") or t.get("type") or "").lower() == "coding"
+        for t in existing_tasks
+    ):
+        return True, ["theory", "quiz", "coding"]
+
+    profile = node.get("socratic_profile") if isinstance(node.get("socratic_profile"), dict) else {}
+    for container in (node, profile):
+        for flag_key in ("has_coding", "requires_coding", "include_coding", "hasCoding"):
+            val = container.get(flag_key)
+            if isinstance(val, bool):
+                return val, (["theory", "quiz", "coding"] if val else ["theory", "quiz"])
+        raw_types = container.get("expected_task_types") or container.get("expectedTaskTypes")
+        if isinstance(raw_types, list) and raw_types:
+            cleaned = [str(t).lower() for t in raw_types if str(t).lower() in ("theory", "quiz", "coding")]
+            if cleaned:
+                return ("coding" in cleaned), cleaned
+
+    label = str(node.get("label") or node.get("id") or "")
+    description = str(node.get("description") or "")
+    has_coding = _should_include_coding(label, description, rag_context)
+    return has_coding, (["theory", "quiz", "coding"] if has_coding else ["theory", "quiz"])
+
+
 def evaluate_roadmap_completion(
     nodes: list[dict[str, Any]],
     completed_tasks: dict[str, Any] | None = None,
@@ -1226,13 +1316,21 @@ def _generate_node_tasks_locked(
         raise ValueError("Roadmap node not found in this course group.")
 
     existing = DatabaseService.get_tasks_by_node_id(node_id)
-    existing_types = {str(t.get("task_type") or "").lower() for t in existing}
-    if not force and len(existing) >= 2 and {"theory", "quiz"}.issubset(existing_types):
+    existing_by_type = {
+        str(t.get("task_type") or "").lower(): t for t in existing if t.get("task_type")
+    }
+    existing_types = set(existing_by_type.keys())
+    initial_has_coding, initial_expected_types = resolve_node_expected_task_types(
+        node, existing_tasks=existing
+    )
+    if not force and set(initial_expected_types).issubset(existing_types):
         return {
             "nodeId": node_id,
             "source": "database",
             "cached": True,
             "groundingStatus": node.get("grounding_status") or "ungrounded",
+            "hasCoding": initial_has_coding,
+            "expectedTaskTypes": initial_expected_types,
             "tasks": existing,
         }
 
@@ -1307,123 +1405,214 @@ def _generate_node_tasks_locked(
 
     label = str(node.get("label") or node_id)
     description = str(node.get("description") or "")
-    default_coding = _should_include_coding(label, description, rag_context)
+    include_coding, expected_task_types = resolve_node_expected_task_types(
+        node, rag_context=rag_context, existing_tasks=existing
+    )
+
+    if not force and set(expected_task_types).issubset(existing_types):
+        return {
+            "nodeId": node_id,
+            "source": "database",
+            "cached": True,
+            "groundingStatus": node.get("grounding_status") or grounding_status,
+            "hasCoding": include_coding,
+            "expectedTaskTypes": expected_task_types,
+            "tasks": existing,
+        }
 
     _emit(
         {
             "stage": "generating",
-            "message": "Synthesizing Theory & Quiz...",
+            "message": "Synthesizing lesson content...",
             "chars": 0,
         }
     )
 
-    system_prompt = (
-        "You are an expert Computer Science tutor creating structured learning tasks for one module.\n"
-        "First decide 'include_coding' (boolean):\n"
-        "- Set 'include_coding': false for pure theory, hardware, digital logic/circuits, logic gates, "
-        "CPU/Datapath architecture, networking concepts, or OS concepts without programming. "
-        "In this case generate ONLY 'theory' and 'quiz' (with 5 to 6 rich questions combining conceptual "
-        "understanding and slide-grounded calculation/application) and omit 'coding'.\n"
-        "- Set 'include_coding': true for algorithms, data structures, C++/Python programming, OOP, or "
-        "bitwise/binary manipulation in code. In this case generate 'theory', 'quiz' (3 to 4 questions), and 'coding'.\n"
-        "Return ONLY valid JSON with keys: 'include_coding' (bool), 'theory', 'quiz', and optionally 'coding' (only if include_coding is true).\n"
-        "- 'theory': { 'title', 'markdownContent' (include citations like [File - Trang X] when provided), 'keyTakeaways': [str], 'slideReference': str }\n"
-        "- 'quiz': { 'title', 'questions': [objects with 'question', 'options': [{'id':'A'..'D','text':str,'isCorrect':bool}], 'explanation': str] } (self-contained, no Yes/No filler questions)\n"
-        "- 'coding' (ONLY when include_coding=true): { 'title', 'language': 'C++', 'problemStatement': str, 'constraints': [str], "
-        "'starterCode': str (valid C++17 with required #include headers, std::vector instead of VLA, and '// TODO' without solving), "
-        "'testCases': [3 to 5 objects with 'label', 'input', 'expectedOutput', 'isPublic': bool] }"
-    )
-    user_prompt = (
-        f"Module: {label}\nDescription: {description}\n"
-        f"Grounding Status: {grounding_status}\n"
-        f"Suggested include_coding: {str(default_coding).lower()}\n\n"
-        f"Reference Context:\n{rag_context}\n\n"
-        "Return ONLY the valid JSON object."
-    )
-
-    llm_data = _call_ollama_json(
-        system_prompt,
-        user_prompt,
-        temperature=0.25,
-        on_progress=(
-            (
-                lambda count: _emit(
-                    {
-                        "stage": "generating",
-                        "message": "Synthesizing Theory & Quiz...",
-                        "chars": count,
-                    }
-                )
-            )
-            if emit
-            else None
-        ),
-    )
-
-    raw_include_coding = llm_data.get("include_coding")
-    include_coding = (
-        bool(raw_include_coding)
-        if isinstance(raw_include_coding, bool)
-        else default_coding
-    )
-
-    theory_raw = llm_data.get("theory") if isinstance(llm_data.get("theory"), dict) else {}
-    quiz_raw = llm_data.get("quiz") if isinstance(llm_data.get("quiz"), dict) else {}
-    coding_raw = llm_data.get("coding") if isinstance(llm_data.get("coding"), dict) else {}
-
-    theory_md = str(theory_raw.get("markdownContent") or f"## {label}\n\n{description}")
-    if not is_grounded and "ungrounded" not in theory_md.lower():
-        theory_md = f"> **Note (Ungrounded):** Generated from standard CS fundamentals because no matching slide was found.\n\n{theory_md}"
-
-    theory_content = {
-        "markdownContent": theory_md,
-        "keyTakeaways": theory_raw.get("keyTakeaways") if isinstance(theory_raw.get("keyTakeaways"), list) else [],
-        "slideReference": theory_raw.get("slideReference") or (", ".join(citations[:3]) if citations else "Ungrounded"),
-        "groundingStatus": grounding_status,
-    }
-
-    quiz_content = _shuffle_quiz_questions(dict(quiz_raw))
-    quiz_content["groundingStatus"] = grounding_status
-
-    task_rows = [
-        {
-            "id": f"{node_id}-task-1",
-            "node_id": node_id,
-            "task_type": "theory",
-            "title": str(theory_raw.get("title") or f"{label}: Core Theory"),
-            "description": f"Core concepts and key takeaways for {label}.",
-            "sequence_order": 1,
-            "content": theory_content,
-        },
-        {
-            "id": f"{node_id}-task-2",
-            "node_id": node_id,
-            "task_type": "quiz",
-            "title": str(quiz_raw.get("title") or f"{label}: Concept Check"),
-            "description": f"Multiple-choice verification for {label}.",
-            "sequence_order": 2,
-            "content": quiz_content,
-        },
-    ]
-
-    if include_coding:
-        starter_code = str(
-            coding_raw.get("starterCode")
-            or "#include <iostream>\n#include <vector>\n\nint main() {\n    // TODO: Implement solution\n    return 0;\n}\n"
+    def _is_stale() -> bool:
+        if expected_epoch is None:
+            return False
+        return (
+            get_group_generation_epoch(group_id) != expected_epoch
+            or not DatabaseService.get_roadmap_node_by_id(node_id)
         )
-        if "// TODO" not in starter_code:
-            starter_code = f"// TODO: Complete the implementation below\n{starter_code}"
 
-        coding_content = {
-            "language": str(coding_raw.get("language") or "C++"),
-            "problemStatement": str(coding_raw.get("problemStatement") or f"Implement {label}."),
-            "constraints": coding_raw.get("constraints") if isinstance(coding_raw.get("constraints"), list) else [],
-            "starterCode": starter_code,
-            "testCases": coding_raw.get("testCases") if isinstance(coding_raw.get("testCases"), list) else [],
-            "groundingStatus": grounding_status,
-        }
-        task_rows.append(
-            {
+    async def _run_progressive() -> list[dict[str, Any]]:
+        saved_tasks: list[dict[str, Any]] = []
+
+        async def _branch_theory_and_quiz() -> None:
+            theory_md = ""
+            if force or "theory" not in existing_types:
+                theory_sys = (
+                    "You are an expert Computer Science tutor writing a clear, concise Theory lesson.\n"
+                    "Return ONLY valid JSON with keys:\n"
+                    "- 'title': string\n"
+                    "- 'markdownContent': string (structured Markdown, include citations like [File - Trang X] when provided)\n"
+                    "- 'keyTakeaways': list of 3-5 concise strings\n"
+                    "- 'slideReference': string"
+                )
+                theory_user = (
+                    f"Module: {label}\nDescription: {description}\n"
+                    f"Grounding Status: {grounding_status}\n\n"
+                    f"Reference Context:\n{rag_context}\n\n"
+                    "Return ONLY the valid JSON object for the Theory lesson."
+                )
+                theory_raw = await acall_llm_json(
+                    theory_sys,
+                    theory_user,
+                    temperature=0.25,
+                    route="fast",
+                    on_progress=(
+                        (
+                            lambda count: _emit(
+                                {
+                                    "stage": "generating",
+                                    "message": "Synthesizing Theory...",
+                                    "chars": count,
+                                }
+                            )
+                        )
+                        if emit
+                        else None
+                    ),
+                )
+                if _is_stale():
+                    return
+                theory_md = str(
+                    theory_raw.get("markdownContent") or f"## {label}\n\n{description}"
+                )
+                if not is_grounded and "ungrounded" not in theory_md.lower():
+                    theory_md = (
+                        "> **Note (Ungrounded):** Generated from standard CS fundamentals because no matching slide was found.\n\n"
+                        f"{theory_md}"
+                    )
+                theory_content = {
+                    "markdownContent": theory_md,
+                    "keyTakeaways": (
+                        theory_raw.get("keyTakeaways")
+                        if isinstance(theory_raw.get("keyTakeaways"), list)
+                        else []
+                    ),
+                    "slideReference": theory_raw.get("slideReference")
+                    or (", ".join(citations[:3]) if citations else "Ungrounded"),
+                    "groundingStatus": grounding_status,
+                }
+                theory_task = {
+                    "id": f"{node_id}-task-1",
+                    "node_id": node_id,
+                    "task_type": "theory",
+                    "title": str(theory_raw.get("title") or f"{label}: Core Theory"),
+                    "description": f"Core concepts and key takeaways for {label}.",
+                    "sequence_order": 1,
+                    "content": theory_content,
+                }
+                await asyncio.to_thread(DatabaseService.create_tasks, [theory_task])
+                await asyncio.to_thread(
+                    DatabaseService.bulk_update_nodes_grounding,
+                    group_id,
+                    {node_id: grounding_status},
+                )
+                saved_tasks.append(theory_task)
+            else:
+                existing_theory = existing_by_type.get("theory") or {}
+                existing_content = existing_theory.get("content")
+                if isinstance(existing_content, dict):
+                    theory_md = str(existing_content.get("markdownContent") or "")
+
+            if force or "quiz" not in existing_types:
+                if _is_stale():
+                    return
+                q_count = "3 to 4" if include_coding else "5 to 6"
+                quiz_sys = (
+                    "You are an expert Computer Science tutor creating a self-contained multiple-choice Quiz.\n"
+                    f"Generate {q_count} rich questions grounded on the Theory lesson and slides. "
+                    "Avoid Yes/No filler questions and avoid synonymous distractors.\n"
+                    "Return ONLY valid JSON with keys:\n"
+                    "- 'title': string\n"
+                    "- 'questions': list of objects with 'question' (str), "
+                    "'options': [{'id':'A'..'D','text':str,'isCorrect':bool}], 'explanation': str"
+                )
+                quiz_user = (
+                    f"Module: {label}\nDescription: {description}\n\n"
+                    f"Theory Summary:\n{theory_md[:2400]}\n\n"
+                    f"Reference Context:\n{rag_context[:1600]}\n\n"
+                    "Return ONLY the valid JSON object for the Quiz."
+                )
+                quiz_raw = await acall_llm_json(
+                    quiz_sys,
+                    quiz_user,
+                    temperature=0.25,
+                    route="fast",
+                )
+                if _is_stale():
+                    return
+                quiz_content = _shuffle_quiz_questions(dict(quiz_raw))
+                quiz_content["groundingStatus"] = grounding_status
+                quiz_task = {
+                    "id": f"{node_id}-task-2",
+                    "node_id": node_id,
+                    "task_type": "quiz",
+                    "title": str(quiz_raw.get("title") or f"{label}: Concept Check"),
+                    "description": f"Multiple-choice verification for {label}.",
+                    "sequence_order": 2,
+                    "content": quiz_content,
+                }
+                await asyncio.to_thread(DatabaseService.create_tasks, [quiz_task])
+                saved_tasks.append(quiz_task)
+
+        async def _branch_coding() -> None:
+            if not include_coding or (not force and "coding" in existing_types):
+                return
+            coding_sys = (
+                "You are an expert Computer Science tutor designing a practical C++17 coding challenge.\n"
+                "HARD RULES for starterCode:\n"
+                "- Include all required #include headers.\n"
+                "- NEVER use VLAs (int arr[n]); use std::vector.\n"
+                "- Use std::getline when inputs contain spaces.\n"
+                "- Include '// TODO' and NEVER pre-solve the problem.\n"
+                "Return ONLY valid JSON with keys: 'title', 'language' ('C++'), 'problemStatement', "
+                "'constraints' ([str]), 'starterCode' (str), "
+                "'testCases' (3 to 5 objects with 'label', 'input', 'expectedOutput', 'isPublic': bool)."
+            )
+            coding_user = (
+                f"Module: {label}\nDescription: {description}\n"
+                f"Grounding Status: {grounding_status}\n\n"
+                f"Reference Context:\n{rag_context}\n\n"
+                "Return ONLY the valid JSON object for the Coding challenge."
+            )
+            coding_raw = await acall_llm_json(
+                coding_sys,
+                coding_user,
+                temperature=0.25,
+                route="strong",
+            )
+            if _is_stale():
+                return
+            starter_code = str(
+                coding_raw.get("starterCode")
+                or "#include <iostream>\n#include <vector>\n\nint main() {\n    // TODO: Implement solution\n    return 0;\n}\n"
+            )
+            if "// TODO" not in starter_code:
+                starter_code = f"// TODO: Complete the implementation below\n{starter_code}"
+
+            coding_content = {
+                "language": str(coding_raw.get("language") or "C++"),
+                "problemStatement": str(
+                    coding_raw.get("problemStatement") or f"Implement {label}."
+                ),
+                "constraints": (
+                    coding_raw.get("constraints")
+                    if isinstance(coding_raw.get("constraints"), list)
+                    else []
+                ),
+                "starterCode": starter_code,
+                "testCases": (
+                    coding_raw.get("testCases")
+                    if isinstance(coding_raw.get("testCases"), list)
+                    else []
+                ),
+                "groundingStatus": grounding_status,
+            }
+            coding_task = {
                 "id": f"{node_id}-task-3",
                 "node_id": node_id,
                 "task_type": "coding",
@@ -1432,21 +1621,45 @@ def _generate_node_tasks_locked(
                 "sequence_order": 3,
                 "content": coding_content,
             }
-        )
+            await asyncio.to_thread(DatabaseService.create_tasks, [coding_task])
+            saved_tasks.append(coding_task)
 
-    if expected_epoch is not None:
-        if get_group_generation_epoch(group_id) != expected_epoch or not DatabaseService.get_roadmap_node_by_id(node_id):
-            return {"nodeId": node_id, "source": "cancelled", "skipped": True, "tasks": []}
+        if include_coding:
+            branch_results = await asyncio.gather(
+                _branch_theory_and_quiz(),
+                _branch_coding(),
+                return_exceptions=True,
+            )
+            theory_quiz_err, coding_err = branch_results
+            if isinstance(coding_err, Exception):
+                logger.warning("Coding branch failed for node=%s: %s", node_id, coding_err)
+        else:
+            (theory_quiz_err,) = await asyncio.gather(
+                _branch_theory_and_quiz(),
+                return_exceptions=True,
+            )
+
+        if isinstance(theory_quiz_err, Exception):
+            if not saved_tasks:
+                raise theory_quiz_err
+            logger.warning(
+                "Theory/Quiz branch partially failed for node=%s: %s",
+                node_id,
+                theory_quiz_err,
+            )
+        return saved_tasks
+
+    saved_rows = asyncio.run(_run_progressive())
+
+    if _is_stale():
+        return {"nodeId": node_id, "source": "cancelled", "skipped": True, "tasks": []}
 
     _emit(
         {
             "stage": "saving",
-            "message": "Saving lesson & quiz to workspace...",
+            "message": "Saving lesson to workspace...",
         }
     )
-
-    DatabaseService.create_tasks(task_rows)
-    DatabaseService.bulk_update_nodes_grounding(group_id, {node_id: grounding_status})
 
     persisted = DatabaseService.get_tasks_by_node_id(node_id)
     return {
@@ -1454,5 +1667,339 @@ def _generate_node_tasks_locked(
         "source": "llm",
         "cached": False,
         "groundingStatus": grounding_status,
-        "tasks": persisted or task_rows,
+        "hasCoding": include_coding,
+        "expectedTaskTypes": expected_task_types,
+        "tasks": persisted or saved_rows,
+    }
+
+
+def _has_dag_cycle(prereq_map: dict[str, list[str]]) -> bool:
+    state: dict[str, int] = {}
+
+    def _dfs(node_id: str) -> bool:
+        st = state.get(node_id, 0)
+        if st == 1:
+            return True
+        if st == 2:
+            return False
+        state[node_id] = 1
+        for dep in prereq_map.get(node_id, []):
+            if dep in prereq_map and _dfs(dep):
+                return True
+        state[node_id] = 2
+        return False
+
+    return any(_dfs(nid) for nid in prereq_map if state.get(nid, 0) == 0)
+
+
+def _is_node_completed_for_sync(
+    node: dict[str, Any],
+    completed_tasks: dict[str, Any],
+) -> bool:
+    if str(node.get("status") or "").lower() == "completed":
+        return True
+    tasks = node.get("tasks") if isinstance(node.get("tasks"), list) else []
+    if not tasks:
+        return False
+    return all(bool(completed_tasks.get(str(t.get("id")))) for t in tasks if t.get("id"))
+
+
+def _slugify_sync_node_id(group_id: str, title: str, used_ids: set[str]) -> str:
+    prefix = str(group_id).replace("-", "")[:8]
+    raw = re.sub(r"[^a-z0-9]+", "-", (title or "topic").lower()).strip("-")[:36] or "topic"
+    base = f"{prefix}_{raw}"
+    candidate = base
+    suffix = 2
+    while candidate in used_ids:
+        candidate = f"{base}-{suffix}"
+        suffix += 1
+    used_ids.add(candidate)
+    return candidate
+
+
+def sync_group_roadmap(group_id: str, user_id: str) -> dict[str, Any]:
+    existing_nodes = DatabaseService.get_roadmap_nodes_by_group(group_id)
+    if not existing_nodes:
+        return {
+            "synced": False,
+            "message": "No existing roadmap found for this course group. Generate a roadmap first.",
+            "added_nodes_count": 0,
+            "updated_nodes_count": 0,
+            "added_nodes": [],
+            "updated_nodes": [],
+            "nodes": [],
+        }
+
+    docs = DatabaseService.get_documents_by_group(group_id)
+    existing_node_ids = {str(n["id"]) for n in existing_nodes if n.get("id")}
+
+    unsynced_docs: list[dict[str, Any]] = []
+    for doc in docs:
+        doc_status = str(doc.get("status") or "").lower()
+        if doc_status not in ("indexed", "cached", "ready"):
+            continue
+        raw_pins = doc.get("pinned_node_ids") if isinstance(doc.get("pinned_node_ids"), list) else []
+        linked = any(str(pid) in existing_node_ids for pid in raw_pins)
+        if not linked:
+            unsynced_docs.append(doc)
+
+    if not unsynced_docs:
+        return {
+            "synced": False,
+            "message": "All documents are already synced with the roadmap.",
+            "added_nodes_count": 0,
+            "updated_nodes_count": 0,
+            "added_nodes": [],
+            "updated_nodes": [],
+            "nodes": existing_nodes,
+        }
+
+    progress = DatabaseService.get_user_progress(user_id) if user_id else None
+    completed_tasks = (
+        progress.get("completed_tasks")
+        if isinstance((progress or {}).get("completed_tasks"), dict)
+        else {}
+    )
+
+    existing_completed: dict[str, bool] = {
+        str(n["id"]): _is_node_completed_for_sync(n, completed_tasks)
+        for n in existing_nodes
+        if n.get("id")
+    }
+    existing_status_by_id: dict[str, str] = {}
+    for n in existing_nodes:
+        nid = str(n.get("id") or "")
+        if not nid:
+            continue
+        if existing_completed.get(nid):
+            existing_status_by_id[nid] = "completed"
+        else:
+            prereqs = [str(p) for p in (n.get("prerequisites") or []) if str(p) in existing_node_ids]
+            existing_status_by_id[nid] = (
+                "active" if (not prereqs or all(existing_completed.get(p) for p in prereqs)) else "locked"
+            )
+
+    file_hashes = [str(d["file_hash"]) for d in unsynced_docs if d.get("file_hash")]
+    all_chunks = (
+        DatabaseService.get_chunks_by_file_hashes(file_hashes, limit=max(8, len(unsynced_docs) * 4))
+        if file_hashes
+        else []
+    )
+    chunks_by_hash: dict[str, list[str]] = {}
+    for ch in all_chunks:
+        fh = str(ch.get("file_hash") or "")
+        content = str(ch.get("content") or "").strip()
+        if fh and content and len(chunks_by_hash.get(fh, [])) < 3:
+            chunks_by_hash.setdefault(fh, []).append(content[:450])
+
+    existing_summary = [
+        {
+            "id": str(n.get("id")),
+            "title": str(n.get("label") or ""),
+            "summary": str(n.get("description") or "")[:240],
+            "difficulty": str(n.get("target_complexity") or "Intermediate"),
+            "status": existing_status_by_id.get(str(n.get("id")), "locked"),
+        }
+        for n in existing_nodes
+    ]
+
+    unsynced_summary = []
+    for doc in unsynced_docs:
+        fh = str(doc.get("file_hash") or "")
+        snippets = chunks_by_hash.get(fh) or []
+        if not snippets and fh:
+            cached_txt = get_cached_document_text(fh)
+            if cached_txt:
+                snippets = [cached_txt[:900]]
+        unsynced_summary.append(
+            {
+                "document_id": str(doc["id"]),
+                "name": str(doc.get("name") or doc["id"]),
+                "role": str(doc.get("role") or "lecture"),
+                "excerpts": snippets,
+            }
+        )
+
+    sync_sys = (
+        "You are an expert Computer Science curriculum architect performing an INCREMENTAL DAG MERGE.\n"
+        "Rules:\n"
+        "- NEVER delete, rename, or alter the ID of any existing node.\n"
+        "- For each unsynced document, decide whether it supplements existing node(s) ('map_to_existing') "
+        "OR introduces genuinely new chapter/topic node(s) ('new_nodes').\n"
+        "- Every prerequisite_ids entry in 'new_nodes' MUST reference a valid existing node id or a 'temp_id' in 'new_nodes', and MUST NOT create any cycle.\n"
+        "- Match the language of the existing roadmap titles (Vietnamese or English).\n"
+        "- Return ONLY valid JSON with exact keys 'map_to_existing' and 'new_nodes':\n"
+        "{\n"
+        '  "map_to_existing": [{"document_id": "...", "node_ids": ["..."], "reason": "..."}],\n'
+        '  "new_nodes": [{"temp_id": "new_1", "title": "...", "summary": "...", "difficulty": "Beginner|Intermediate|Advanced", "prerequisite_ids": ["..."], "document_ids": ["..."], "has_coding": true}]\n'
+        "}"
+    )
+    sync_user = (
+        f"EXISTING ROADMAP NODES:\n{json.dumps(existing_summary, ensure_ascii=False)}\n\n"
+        f"UNSYNCED NEW DOCUMENTS:\n{json.dumps(unsynced_summary, ensure_ascii=False)}\n\n"
+        "Return ONLY the strict JSON object."
+    )
+
+    llm_raw = call_llm_json(sync_sys, sync_user, temperature=0.2, route="strong")
+    raw_map_to_existing = (
+        llm_raw.get("map_to_existing") if isinstance(llm_raw.get("map_to_existing"), list) else []
+    )
+    raw_new_nodes = (
+        llm_raw.get("new_nodes") if isinstance(llm_raw.get("new_nodes"), list) else []
+    )
+
+    unsynced_doc_ids = {str(d["id"]) for d in unsynced_docs}
+    doc_pins_map: dict[str, set[str]] = {doc_id: set() for doc_id in unsynced_doc_ids}
+    updated_existing_ids: set[str] = set()
+
+    for entry in raw_map_to_existing:
+        if not isinstance(entry, dict):
+            continue
+        doc_id = str(entry.get("document_id") or "")
+        if doc_id not in unsynced_doc_ids:
+            continue
+        raw_nids = entry.get("node_ids") if isinstance(entry.get("node_ids"), list) else []
+        for nid in raw_nids:
+            nid_str = str(nid)
+            if nid_str in existing_node_ids:
+                doc_pins_map[doc_id].add(nid_str)
+                updated_existing_ids.add(nid_str)
+
+    used_ids = set(existing_node_ids)
+    temp_to_real: dict[str, str] = {}
+    staged_new: list[dict[str, Any]] = []
+    for idx, item in enumerate(raw_new_nodes):
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title") or item.get("label") or "").strip()
+        if not title:
+            continue
+        temp_id = str(item.get("temp_id") or f"new_{idx + 1}").strip()
+        real_id = _slugify_sync_node_id(group_id, title, used_ids)
+        temp_to_real[temp_id] = real_id
+        staged_new.append({**item, "_temp_id": temp_id, "_real_id": real_id, "_title": title})
+
+    valid_all_ids = set(existing_node_ids) | {item["_real_id"] for item in staged_new}
+    dag_prereqs: dict[str, list[str]] = {
+        str(n["id"]): [str(p) for p in (n.get("prerequisites") or []) if str(p) in existing_node_ids]
+        for n in existing_nodes
+        if n.get("id")
+    }
+    for item in staged_new:
+        dag_prereqs[item["_real_id"]] = []
+
+    max_seq = max(
+        (int(n.get("sequence_order") or 0) for n in existing_nodes),
+        default=len(existing_nodes),
+    )
+
+    new_node_records: list[dict[str, Any]] = []
+    added_nodes_summary: list[dict[str, Any]] = []
+    for offset, item in enumerate(staged_new, start=1):
+        real_id = item["_real_id"]
+        raw_prereqs = (
+            item.get("prerequisite_ids")
+            if isinstance(item.get("prerequisite_ids"), list)
+            else []
+        )
+        accepted_prereqs: list[str] = []
+        for raw_pid in raw_prereqs:
+            mapped_pid = temp_to_real.get(str(raw_pid), str(raw_pid))
+            if mapped_pid == real_id or mapped_pid not in valid_all_ids:
+                continue
+            if mapped_pid in accepted_prereqs:
+                continue
+            dag_prereqs[real_id] = accepted_prereqs + [mapped_pid]
+            if _has_dag_cycle(dag_prereqs):
+                dag_prereqs[real_id] = accepted_prereqs
+                continue
+            accepted_prereqs.append(mapped_pid)
+
+        dag_prereqs[real_id] = accepted_prereqs
+        is_unlocked = (not accepted_prereqs) or all(
+            existing_status_by_id.get(pid) == "completed" for pid in accepted_prereqs
+        )
+        initial_status = "active" if is_unlocked else "locked"
+        has_coding = bool(item.get("has_coding"))
+        difficulty = str(item.get("difficulty") or "Intermediate").strip()
+        summary = str(item.get("summary") or item.get("description") or "").strip()
+        seq = max_seq + offset
+
+        record = {
+            "id": real_id,
+            "group_id": group_id,
+            "short_code": f"{seq:02d}",
+            "label": item["_title"],
+            "description": summary,
+            "target_complexity": difficulty,
+            "sequence_order": seq,
+            "prerequisites": accepted_prereqs,
+            "grounding_status": "grounded",
+            "socratic_profile": {
+                "has_coding": has_coding,
+                "expected_task_types": ["theory", "quiz", "coding"] if has_coding else ["theory", "quiz"],
+                "initial_status": initial_status,
+            },
+        }
+        new_node_records.append(record)
+        added_nodes_summary.append(
+            {
+                "id": real_id,
+                "label": item["_title"],
+                "difficulty": difficulty,
+                "prerequisites": accepted_prereqs,
+                "status": initial_status,
+                "has_coding": has_coding,
+            }
+        )
+
+        raw_doc_ids = item.get("document_ids") if isinstance(item.get("document_ids"), list) else []
+        for did in raw_doc_ids:
+            did_str = str(did)
+            if did_str in unsynced_doc_ids:
+                doc_pins_map[did_str].add(real_id)
+
+    fallback_node_id = str(existing_nodes[0]["id"])
+    for doc_id in unsynced_doc_ids:
+        if not doc_pins_map[doc_id]:
+            doc_pins_map[doc_id].add(fallback_node_id)
+            updated_existing_ids.add(fallback_node_id)
+
+    if new_node_records:
+        DatabaseService.create_roadmap_nodes(new_node_records)
+
+    existing_nodes_by_id = {str(n["id"]): n for n in existing_nodes if n.get("id")}
+    if updated_existing_ids:
+        grounding_patch = {
+            nid: (
+                "update_available"
+                if _node_has_generated_content(existing_nodes_by_id.get(nid, {}))
+                else "grounded"
+            )
+            for nid in updated_existing_ids
+        }
+        DatabaseService.bulk_update_nodes_grounding(group_id, grounding_patch)
+        updated_existing_ids = {
+            nid for nid, st in grounding_patch.items() if st == "update_available"
+        }
+
+    existing_docs_by_id = {str(d["id"]): d for d in unsynced_docs}
+    for doc_id, assigned_node_ids in doc_pins_map.items():
+        if not assigned_node_ids:
+            continue
+        prev_pins = existing_docs_by_id.get(doc_id, {}).get("pinned_node_ids")
+        merged_pins = sorted(
+            set(str(p) for p in (prev_pins if isinstance(prev_pins, list) else []))
+            | assigned_node_ids
+        )
+        DatabaseService.update_document_pins(doc_id, group_id, merged_pins)
+
+    refreshed_nodes = DatabaseService.get_roadmap_nodes_by_group(group_id)
+    return {
+        "synced": True,
+        "added_nodes_count": len(new_node_records),
+        "updated_nodes_count": len(updated_existing_ids),
+        "added_nodes": added_nodes_summary,
+        "updated_nodes": sorted(updated_existing_ids),
+        "nodes": refreshed_nodes,
     }

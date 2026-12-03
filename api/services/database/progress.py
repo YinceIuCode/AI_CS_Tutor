@@ -1,4 +1,5 @@
 import copy
+from datetime import datetime, timezone
 from typing import Any
 
 from services.database.base import (
@@ -8,6 +9,7 @@ from services.database.base import (
 )
 
 _DEFAULT_HINT_QUOTA = 3
+MAX_TUTOR_MESSAGES_PER_KEY = 24
 
 
 def _normalize_hints_map(raw_hints: Any) -> dict[str, int]:
@@ -222,3 +224,110 @@ class Progress(_BaseDatabase):
             "decremented": True,
             "hints_remaining": hints_map,
         }
+
+    @_ClassOrInstanceMethod
+    def get_tutor_history(
+        self,
+        user_id: str,
+        node_id: str,
+        task_type: str,
+    ) -> dict[str, Any]:
+        progress = self.get_user_progress(user_id)
+        raw_state = (progress or {}).get("tutor_state")
+        if not isinstance(raw_state, dict):
+            return {"unlocked_tier": 0, "messages": []}
+
+        key = f"{node_id}:{task_type}"
+        entry = raw_state.get(key)
+        if not isinstance(entry, dict):
+            return {"unlocked_tier": 0, "messages": []}
+
+        unlocked_tier = entry.get("unlocked_tier", 0)
+        if not isinstance(unlocked_tier, int) or isinstance(unlocked_tier, bool):
+            unlocked_tier = 0
+        messages = entry.get("messages")
+        return {
+            "unlocked_tier": max(0, min(3, unlocked_tier)),
+            "messages": list(messages) if isinstance(messages, list) else [],
+        }
+
+    @_ClassOrInstanceMethod
+    def append_tutor_history(
+        self,
+        user_id: str,
+        node_id: str,
+        task_type: str,
+        new_messages: list[dict[str, Any]],
+        unlocked_tier: int | None = None,
+    ) -> dict[str, Any]:
+        progress = self.get_user_progress(user_id)
+        tutor_state = (
+            copy.deepcopy(progress.get("tutor_state"))
+            if isinstance((progress or {}).get("tutor_state"), dict)
+            else {}
+        )
+
+        key = f"{node_id}:{task_type}"
+        existing = tutor_state.get(key) if isinstance(tutor_state.get(key), dict) else {}
+        existing_tier = existing.get("unlocked_tier", 0)
+        if not isinstance(existing_tier, int) or isinstance(existing_tier, bool):
+            existing_tier = 0
+        existing_messages = (
+            list(existing.get("messages"))
+            if isinstance(existing.get("messages"), list)
+            else []
+        )
+
+        next_tier = max(existing_tier, int(unlocked_tier or 0))
+        next_tier = max(0, min(3, next_tier))
+        merged_messages = (existing_messages + list(new_messages))[-MAX_TUTOR_MESSAGES_PER_KEY:]
+
+        next_entry = {
+            "unlocked_tier": next_tier,
+            "messages": merged_messages,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        tutor_state[key] = next_entry
+
+        if progress is None:
+            payload = _default_progress_payload(user_id)
+            payload["tutor_state"] = tutor_state
+            self.upsert_user_progress(payload)
+        else:
+            self._update_one(
+                "append_tutor_history",
+                lambda client: client.table("user_progress")
+                .update({"tutor_state": tutor_state})
+                .eq("user_id", user_id),
+            )
+
+        return next_entry
+
+    @_ClassOrInstanceMethod
+    def clear_tutor_history(
+        self,
+        user_id: str,
+        node_id: str,
+        task_type: str,
+    ) -> bool:
+        progress = self.get_user_progress(user_id)
+        if not progress:
+            return True
+
+        raw_state = progress.get("tutor_state")
+        if not isinstance(raw_state, dict):
+            return True
+
+        key = f"{node_id}:{task_type}"
+        if key not in raw_state:
+            return True
+
+        tutor_state = copy.deepcopy(raw_state)
+        tutor_state.pop(key, None)
+
+        return self._update_one(
+            "clear_tutor_history",
+            lambda client: client.table("user_progress")
+            .update({"tutor_state": tutor_state})
+            .eq("user_id", user_id),
+        )

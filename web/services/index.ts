@@ -5,6 +5,7 @@ import * as progressService from "./progressService"
 import * as adminService from "./adminService"
 import * as tutorService from "./tutorService"
 import * as groupService from "./groupService"
+import * as visualizerService from "./visualizerService"
 
 export {
   authService,
@@ -14,6 +15,7 @@ export {
   adminService,
   tutorService,
   groupService,
+  visualizerService,
 }
 export {
   apiClient,
@@ -33,3 +35,4 @@ export * from "./progressService"
 export * from "./adminService"
 export * from "./tutorService"
 export * from "./groupService"
+export * from "./visualizerService"

@@ -52,6 +52,7 @@ def test_signup_creates_user_and_progress_atomically(client, monkeypatch):
             "email": "Student@HCMUS.edu.vn",
             "password": "Password123",
             "confirmPassword": "Password123",
+            "policy_accepted": True,
         },
     )
 
@@ -81,6 +82,7 @@ def test_signup_handles_duplicate_race_and_db_unavailable(client, monkeypatch):
             "fullName": "Dup User",
             "email": "dup@example.com",
             "password": "Password123",
+            "policy_accepted": True,
         },
     )
     assert dup_resp.status_code == 400
@@ -97,6 +99,7 @@ def test_signup_handles_duplicate_race_and_db_unavailable(client, monkeypatch):
             "fullName": "User",
             "email": "user@example.com",
             "password": "Password123",
+            "policy_accepted": True,
         },
     )
     assert down_resp.status_code == 503

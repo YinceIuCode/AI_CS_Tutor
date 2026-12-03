@@ -1,6 +1,9 @@
 import { apiClient, type SseEvent } from "./apiClient"
 
 export type TutorRole = "user" | "assistant" | "system"
+export type ZeroTaskType = "theory" | "quiz" | "coding"
+export type ZeroMode = "hint" | "chat"
+export type ZeroHintTier = 1 | 2 | 3
 
 export interface TutorMessage {
   id?: string
@@ -8,6 +11,20 @@ export interface TutorMessage {
   content: string
   citations?: string[]
   createdAt?: string
+}
+
+export interface ZeroTutorChatPayload {
+  node_id: string
+  task_type: ZeroTaskType
+  mode: ZeroMode
+  tier?: ZeroHintTier
+  message?: string
+  history?: Array<{ role: "user" | "assistant"; content: string }>
+  user_code?: string
+  stderr?: string
+  test_results?: unknown
+  quiz_question?: unknown
+  theory_context?: string
 }
 
 export interface TutorChatRequest {
@@ -34,22 +51,52 @@ export interface TutorStreamEvent {
   raw?: SseEvent
 }
 
-export async function sendTutorMessage(payload: TutorChatRequest): Promise<TutorChatResponse> {
-  return apiClient.post<TutorChatResponse>("/api/tutor/chat", payload)
+export interface ZeroTutorHistoryMessage {
+  id: string
+  role: "user" | "assistant"
+  content: string
+  tier?: ZeroHintTier
+  created_at?: string
 }
 
-export async function streamTutorMessage(
-  payload: TutorChatRequest,
+export interface ZeroTutorHistoryResponse {
+  unlocked_tier: number
+  messages: ZeroTutorHistoryMessage[]
+}
+
+export async function fetchZeroTutorHistory(
+  nodeId: string,
+  taskType: ZeroTaskType
+): Promise<ZeroTutorHistoryResponse> {
+  const qs = new URLSearchParams({ node_id: nodeId, task_type: taskType }).toString()
+  const res = await apiClient.get<any>(`/api/tutor/history?${qs}`)
+  const payload = res?.data ?? res ?? {}
+  return {
+    unlocked_tier: Number(payload.unlocked_tier || 0),
+    messages: Array.isArray(payload.messages) ? payload.messages : [],
+  }
+}
+
+export async function clearZeroTutorHistory(
+  nodeId: string,
+  taskType: ZeroTaskType
+): Promise<void> {
+  const qs = new URLSearchParams({ node_id: nodeId, task_type: taskType }).toString()
+  await apiClient.delete(`/api/tutor/history?${qs}`)
+}
+
+export async function streamZeroTutorChat(
+  payload: ZeroTutorChatPayload,
   onEvent: (event: TutorStreamEvent) => void,
   signal?: AbortSignal
 ): Promise<void> {
   await apiClient.readEventStream(
-    "/api/tutor/chat/stream",
+    "/api/tutor/chat",
     (sse) => {
       const parsed = sse.json
       if (parsed && typeof parsed === "object") {
         onEvent({
-          type: parsed.type || (sse.event === "done" ? "done" : "token"),
+          type: parsed.type || (sse.event === "done" ? "done" : sse.event === "error" ? "error" : "token"),
           content: parsed.content ?? parsed.token ?? "",
           citations: parsed.citations,
           raw: sse,
@@ -57,7 +104,7 @@ export async function streamTutorMessage(
         return
       }
       onEvent({
-        type: sse.event === "done" ? "done" : "token",
+        type: sse.event === "done" ? "done" : sse.event === "error" ? "error" : "token",
         content: sse.data,
         raw: sse,
       })
@@ -67,6 +114,31 @@ export async function streamTutorMessage(
       body: JSON.stringify(payload),
       signal,
     }
+  )
+}
+
+export async function sendTutorMessage(payload: TutorChatRequest): Promise<TutorChatResponse> {
+  return apiClient.post<TutorChatResponse>("/api/tutor/chat", payload)
+}
+
+export async function streamTutorMessage(
+  payload: TutorChatRequest,
+  onEvent: (event: TutorStreamEvent) => void,
+  signal?: AbortSignal
+): Promise<void> {
+  await streamZeroTutorChat(
+    {
+      node_id: payload.nodeId,
+      task_type: "coding",
+      mode: "chat",
+      message: payload.message,
+      user_code: payload.code,
+      history: (payload.history || [])
+        .filter((m) => m.role === "user" || m.role === "assistant")
+        .map((m) => ({ role: m.role as "user" | "assistant", content: m.content })),
+    },
+    onEvent,
+    signal
   )
 }
 

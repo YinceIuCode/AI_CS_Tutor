@@ -172,7 +172,7 @@ export async function deleteGroup(groupId: string): Promise<void> {
 export async function uploadGroupPdf(
   groupId: string,
   file: File,
-  options: { role: RagFileRole; pinnedNodeIds?: string[] }
+  options: { role: RagFileRole; pinnedNodeIds?: string[]; replaceDocumentId?: string }
 ): Promise<RagFile> {
   const formData = new FormData()
   formData.append("file", file)
@@ -180,8 +180,27 @@ export async function uploadGroupPdf(
   if (options.pinnedNodeIds && options.pinnedNodeIds.length > 0) {
     formData.append("pinned_node_ids", JSON.stringify(options.pinnedNodeIds))
   }
+  if (options.replaceDocumentId) {
+    formData.append("replace_document_id", options.replaceDocumentId)
+  }
   const res = await apiClient.upload<any>(
     `/api/groups/${encodeURIComponent(groupId)}/documents`,
+    formData
+  )
+  return mapBackendDocument(res?.document || res?.data?.document || res?.data || res)
+}
+
+export async function retryGroupDocument(
+  groupId: string,
+  docId: string,
+  file?: File
+): Promise<RagFile> {
+  const formData = new FormData()
+  if (file) {
+    formData.append("file", file)
+  }
+  const res = await apiClient.upload<any>(
+    `/api/groups/${encodeURIComponent(groupId)}/documents/${encodeURIComponent(docId)}/retry`,
     formData
   )
   return mapBackendDocument(res?.document || res?.data?.document || res?.data || res)
@@ -272,6 +291,42 @@ export async function resetGroupRoadmap(groupId: string): Promise<void> {
   await apiClient.post(
     `/api/groups/${encodeURIComponent(groupId)}/roadmap/reset`
   )
+}
+
+export interface GroupRoadmapSyncResponse extends GroupRoadmapResponse {
+  synced: boolean
+  message?: string | null
+  added_nodes_count: number
+  updated_nodes_count: number
+  added_nodes: Array<{
+    id: string
+    label: string
+    difficulty?: string
+    prerequisites: string[]
+    status: string
+    has_coding?: boolean
+  }>
+  updated_nodes: string[]
+}
+
+export async function syncGroupRoadmap(
+  groupId: string
+): Promise<GroupRoadmapSyncResponse> {
+  const res = await apiClient.post<any>(
+    `/api/groups/${encodeURIComponent(groupId)}/roadmap/sync`
+  )
+  const payload = res?.data || res || {}
+  return {
+    groupId: String(payload.groupId || groupId),
+    courseTitle: String(payload.courseTitle || "Course Roadmap"),
+    nodes: Array.isArray(payload.nodes) ? payload.nodes : [],
+    synced: Boolean(payload.synced),
+    message: payload.message ?? null,
+    added_nodes_count: Number(payload.added_nodes_count || 0),
+    updated_nodes_count: Number(payload.updated_nodes_count || 0),
+    added_nodes: Array.isArray(payload.added_nodes) ? payload.added_nodes : [],
+    updated_nodes: Array.isArray(payload.updated_nodes) ? payload.updated_nodes : [],
+  }
 }
 
 export async function generateGroupRoadmap(

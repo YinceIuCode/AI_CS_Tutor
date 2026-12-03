@@ -5,16 +5,24 @@ import {
   AlertCircle,
   Check,
   ChevronDown,
+  Clock,
   CloudUpload,
   FileText,
+  Info,
   Loader2,
   Pin,
   Plus,
+  RefreshCw,
   RotateCcw,
   Trash2,
   Zap,
 } from "lucide-react"
-import { type CourseGroup, type RagFile, type RagFileRole } from "@/components/roadmap/ragTypes"
+import {
+  getIngestionEtaSummary,
+  type CourseGroup,
+  type RagFile,
+  type RagFileRole,
+} from "@/components/roadmap/ragTypes"
 import { getFileProgressDisplay } from "@/services"
 
 export interface RoadmapNodeOption {
@@ -35,6 +43,9 @@ export interface RagGroupsSidebarProps {
   onUpdateFilePins: (fileId: string, pinnedNodeIds: string[]) => void
   onDeleteFile: (fileId: string) => void
   onRetryFile?: (fileId: string) => void
+  retryingFileIds?: Set<string>
+  onSyncRoadmap?: () => void
+  isSyncingRoadmap?: boolean
 }
 
 export function FileProgressBar({ file }: { file: RagFile }) {
@@ -286,13 +297,26 @@ export function RagGroupsSidebar({
   onUpdateFilePins,
   onDeleteFile,
   onRetryFile,
+  retryingFileIds,
+  onSyncRoadmap,
+  isSyncingRoadmap = false,
 }: RagGroupsSidebarProps) {
   const fileInputRef = React.useRef<HTMLInputElement>(null)
   const [isDragging, setIsDragging] = React.useState(false)
   const [uploadRole, setUploadRole] = React.useState<RagFileRole>("lecture")
+  const [expandedErrorIds, setExpandedErrorIds] = React.useState<Record<string, boolean>>({})
 
   const files = activeGroup?.files || []
   const hasRoadmap = Boolean(activeGroup?.roadmap && nodeOptions.length > 0)
+  const ingestionEta = React.useMemo(() => getIngestionEtaSummary(files), [files])
+  const unsyncedCount = React.useMemo(() => {
+    if (!hasRoadmap) return 0
+    return files.filter(
+      (f) =>
+        (f.status === "indexed" || f.status === "cached") &&
+        (!Array.isArray(f.pinnedNodeIds) || f.pinnedNodeIds.length === 0)
+    ).length
+  }, [files, hasRoadmap])
 
   return (
     <div className="flex flex-1 flex-col min-h-0 px-3.5 py-3 overflow-hidden">
@@ -310,7 +334,38 @@ export function RagGroupsSidebar({
         className="hidden"
       />
 
-      <div className="shrink-0 mb-3">
+      <div className="shrink-0 mb-3 space-y-2">
+        {hasRoadmap && unsyncedCount > 0 && onSyncRoadmap && (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-purple-500/30 bg-purple-500/10 px-3 py-2">
+            <span className="text-[11px] font-medium text-purple-800 dark:text-purple-200 leading-snug">
+              {unsyncedCount} new {unsyncedCount === 1 ? "document" : "documents"} not synced with Roadmap
+            </span>
+            <button
+              type="button"
+              disabled={isSyncingRoadmap || isProcessing}
+              onClick={onSyncRoadmap}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-purple-500/40 bg-purple-500/15 px-2.5 py-1 font-mono text-[10.5px] font-semibold text-purple-700 hover:bg-purple-500/25 disabled:cursor-not-allowed disabled:opacity-50 dark:text-purple-200 transition-colors"
+            >
+              {isSyncingRoadmap ? (
+                <Loader2 className="size-3 animate-spin" />
+              ) : (
+                <RefreshCw className="size-3" />
+              )}
+              <span>{isSyncingRoadmap ? "Syncing..." : "Sync Roadmap"}</span>
+            </button>
+          </div>
+        )}
+
+        <div className="flex items-center justify-between gap-1.5 px-1 text-[10.5px] font-mono text-[#4B5563] dark:text-slate-400">
+          <span className="truncate">Core courses: instant · New subjects: ~1–3 min</span>
+          <span
+            title="Pre-seeded courses (DSA, OOP, Computer System) index almost instantly via shared chunks. New subjects require full PDF chunking & GPU embedding."
+            className="inline-flex shrink-0 cursor-help text-[#4F46E5] dark:text-cyan-400"
+          >
+            <Info className="size-3.5" />
+          </span>
+        </div>
+
         <div
           onDragOver={(e) => {
             e.preventDefault()
@@ -407,6 +462,10 @@ export function RagGroupsSidebar({
               {uploadError}
             </p>
           )}
+
+          <p className="mt-2 text-[10.5px] text-slate-400/70">
+            Academic PDFs only · Originals stay private.
+          </p>
         </div>
       </div>
 
@@ -418,6 +477,32 @@ export function RagGroupsSidebar({
           {files.length} {files.length === 1 ? "file" : "files"}
         </span>
       </div>
+
+      {ingestionEta && (
+        <div
+          className={`shrink-0 mb-2.5 flex items-start gap-2 rounded-lg border px-2.5 py-2 text-[10.5px] leading-relaxed ${
+            ingestionEta.isCacheHit
+              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+              : "border-indigo-500/30 bg-indigo-500/10 text-indigo-800 dark:text-indigo-200"
+          }`}
+        >
+          {ingestionEta.isCacheHit ? (
+            <Zap className="mt-0.5 size-3.5 shrink-0 text-emerald-500 dark:text-emerald-400" />
+          ) : (
+            <Clock className="mt-0.5 size-3.5 shrink-0 text-indigo-500 dark:text-cyan-400" />
+          )}
+          <span>
+            {ingestionEta.isCacheHit ? (
+              "Matched pre-seeded chunks — finishing up in a few seconds!"
+            ) : (
+              <>
+                <strong className="font-semibold">Estimated time: {ingestionEta.etaLabel}.</strong>{" "}
+                Keep this tab open — you can safely switch tabs and check back shortly.
+              </>
+            )}
+          </span>
+        </div>
+      )}
 
       <div className="flex-1 min-h-0 overflow-y-auto space-y-2.5 pr-1 custom-description-scrollbar">
         {isLoadingGroups ? (
@@ -504,17 +589,34 @@ export function RagGroupsSidebar({
                 <FileProgressBar file={file} />
 
                 {file.status === "error" && (
-                  <div className="flex items-center justify-between gap-2 rounded-md border border-red-500/25 bg-red-500/10 px-2 py-1">
-                    <span className="truncate font-mono text-[10px] text-red-400" title={file.errorMessage || "Indexing failed"}>
+                  <div className="flex items-start justify-between gap-2 rounded-md border border-red-500/25 bg-red-500/10 px-2 py-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedErrorIds((prev) => ({
+                          ...prev,
+                          [file.id]: !prev[file.id],
+                        }))
+                      }
+                      title={file.errorMessage || "Indexing failed"}
+                      className={`min-w-0 flex-1 cursor-pointer text-left font-mono text-[10px] text-red-400 hover:text-red-300 ${
+                        expandedErrorIds[file.id] ? "whitespace-pre-wrap break-all" : "truncate"
+                      }`}
+                    >
                       {file.errorMessage || "Embedding failed (check Ollama)."}
-                    </span>
+                    </button>
                     {onRetryFile && (
                       <button
                         type="button"
+                        disabled={Boolean(retryingFileIds?.has(file.id))}
                         onClick={() => onRetryFile(file.id)}
-                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded bg-red-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-red-300 hover:bg-red-500/30 transition-colors"
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded bg-red-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-red-300 hover:bg-red-500/30 disabled:cursor-not-allowed disabled:opacity-50 transition-colors"
                       >
-                        <RotateCcw className="size-2.5" />
+                        {retryingFileIds?.has(file.id) ? (
+                          <Loader2 className="size-2.5 animate-spin" />
+                        ) : (
+                          <RotateCcw className="size-2.5" />
+                        )}
                         Retry
                       </button>
                     )}

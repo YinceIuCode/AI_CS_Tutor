@@ -10,7 +10,10 @@ from modules.lecture.roadmap_generator import (
     generate_roadmap_skeleton,
 )
 from services.database import DatabaseService
-from services.rag.roadmap_pipeline import prefetch_unlocked_nodes_for_user
+from services.rag.roadmap_pipeline import (
+    prefetch_unlocked_nodes_for_user,
+    resolve_node_expected_task_types,
+)
 
 router = APIRouter(prefix="/api", tags=["Roadmap & Lectures"])
 
@@ -219,6 +222,9 @@ def get_roadmap_node_detail(
         )
 
     complexity = node.get("target_complexity") or node.get("complexity") or ""
+    has_coding, expected_task_types = resolve_node_expected_task_types(
+        node, existing_tasks=raw_tasks
+    )
     return success_response(
         {
             "id": node["id"],
@@ -230,6 +236,8 @@ def get_roadmap_node_detail(
             "target_complexity": complexity,
             "prerequisites": node.get("prerequisites") if isinstance(node.get("prerequisites"), list) else [],
             "groundingStatus": node.get("grounding_status") or "ungrounded",
+            "hasCoding": has_coding,
+            "expectedTaskTypes": expected_task_types,
             "totalTasks": len(formatted_tasks),
             "completedTasks": 0,
             "progress": 0,

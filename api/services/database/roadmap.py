@@ -2,7 +2,7 @@ from typing import Any
 
 from services.database.base import _BaseDatabase, _ClassOrInstanceMethod
 
-_TASK_ROADMAP_COLUMNS = "id,node_id,task_type,title,description,sequence_order"
+_TASK_ROADMAP_COLUMNS = "id,node_id,task_type,title,description,sequence_order,created_at"
 
 
 class Roadmap(_BaseDatabase):

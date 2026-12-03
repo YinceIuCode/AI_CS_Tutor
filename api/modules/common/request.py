@@ -15,6 +15,8 @@ class SignupRequest(BaseModel):
     email: str = Field(..., example="student@offbyone.demo", description="Email duy nhất trong hệ thống")
     password: str = Field(..., example="Demo1234", description="Mật khẩu tài khoản (tối thiểu 8 ký tự)")
     confirmPassword: Optional[str] = Field(None, example="Demo1234", description="Xác nhận lại mật khẩu")
+    policy_accepted: bool = Field(False, description="User accepted Terms of Service and Shared Knowledge Policy")
+    policy_version: Optional[str] = Field("v1.0", description="Accepted policy version")
 
 
 class RefreshRequest(BaseModel):
