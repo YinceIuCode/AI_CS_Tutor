@@ -1448,7 +1448,8 @@ def _generate_node_tasks_locked(
                     "- 'title': string\n"
                     "- 'markdownContent': string (structured Markdown, include citations like [File - Trang X] when provided)\n"
                     "- 'keyTakeaways': list of 3-5 concise strings\n"
-                    "- 'slideReference': string"
+                    "- 'slideReference': string\n"
+                    "When writing LaTeX math inside JSON strings, ALWAYS escape backslashes as '\\\\' (e.g. '\\\\frac', '\\\\nabla')."
                 )
                 theory_user = (
                     f"Module: {label}\nDescription: {description}\n"
@@ -1529,7 +1530,8 @@ def _generate_node_tasks_locked(
                     "Return ONLY valid JSON with keys:\n"
                     "- 'title': string\n"
                     "- 'questions': list of objects with 'question' (str), "
-                    "'options': [{'id':'A'..'D','text':str,'isCorrect':bool}], 'explanation': str"
+                    "'options': [{'id':'A'..'D','text':str,'isCorrect':bool}], 'explanation': str\n"
+                    "When writing LaTeX math inside JSON strings, ALWAYS escape backslashes as '\\\\'."
                 )
                 quiz_user = (
                     f"Module: {label}\nDescription: {description}\n\n"
@@ -1571,7 +1573,8 @@ def _generate_node_tasks_locked(
                 "- Include '// TODO' and NEVER pre-solve the problem.\n"
                 "Return ONLY valid JSON with keys: 'title', 'language' ('C++'), 'problemStatement', "
                 "'constraints' ([str]), 'starterCode' (str), "
-                "'testCases' (3 to 5 objects with 'label', 'input', 'expectedOutput', 'isPublic': bool)."
+                "'testCases' (3 to 5 objects with 'label', 'input', 'expectedOutput', 'isPublic': bool).\n"
+                "When writing LaTeX math inside JSON strings, ALWAYS escape backslashes as '\\\\'."
             )
             coding_user = (
                 f"Module: {label}\nDescription: {description}\n"

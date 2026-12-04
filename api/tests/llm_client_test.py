@@ -1,3 +1,4 @@
+import json
 from unittest.mock import patch
 
 import httpx
@@ -127,3 +128,73 @@ def test_external_llm_failure_raises_when_fallback_disabled(monkeypatch):
         with pytest.raises(httpx.ConnectError):
             call_llm_json("sys", "usr")
         mock_ollama.assert_not_called()
+
+
+def test_parse_llm_json_repairs_unescaped_latex_commands():
+    raw = (
+        '{\n'
+        '  "title": "Gradient Descent",\n'
+        '  "markdownContent": "Compute $\\partial L / \\partial w$, '
+        '\\frac{a}{b}, \\beta \\times \\nabla f(x) and \\[ \\sum_{i=1}^{n} \\alpha_i \\cdot x_i \\].\\n'
+        'Also check \\{x \\in \\mathbb{R} : x \\neq 0\\} and \\theta + \\tau + \\rho \\right).",\n'
+        '  "keyTakeaways": ["Use \\frac{1}{2} factor", "Avoid \\times overflow"]\n'
+        '}'
+    )
+    parsed = parse_llm_json(raw)
+    md = parsed["markdownContent"]
+    assert parsed["title"] == "Gradient Descent"
+    assert r"\partial L / \partial w" in md
+    assert r"\frac{a}{b}" in md
+    assert r"\beta \times \nabla f(x)" in md
+    assert r"\[ \sum_{i=1}^{n} \alpha_i \cdot x_i \]" in md
+    assert r"\{x \in \mathbb{R} : x \neq 0\}" in md
+    assert r"\theta + \tau + \rho \right)" in md
+    assert "\nAlso check" in md
+    assert "\x0c" not in md
+    assert "\x08" not in md
+    assert parsed["keyTakeaways"] == [r"Use \frac{1}{2} factor", r"Avoid \times overflow"]
+
+
+def test_parse_llm_json_handles_think_block_fence_trailing_comma_and_raw_newline():
+    raw = (
+        "<think>Let me draft the JSON with braces {ignored} inside thoughts.</think>\n"
+        "Here is the lesson:\n"
+        "```json\n"
+        "{\n"
+        '  "title": "Backpropagation",\n'
+        '  "markdownContent": "Line 1 with \\nabla L\nLine 2 raw newline",\n'
+        '  "items": ["a", "b",],\n'
+        "}\n"
+        "```\n"
+        "Hope this helps!"
+    )
+    parsed = parse_llm_json(raw)
+    assert parsed["title"] == "Backpropagation"
+    assert parsed["markdownContent"] == "Line 1 with \\nabla L\nLine 2 raw newline"
+    assert parsed["items"] == ["a", "b"]
+
+
+def test_parse_llm_json_preserves_valid_json_escapes_and_code_blocks():
+    expected = {
+        "title": 'Quoted "C++" Lesson',
+        "starterCode": '#include <iostream>\nint main() {\n\tstd::cout << "Hi\\n";\n\treturn 0;\n}',
+        "pythonSnippet": 'def f(x):\n\treturn "\\\\path\\\\to\\\\file"\n',
+        "alreadyEscapedLatex": r"$\frac{a}{b} + \beta \times \nabla f$",
+    }
+    raw = json.dumps(expected, ensure_ascii=False)
+    parsed = parse_llm_json(raw)
+    assert parsed == expected
+
+
+def test_parse_llm_json_logs_diagnostic_head_and_tail_on_failure(caplog):
+    import logging
+
+    broken = '{"title": "Truncated response ' + ("x" * 600)
+    with caplog.at_level(logging.WARNING, logger="services.ai.llm_client"):
+        with pytest.raises(ValueError, match="LLM did not return valid JSON object."):
+            parse_llm_json(broken)
+
+    assert any(
+        f"len={len(broken)}" in rec.message and "Head=" in rec.message and "Tail=" in rec.message
+        for rec in caplog.records
+    )

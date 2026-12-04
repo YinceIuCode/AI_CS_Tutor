@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import os
 import re
 import threading
@@ -9,6 +10,8 @@ from collections.abc import Callable
 from typing import Any, Literal
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 from modules.common.config import (
     EXTERNAL_LLM_API_KEY,
@@ -98,10 +101,91 @@ def resolve_ollama_base_url() -> str:
     return base
 
 
+_LATEX_JSON_ESCAPE_COLLISIONS: dict[str, tuple[str, ...]] = {
+    "b": (
+        "backslash",
+        "because",
+        "begin",
+        "beta",
+        "between",
+        "bigcap",
+        "bigcup",
+        "bigoplus",
+        "bigotimes",
+        "bigvee",
+        "bigwedge",
+        "bigg",
+        "big",
+        "binom",
+        "bmod",
+        "boldsymbol",
+        "bold",
+        "boxed",
+        "box",
+        "breve",
+        "bullet",
+        "bar",
+        "bot",
+    ),
+    "f": ("forall", "frac", "flat", "frown"),
+    "n": (
+        "nabla",
+        "nearrow",
+        "neq",
+        "nexists",
+        "ngeq",
+        "ngtr",
+        "nleq",
+        "nless",
+        "nmid",
+        "notin",
+        "nparallel",
+        "nvdash",
+        "nVdash",
+        "nwarrow",
+    ),
+    "r": (
+        "rangle",
+        "rceil",
+        "rfloor",
+        "rightarrow",
+        "right",
+        "rho",
+        "rvert",
+        "rVert",
+    ),
+    "t": (
+        "tanh",
+        "tau",
+        "textbf",
+        "textit",
+        "textrm",
+        "textstyle",
+        "texttt",
+        "text",
+        "tfrac",
+        "therefore",
+        "theta",
+        "tilde",
+        "times",
+        "triangledown",
+        "triangleleft",
+        "triangleright",
+        "triangle",
+    ),
+}
+
+_HEX_CHARS = frozenset("0123456789abcdefABCDEF")
+_VALID_SIMPLE_ESCAPES = frozenset(('"', "\\", "/"))
+
+
 def strip_thinking_and_fences(raw: str) -> str:
     text = re.sub(r"<think>[\s\S]*?</think>", "", raw or "", flags=re.IGNORECASE).strip()
     if "<think>" in text.lower():
         text = re.split(r"<think>", text, maxsplit=1, flags=re.IGNORECASE)[0].strip()
+    fence_match = re.search(r"```(?:json)?\s*\r?\n([\s\S]*?)\r?\n?```", text, flags=re.IGNORECASE)
+    if fence_match:
+        return fence_match.group(1).strip()
     if text.startswith("```"):
         lines = text.splitlines()
         if lines and lines[0].startswith("```"):
@@ -112,25 +196,183 @@ def strip_thinking_and_fences(raw: str) -> str:
     return text
 
 
+def _extract_outermost_json_object(text: str) -> str | None:
+    start = -1
+    depth = 0
+    in_string = False
+    escape = False
+
+    for idx, ch in enumerate(text):
+        if in_string:
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_string = False
+            continue
+
+        if ch == '"':
+            in_string = True
+        elif ch == "{":
+            if depth == 0:
+                start = idx
+            depth += 1
+        elif ch == "}":
+            if depth > 0:
+                depth -= 1
+                if depth == 0 and start != -1:
+                    return text[start : idx + 1]
+
+    if start != -1:
+        end = text.rfind("}")
+        if end > start:
+            return text[start : end + 1]
+    return None
+
+
+def _matches_latex_collision(text: str, pos: int) -> bool:
+    first = text[pos]
+    commands = _LATEX_JSON_ESCAPE_COLLISIONS.get(first)
+    if not commands:
+        return False
+    for cmd in commands:
+        end = pos + len(cmd)
+        if text.startswith(cmd, pos):
+            if end >= len(text) or not text[end].isalpha():
+                return True
+    return False
+
+
+def _repair_json_text(text: str) -> str:
+    out: list[str] = []
+    in_string = False
+    i = 0
+    n = len(text)
+
+    while i < n:
+        ch = text[i]
+        if not in_string:
+            if ch == '"':
+                in_string = True
+                out.append(ch)
+                i += 1
+                continue
+            if ch == ",":
+                j = i + 1
+                while j < n and text[j] in " \t\r\n":
+                    j += 1
+                if j < n and text[j] in "}]":
+                    i += 1
+                    continue
+            out.append(ch)
+            i += 1
+            continue
+
+        if ch == '"':
+            in_string = False
+            out.append(ch)
+            i += 1
+            continue
+
+        if ch == "\r":
+            if i + 1 < n and text[i + 1] == "\n":
+                out.append("\\n")
+                i += 2
+            else:
+                out.append("\\r")
+                i += 1
+            continue
+
+        if ch == "\n":
+            out.append("\\n")
+            i += 1
+            continue
+
+        if ch == "\t":
+            out.append("\\t")
+            i += 1
+            continue
+
+        if ch == "\\":
+            if i + 1 >= n:
+                out.append("\\\\")
+                i += 1
+                continue
+            nxt = text[i + 1]
+            if nxt in _VALID_SIMPLE_ESCAPES:
+                out.append("\\")
+                out.append(nxt)
+                i += 2
+                continue
+            if nxt == "u":
+                hex_part = text[i + 2 : i + 6]
+                if len(hex_part) == 4 and all(c in _HEX_CHARS for c in hex_part):
+                    out.append(text[i : i + 6])
+                    i += 6
+                    continue
+                out.append("\\\\")
+                i += 1
+                continue
+            if nxt in ("b", "f", "n", "r", "t"):
+                if _matches_latex_collision(text, i + 1):
+                    out.append("\\\\")
+                    i += 1
+                    continue
+                out.append("\\")
+                out.append(nxt)
+                i += 2
+                continue
+            out.append("\\\\")
+            i += 1
+            continue
+
+        out.append(ch)
+        i += 1
+
+    return "".join(out)
+
+
+def _restore_corrupted_latex_controls(value: Any) -> Any:
+    if isinstance(value, str):
+        if "\x0c" in value or "\x08" in value:
+            return value.replace("\x0c", "\\f").replace("\x08", "\\b")
+        return value
+    if isinstance(value, list):
+        return [_restore_corrupted_latex_controls(item) for item in value]
+    if isinstance(value, dict):
+        return {k: _restore_corrupted_latex_controls(v) for k, v in value.items()}
+    return value
+
+
 def parse_llm_json(raw: str) -> dict[str, Any]:
-    text = strip_thinking_and_fences(raw)
-    try:
-        parsed = json.loads(text)
-        if isinstance(parsed, dict):
-            return parsed
-    except json.JSONDecodeError:
-        pass
+    raw_text = raw or ""
+    cleaned = strip_thinking_and_fences(raw_text)
+    extracted = _extract_outermost_json_object(cleaned)
 
-    start = text.find("{")
-    end = text.rfind("}")
-    if start != -1 and end > start:
-        try:
-            parsed = json.loads(text[start : end + 1])
-            if isinstance(parsed, dict):
-                return parsed
-        except json.JSONDecodeError:
-            pass
+    candidates: list[str] = []
+    for candidate in (extracted, cleaned):
+        if candidate and candidate not in candidates:
+            candidates.append(candidate)
 
+    last_error: json.JSONDecodeError | None = None
+    for candidate in candidates:
+        repaired = _repair_json_text(candidate)
+        for attempt in (repaired, candidate):
+            try:
+                parsed = json.loads(attempt)
+                if isinstance(parsed, dict):
+                    return _restore_corrupted_latex_controls(parsed)
+            except json.JSONDecodeError as exc:
+                last_error = exc
+
+    logger.warning(
+        "Failed to parse LLM JSON (len=%d, error=%s). Head=%r | Tail=%r",
+        len(raw_text),
+        last_error,
+        raw_text[:250],
+        raw_text[-250:],
+    )
     raise ValueError("LLM did not return valid JSON object.")
 
 
