@@ -1,0 +1,168 @@
+[
+  {
+    "id": "cses-1646",
+    "topic_slug": "range-queries",
+    "topic_label": "Range Queries",
+    "difficulty": "Easy",
+    "title": "Static Range Sum Queries",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1646",
+    "tags": [
+      "range-queries"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "Given an array of `n` integers, your task is to process `q` queries of the form: what is the sum of values in range `[a,b]`?",
+      "inputFormat": "The first input line has two integers `n` and `q`: the number of values and queries.\n\nThe second line has `n` integers `x_1,x_2,...,x_n`: the array values.\n\nFinally, there are `q` lines describing the queries. Each line has two integers `a` and `b`: what is the sum of values in range `[a,b]`?",
+      "outputFormat": "Print the result of each query.",
+      "constraints": [
+        "`1 <= a <= b <= n`",
+        "`1 <= x_i <= 10^9`",
+        "`1 <= n,q <= 2 * 10^5`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "8 4\n3 2 4 5 1 1 5 3\n2 4\n5 6\n1 8\n3 3\n",
+          "expected": "11\n2\n24\n4\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1647",
+    "topic_slug": "range-queries",
+    "topic_label": "Range Queries",
+    "difficulty": "Easy",
+    "title": "Static Range Minimum Queries",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1647",
+    "tags": [
+      "range-queries"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "Given an array of `n` integers, your task is to process `q` queries of the form: what is the minimum value in range `[a,b]`?",
+      "inputFormat": "The first input line has two integers `n` and `q`: the number of values and queries.\n\nThe second line has `n` integers `x_1,x_2,...,x_n`: the array values.\n\nFinally, there are `q` lines describing the queries. Each line has two integers `a` and `b`: what is the minimum value in range `[a,b]`?",
+      "outputFormat": "Print the result of each query.",
+      "constraints": [
+        "`1 <= a <= b <= n`",
+        "`1 <= x_i <= 10^9`",
+        "`1 <= n,q <= 2 * 10^5`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "8 4\n3 2 4 5 1 1 5 3\n2 4\n5 6\n1 8\n3 3\n",
+          "expected": "2\n1\n1\n4\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1648",
+    "topic_slug": "range-queries",
+    "topic_label": "Range Queries",
+    "difficulty": "Easy",
+    "title": "Dynamic Range Sum Queries",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1648",
+    "tags": [
+      "range-queries"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "Given an array of `n` integers, your task is to process `q` queries of the following types:\n\n- update the value at position `k` to `u`\n\n- what is the sum of values in range `[a,b]`?",
+      "inputFormat": "The first input line has two integers `n` and `q`: the number of values and queries.\n\nThe second line has `n` integers `x_1,x_2,...,x_n`: the array values.\n\nFinally, there are `q` lines describing the queries. Each line has three integers: either \"`1` `k` `u`\" or \"`2` `a` `b`\".",
+      "outputFormat": "Print the result of each query of type 2.",
+      "constraints": [
+        "`1 <= a <= b <= n`",
+        "`1 <= k <= n`",
+        "`1 <= x_i, u <= 10^9`",
+        "`1 <= n,q <= 2 * 10^5`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "8 4\n3 2 4 5 1 1 5 3\n2 1 4\n2 5 6\n1 3 1\n2 1 4\n",
+          "expected": "14\n2\n11\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1649",
+    "topic_slug": "range-queries",
+    "topic_label": "Range Queries",
+    "difficulty": "Medium",
+    "title": "Dynamic Range Minimum Queries",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1649",
+    "tags": [
+      "range-queries"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Medium",
+      "description": "Given an array of `n` integers, your task is to process `q` queries of the following types:\n\n- update the value at position `k` to `u`\n\n- what is the minimum value in range `[a,b]`?",
+      "inputFormat": "The first input line has two integers `n` and `q`: the number of values and queries.\n\nThe second line has `n` integers `x_1,x_2,...,x_n`: the array values.\n\nFinally, there are `q` lines describing the queries. Each line has three integers: either \"`1` `k` `u`\" or \"`2` `a` `b`\".",
+      "outputFormat": "Print the result of each query of type 2.",
+      "constraints": [
+        "`1 <= a <= b <= n`",
+        "`1 <= k <= n`",
+        "`1 <= x_i, u <= 10^9`",
+        "`1 <= n,q <= 2 * 10^5`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "8 4\n3 2 4 5 1 1 5 3\n2 1 4\n2 5 6\n1 2 3\n2 1 4\n",
+          "expected": "2\n1\n3\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  }
+]

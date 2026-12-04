@@ -1,0 +1,164 @@
+[
+  {
+    "id": "cses-1633",
+    "topic_slug": "dynamic-programming",
+    "topic_label": "Dynamic Programming",
+    "difficulty": "Easy",
+    "title": "Dice Combinations",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1633",
+    "tags": [
+      "dynamic-programming"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "Your task is to count the number of ways to construct sum `n` by throwing a dice one or more times. Each throw produces an outcome between `1` and  `6`.\n\nFor example, if `n=3`, there are `4` ways:\n\n- `1+1+1`\n\n- `1+2`\n\n- `2+1`\n\n- `3`",
+      "inputFormat": "The only input line has an integer `n`.",
+      "outputFormat": "Print the number of ways modulo `10^9+7`.",
+      "constraints": [
+        "`1 <= n <= 10^6`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "3\n",
+          "expected": "4\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1634",
+    "topic_slug": "dynamic-programming",
+    "topic_label": "Dynamic Programming",
+    "difficulty": "Easy",
+    "title": "Minimizing Coins",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1634",
+    "tags": [
+      "dynamic-programming"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "Consider a money system consisting of `n` coins. Each coin has a positive integer value. Your task is to produce a sum of money `x` using the available coins in such a way that the number of coins is minimal.\n\nFor example, if the coins are `\\{1,5,7\\}` and the desired sum is `11`, an optimal solution is `5+5+1` which requires `3` coins.",
+      "inputFormat": "The first input line has two integers `n` and `x`: the number of coins and the desired sum of money.\n\nThe second line has `n` distinct integers `c_1,c_2,...,c_n`: the value of each coin.",
+      "outputFormat": "Print one integer: the minimum number of coins. If it is not possible to produce the desired sum, print `-1`.",
+      "constraints": [
+        "`1 <= c_i <= 10^6`",
+        "`1 <= x <= 10^6`",
+        "`1 <= n <= 100`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "3 11\n1 5 7\n",
+          "expected": "3\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1635",
+    "topic_slug": "dynamic-programming",
+    "topic_label": "Dynamic Programming",
+    "difficulty": "Easy",
+    "title": "Coin Combinations I",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1635",
+    "tags": [
+      "dynamic-programming"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "Consider a money system consisting of `n` coins. Each coin has a positive integer value. Your task is to calculate the number of distinct ways you can produce a money sum `x` using the available coins.\n\nFor example, if the coins are `\\{2,3,5\\}` and the desired sum is `9`, there are `8` ways:\n\n- `2+2+5`\n\n- `2+5+2`\n\n- `5+2+2`\n\n- `3+3+3`\n\n- `2+2+2+3`\n\n- `2+2+3+2`\n\n- `2+3+2+2`\n\n- `3+2+2+2`",
+      "inputFormat": "The first input line has two integers `n` and `x`: the number of coins and the desired sum of money.\n\nThe second line has `n` distinct integers `c_1,c_2,...,c_n`: the value of each coin.",
+      "outputFormat": "Print one integer: the number of ways modulo `10^9+7`.",
+      "constraints": [
+        "`1 <= c_i <= 10^6`",
+        "`1 <= x <= 10^6`",
+        "`1 <= n <= 100`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "3 9\n2 3 5\n",
+          "expected": "8\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1636",
+    "topic_slug": "dynamic-programming",
+    "topic_label": "Dynamic Programming",
+    "difficulty": "Medium",
+    "title": "Coin Combinations II",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1636",
+    "tags": [
+      "dynamic-programming"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Medium",
+      "description": "Consider a money system consisting of `n` coins. Each coin has a positive integer value. Your task is to calculate the number of distinct ordered ways you can produce a money sum `x` using the available coins.\n\nFor example, if the coins are `\\{2,3,5\\}` and the desired sum is `9`, there are `3` ways:\n\n- `2+2+5`\n\n- `3+3+3`\n\n- `2+2+2+3`",
+      "inputFormat": "The first input line has two integers `n` and `x`: the number of coins and the desired sum of money.\n\nThe second line has `n` distinct integers `c_1,c_2,...,c_n`: the value of each coin.",
+      "outputFormat": "Print one integer: the number of ways modulo `10^9+7`.",
+      "constraints": [
+        "`1 <= c_i <= 10^6`",
+        "`1 <= x <= 10^6`",
+        "`1 <= n <= 100`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "3 9\n2 3 5\n",
+          "expected": "3\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  }
+]

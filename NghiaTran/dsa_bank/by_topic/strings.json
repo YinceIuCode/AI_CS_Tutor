@@ -1,0 +1,160 @@
+[
+  {
+    "id": "cses-1731",
+    "topic_slug": "strings",
+    "topic_label": "String Algorithms",
+    "difficulty": "Easy",
+    "title": "Word Combinations",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1731",
+    "tags": [
+      "strings"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "You are given a string of length `n` and a dictionary containing `k` words. In how many ways can you create the string using the words?",
+      "inputFormat": "The first input line has a string containing `n` characters between a–z.\n\nThe second line has an integer `k`: the number of words in the dictionary.\n\nFinally there are `k` lines describing the words. Each word is unique and consists of characters a–z.",
+      "outputFormat": "Print the number of ways modulo `10^9+7`.",
+      "constraints": [
+        "the total length of the words is at most `10^6`",
+        "`1 <= k <= 10^5`",
+        "`1 <= n <= 5000`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "ababc\n4\nab\nabab\nc\ncb\n",
+          "expected": "2\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1753",
+    "topic_slug": "strings",
+    "topic_label": "String Algorithms",
+    "difficulty": "Easy",
+    "title": "String Matching",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1753",
+    "tags": [
+      "strings"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "Given a string and a pattern, your task is to count the number of positions where the pattern occurs in the string.",
+      "inputFormat": "The first input line has a string of length `n`, and the second input line has a pattern of length `m`. Both of them consist of characters a–z.",
+      "outputFormat": "Print one integer: the number of occurrences.",
+      "constraints": [
+        "`1 <= n,m <= 10^6`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "saippuakauppias\npp\n",
+          "expected": "2\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1732",
+    "topic_slug": "strings",
+    "topic_label": "String Algorithms",
+    "difficulty": "Easy",
+    "title": "Finding Borders",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1732",
+    "tags": [
+      "strings"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "A border of a string is a prefix that is also a suffix of the string but not the whole string. For example, the borders of `abcababcab` are `ab` and `abcab`.\n\nYour task is to find all border lengths of a given string.",
+      "inputFormat": "The only input line has a string of length `n` consisting of characters a–z.",
+      "outputFormat": "Print all border lengths of the string in increasing order.",
+      "constraints": [
+        "`1 <= n <= 10^6`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "abcababcab\n",
+          "expected": "2 5\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1733",
+    "topic_slug": "strings",
+    "topic_label": "String Algorithms",
+    "difficulty": "Medium",
+    "title": "Finding Periods",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1733",
+    "tags": [
+      "strings"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Medium",
+      "description": "A period of a string is a prefix that can be used to generate the whole string by repeating the prefix. The last repetition may be partial. For example, the periods of `abcabca` are `abc`, `abcabc` and `abcabca`.\n\nYour task is to find all period lengths of a string.",
+      "inputFormat": "The only input line has a string of length `n` consisting of characters a–z.",
+      "outputFormat": "Print all period lengths in increasing order.",
+      "constraints": [
+        "`1 <= n <= 10^6`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "abcabca\n",
+          "expected": "3 6 7\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  }
+]

@@ -1,0 +1,161 @@
+[
+  {
+    "id": "cses-1674",
+    "topic_slug": "trees",
+    "topic_label": "Tree Algorithms",
+    "difficulty": "Easy",
+    "title": "Subordinates",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1674",
+    "tags": [
+      "trees"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "Given the structure of a company, your task is to calculate for each employee the number of their subordinates.",
+      "inputFormat": "The first input line has an integer `n`: the number of employees. The employees are numbered `1,2,...,n`, and employee `1` is the general director of the company.\n\nAfter this, there are `n-1` integers: for each employee `2,3,...,n` their direct boss in the company.",
+      "outputFormat": "Print `n` integers: for each employee `1,2,...,n` the number of their subordinates.",
+      "constraints": [
+        "`1 <= n <= 2 * 10^5`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "5\n1 1 2 3\n",
+          "expected": "4 1 1 0 0\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1130",
+    "topic_slug": "trees",
+    "topic_label": "Tree Algorithms",
+    "difficulty": "Easy",
+    "title": "Tree Matching",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1130",
+    "tags": [
+      "trees"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "You are given a tree consisting of `n` nodes.\n\nA matching is a set of edges where each node is an endpoint of at most one edge. What is the maximum number of edges in a matching?",
+      "inputFormat": "The first input line contains an integer `n`: the number of nodes. The nodes are numbered `1,2,...,n`.\n\nThen there are `n-1` lines describing the edges. Each line contains two integers `a` and `b`: there is an edge between nodes `a` and `b`.",
+      "outputFormat": "Print one integer: the maximum number of pairs.",
+      "constraints": [
+        "`1 <= a,b <= n`",
+        "`1 <= n <= 2 * 10^5`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "5\n1 2\n1 3\n3 4\n3 5\n",
+          "expected": "2\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1131",
+    "topic_slug": "trees",
+    "topic_label": "Tree Algorithms",
+    "difficulty": "Easy",
+    "title": "Tree Diameter",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1131",
+    "tags": [
+      "trees"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "You are given a tree consisting of `n` nodes.\n\nThe diameter of a tree is the maximum distance between two nodes. Your task is to determine the diameter of the tree.",
+      "inputFormat": "The first input line contains an integer `n`: the number of nodes. The nodes are numbered `1,2,...,n`.\n\nThen there are `n-1` lines describing the edges. Each line contains two integers `a` and `b`: there is an edge between nodes `a` and `b`.",
+      "outputFormat": "Print one integer: the diameter of the tree.",
+      "constraints": [
+        "`1 <= a,b <= n`",
+        "`1 <= n <= 2 * 10^5`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "5\n1 2\n1 3\n3 4\n3 5\n",
+          "expected": "3\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1132",
+    "topic_slug": "trees",
+    "topic_label": "Tree Algorithms",
+    "difficulty": "Medium",
+    "title": "Tree Distances I",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1132",
+    "tags": [
+      "trees"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Medium",
+      "description": "You are given a tree consisting of `n` nodes.\n\nYour task is to determine for each node the maximum distance to another node.",
+      "inputFormat": "The first input line contains an integer `n`: the number of nodes. The nodes are numbered `1,2,...,n`.\n\nThen there are `n-1` lines describing the edges. Each line contains two integers `a` and `b`: there is an edge between nodes `a` and `b`.",
+      "outputFormat": "Print `n` integers: for each node `1,2,...,n`, the maximum distance to another node.",
+      "constraints": [
+        "`1 <= a,b <= n`",
+        "`1 <= n <= 2 * 10^5`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "5\n1 2\n1 3\n3 4\n3 5\n",
+          "expected": "2 3 2 3 3\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  }
+]

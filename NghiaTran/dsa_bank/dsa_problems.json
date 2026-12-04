@@ -1,0 +1,1126 @@
+[
+  {
+    "id": "cses-1068",
+    "topic_slug": "introductory",
+    "topic_label": "Introductory Problems",
+    "difficulty": "Easy",
+    "title": "Weird Algorithm",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1068",
+    "tags": [
+      "introductory"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "Consider an algorithm that takes as input a positive integer `n`. If `n` is even, the algorithm divides it by two, and if `n` is odd, the algorithm multiplies it by three and adds one. The algorithm repeats this, until `n` is one. For example, the sequence for `n=3` is as follows:\n`3 -> 10 -> 5 -> 16 -> 8 -> 4 -> 2 -> 1`\nYour task is to simulate the execution of the algorithm for a given value of `n`.",
+      "inputFormat": "The only input line contains an integer `n`.",
+      "outputFormat": "Print a line that contains all values of `n` during the algorithm.",
+      "constraints": [
+        "`1 <= n <= 10^6`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "3\n",
+          "expected": "3 10 5 16 8 4 2 1\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1083",
+    "topic_slug": "introductory",
+    "topic_label": "Introductory Problems",
+    "difficulty": "Easy",
+    "title": "Missing Number",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1083",
+    "tags": [
+      "introductory"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "You are given all numbers between `1,2,...,n` except one. Your task is to find the missing number.",
+      "inputFormat": "The first input line contains an integer `n`.\n\nThe second line contains `n-1` numbers. Each number is distinct and between `1` and `n` (inclusive).",
+      "outputFormat": "Print the missing number.",
+      "constraints": [
+        "`2 <= n <= 2 * 10^5`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "5\n2 3 1 5\n",
+          "expected": "4\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1069",
+    "topic_slug": "introductory",
+    "topic_label": "Introductory Problems",
+    "difficulty": "Easy",
+    "title": "Repetitions",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1069",
+    "tags": [
+      "introductory"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "You are given a DNA sequence: a string consisting of characters A, C, G, and T. Your task is to find the longest repetition in the sequence. This is a maximum-length substring containing only one type of character.",
+      "inputFormat": "The only input line contains a string of `n` characters.",
+      "outputFormat": "Print one integer: the length of the longest repetition.",
+      "constraints": [
+        "`1 <= n <= 10^6`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "ATTCGGGA\n",
+          "expected": "3\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1094",
+    "topic_slug": "introductory",
+    "topic_label": "Introductory Problems",
+    "difficulty": "Medium",
+    "title": "Increasing Array",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1094",
+    "tags": [
+      "introductory"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Medium",
+      "description": "You are given an array of `n` integers. You want to modify the array so that it is increasing, i.e., every element is at least as large as the previous element.\n\nOn each move, you may increase the value of any element by one. What is the minimum number of moves required?",
+      "inputFormat": "The first input line contains an integer `n`: the size of the array.\n\nThen, the second line contains `n` integers `x_1,x_2,...,x_n`: the contents of the array.",
+      "outputFormat": "Print the minimum number of moves.",
+      "constraints": [
+        "`1 <= x_i <= 10^9`",
+        "`1 <= n <= 2 * 10^5`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "5\n3 2 5 1 7\n",
+          "expected": "5\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1621",
+    "topic_slug": "sorting-searching",
+    "topic_label": "Sorting and Searching",
+    "difficulty": "Easy",
+    "title": "Distinct Numbers",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1621",
+    "tags": [
+      "sorting-searching"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "You are given a list of `n` integers, and your task is to calculate the number of distinct values in the list.",
+      "inputFormat": "The first input line has an integer `n`: the number of values.\n\nThe second line has `n` integers `x_1,x_2,...,x_n`.",
+      "outputFormat": "Print one integers: the number of distinct values.",
+      "constraints": [
+        "`1 <= x_i <= 10^9`",
+        "`1 <= n <= 2 * 10^5`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "5\n2 3 2 2 3\n",
+          "expected": "2\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1084",
+    "topic_slug": "sorting-searching",
+    "topic_label": "Sorting and Searching",
+    "difficulty": "Easy",
+    "title": "Apartments",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1084",
+    "tags": [
+      "sorting-searching"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "There are `n` applicants and `m` free apartments. Your task is to distribute the apartments so that as many applicants as possible will get an apartment.\n\nEach applicant has a desired apartment size, and they will accept any apartment whose size is close enough to the desired size.",
+      "inputFormat": "The first input line has three integers `n`, `m`, and `k`: the number of applicants, the number of apartments, and the maximum allowed difference.\n\nThe next line contains `n` integers `a_1, a_2, ..., a_n`: the desired apartment size of each applicant. If the desired size of an applicant is `x`, they will accept any apartment whose size is between `x-k` and `x+k`.\n\nThe last line contains `m` integers `b_1, b_2, ..., b_m`: the size of each apartment.",
+      "outputFormat": "Print one integer: the number of applicants who will get an apartment.",
+      "constraints": [
+        "`1 <= a_i, b_i <= 10^9`",
+        "`0 <= k <= 10^9`",
+        "`1 <= n, m <= 2 * 10^5`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "4 3 5\n60 45 80 60\n30 60 75\n",
+          "expected": "2\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1090",
+    "topic_slug": "sorting-searching",
+    "topic_label": "Sorting and Searching",
+    "difficulty": "Easy",
+    "title": "Ferris Wheel",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1090",
+    "tags": [
+      "sorting-searching"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "There are `n` children who want to go to a Ferris wheel, and your task is to find a gondola for each child.\n\nEach gondola may have one or two children in it, and in addition, the total weight in a gondola may not exceed `x`. You know the weight of every child.\n\nWhat is the minimum number of gondolas needed for the children?",
+      "inputFormat": "The first input line contains two integers `n` and `x`: the number of children and the maximum allowed weight.\n\nThe next line contains `n` integers `p_1,p_2,...,p_n`: the weight of each child.",
+      "outputFormat": "Print one integer: the minimum number of gondolas.",
+      "constraints": [
+        "`1 <= p_i <= x`",
+        "`1 <= x <= 10^9`",
+        "`1 <= n <= 2 * 10^5`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "4 10\n7 2 3 9\n",
+          "expected": "3\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1091",
+    "topic_slug": "sorting-searching",
+    "topic_label": "Sorting and Searching",
+    "difficulty": "Medium",
+    "title": "Concert Tickets",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1091",
+    "tags": [
+      "sorting-searching"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Medium",
+      "description": "There are `n` concert tickets available, each with a certain price. Then, `m` customers arrive, one after another.\n\nEach customer announces the maximum price they are willing to pay for a ticket, and after this, they will get a ticket with the nearest possible price such that it does not exceed the maximum price.",
+      "inputFormat": "The first input line contains integers `n` and `m`: the number of tickets and the number of customers.\n\nThe next line contains `n` integers `h_1,h_2,...,h_n`: the price of each ticket.\n\nThe last line contains `m` integers `t_1,t_2,...,t_m`: the maximum price for each customer in the order they arrive.",
+      "outputFormat": "Print, for each customer, the price that they will pay for their ticket. After this, the ticket cannot be purchased again.\n\nIf a customer cannot get any ticket, print `-1`.",
+      "constraints": [
+        "`1 <= h_i, t_i <= 10^9`",
+        "`1 <= n, m <= 2 * 10^5`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "5 3\n5 3 7 8 5\n4 8 3\n",
+          "expected": "3\n8\n-1\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1633",
+    "topic_slug": "dynamic-programming",
+    "topic_label": "Dynamic Programming",
+    "difficulty": "Easy",
+    "title": "Dice Combinations",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1633",
+    "tags": [
+      "dynamic-programming"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "Your task is to count the number of ways to construct sum `n` by throwing a dice one or more times. Each throw produces an outcome between `1` and  `6`.\n\nFor example, if `n=3`, there are `4` ways:\n\n- `1+1+1`\n\n- `1+2`\n\n- `2+1`\n\n- `3`",
+      "inputFormat": "The only input line has an integer `n`.",
+      "outputFormat": "Print the number of ways modulo `10^9+7`.",
+      "constraints": [
+        "`1 <= n <= 10^6`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "3\n",
+          "expected": "4\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1634",
+    "topic_slug": "dynamic-programming",
+    "topic_label": "Dynamic Programming",
+    "difficulty": "Easy",
+    "title": "Minimizing Coins",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1634",
+    "tags": [
+      "dynamic-programming"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "Consider a money system consisting of `n` coins. Each coin has a positive integer value. Your task is to produce a sum of money `x` using the available coins in such a way that the number of coins is minimal.\n\nFor example, if the coins are `\\{1,5,7\\}` and the desired sum is `11`, an optimal solution is `5+5+1` which requires `3` coins.",
+      "inputFormat": "The first input line has two integers `n` and `x`: the number of coins and the desired sum of money.\n\nThe second line has `n` distinct integers `c_1,c_2,...,c_n`: the value of each coin.",
+      "outputFormat": "Print one integer: the minimum number of coins. If it is not possible to produce the desired sum, print `-1`.",
+      "constraints": [
+        "`1 <= c_i <= 10^6`",
+        "`1 <= x <= 10^6`",
+        "`1 <= n <= 100`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "3 11\n1 5 7\n",
+          "expected": "3\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1635",
+    "topic_slug": "dynamic-programming",
+    "topic_label": "Dynamic Programming",
+    "difficulty": "Easy",
+    "title": "Coin Combinations I",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1635",
+    "tags": [
+      "dynamic-programming"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "Consider a money system consisting of `n` coins. Each coin has a positive integer value. Your task is to calculate the number of distinct ways you can produce a money sum `x` using the available coins.\n\nFor example, if the coins are `\\{2,3,5\\}` and the desired sum is `9`, there are `8` ways:\n\n- `2+2+5`\n\n- `2+5+2`\n\n- `5+2+2`\n\n- `3+3+3`\n\n- `2+2+2+3`\n\n- `2+2+3+2`\n\n- `2+3+2+2`\n\n- `3+2+2+2`",
+      "inputFormat": "The first input line has two integers `n` and `x`: the number of coins and the desired sum of money.\n\nThe second line has `n` distinct integers `c_1,c_2,...,c_n`: the value of each coin.",
+      "outputFormat": "Print one integer: the number of ways modulo `10^9+7`.",
+      "constraints": [
+        "`1 <= c_i <= 10^6`",
+        "`1 <= x <= 10^6`",
+        "`1 <= n <= 100`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "3 9\n2 3 5\n",
+          "expected": "8\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1636",
+    "topic_slug": "dynamic-programming",
+    "topic_label": "Dynamic Programming",
+    "difficulty": "Medium",
+    "title": "Coin Combinations II",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1636",
+    "tags": [
+      "dynamic-programming"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Medium",
+      "description": "Consider a money system consisting of `n` coins. Each coin has a positive integer value. Your task is to calculate the number of distinct ordered ways you can produce a money sum `x` using the available coins.\n\nFor example, if the coins are `\\{2,3,5\\}` and the desired sum is `9`, there are `3` ways:\n\n- `2+2+5`\n\n- `3+3+3`\n\n- `2+2+2+3`",
+      "inputFormat": "The first input line has two integers `n` and `x`: the number of coins and the desired sum of money.\n\nThe second line has `n` distinct integers `c_1,c_2,...,c_n`: the value of each coin.",
+      "outputFormat": "Print one integer: the number of ways modulo `10^9+7`.",
+      "constraints": [
+        "`1 <= c_i <= 10^6`",
+        "`1 <= x <= 10^6`",
+        "`1 <= n <= 100`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "3 9\n2 3 5\n",
+          "expected": "3\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1192",
+    "topic_slug": "graphs",
+    "topic_label": "Graph Algorithms",
+    "difficulty": "Easy",
+    "title": "Counting Rooms",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1192",
+    "tags": [
+      "graphs"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "You are given a map of a building, and your task is to count the number of its rooms. The size of the map is `n * m` squares, and each square is either floor or wall. You can walk left, right, up, and down through the floor squares.",
+      "inputFormat": "The first input line has two integers `n` and `m`: the height and width of the map.\n\nThen there are `n` lines of `m` characters describing the map. Each character is either `.` (floor) or `#` (wall).",
+      "outputFormat": "Print one integer: the number of rooms.",
+      "constraints": [
+        "`1 <= n,m <= 1000`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "5 8\n########\n#..#...#\n####.#.#\n#..#...#\n########\n",
+          "expected": "3\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1193",
+    "topic_slug": "graphs",
+    "topic_label": "Graph Algorithms",
+    "difficulty": "Easy",
+    "title": "Labyrinth",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1193",
+    "tags": [
+      "graphs"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "You are given a map of a labyrinth, and your task is to find a path from start to end. You can walk left, right, up and down.",
+      "inputFormat": "The first input line has two integers `n` and `m`: the height and width of the map.\n\nThen there are `n` lines of `m` characters describing the labyrinth. Each character is `.` (floor), `#` (wall), `A` (start), or `B` (end). There is exactly one `A` and one `B` in the input.",
+      "outputFormat": "First print \"YES\", if there is a path, and \"NO\" otherwise.\n\nIf there is a path, print the length of the shortest such path and its description as a string consisting of characters `L` (left), `R` (right), `U` (up), and `D` (down). You can print any valid solution.",
+      "constraints": [
+        "`1 <= n,m <= 1000`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "5 8\n########\n#.A#...#\n#.##.#B#\n#......#\n########\n",
+          "expected": "YES\n9\nLDDRRRRRU\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1666",
+    "topic_slug": "graphs",
+    "topic_label": "Graph Algorithms",
+    "difficulty": "Easy",
+    "title": "Building Roads",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1666",
+    "tags": [
+      "graphs"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "Byteland has `n` cities, and `m` roads between them. The goal is to construct new roads so that there is a route between any two cities.\n\nYour task is to find out the minimum number of roads required, and also determine which roads should be built.",
+      "inputFormat": "The first input line has two integers `n` and `m`: the number of cities and roads. The cities are numbered `1,2,...,n`.\n\nAfter that, there are `m` lines describing the roads. Each line has two integers `a` and `b`: there is a road between those cities.\n\nA road always connects two different cities, and there is at most one road between any two cities.",
+      "outputFormat": "First print an integer `k`: the number of required roads.\n\nThen, print `k` lines that describe the new roads. You can print any valid solution.",
+      "constraints": [
+        "`1 <= a,b <= n`",
+        "`1 <= m <= 2 * 10^5`",
+        "`1 <= n <= 10^5`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "4 2\n1 2\n3 4\n",
+          "expected": "1\n2 3\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1667",
+    "topic_slug": "graphs",
+    "topic_label": "Graph Algorithms",
+    "difficulty": "Medium",
+    "title": "Message Route",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1667",
+    "tags": [
+      "graphs"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Medium",
+      "description": "Syrjälä's network has `n` computers and `m` connections. Your task is to find out if Uolevi can send a message to Maija, and if it is possible, what is the minimum number of computers on such a route.",
+      "inputFormat": "The first input line has two integers `n` and `m`: the number of computers and connections. The computers are numbered `1,2,...,n`. Uolevi's computer is `1` and Maija's computer is `n`.\n\nThen, there are `m` lines describing the connections. Each line has two integers `a` and `b`: there is a connection between those computers.\n\nEvery connection is between two different computers, and there is at most one connection between any two computers.",
+      "outputFormat": "If it is possible to send a message, first print `k`: the minimum number of computers on a valid route. After this, print an example of such a route. You can print any valid solution.\n\nIf there are no routes, print \"IMPOSSIBLE\".",
+      "constraints": [
+        "`1 <= a,b <= n`",
+        "`1 <= m <= 2 * 10^5`",
+        "`2 <= n <= 10^5`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "5 5\n1 2\n1 3\n1 4\n2 3\n5 4\n",
+          "expected": "3\n1 4 5\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1646",
+    "topic_slug": "range-queries",
+    "topic_label": "Range Queries",
+    "difficulty": "Easy",
+    "title": "Static Range Sum Queries",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1646",
+    "tags": [
+      "range-queries"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "Given an array of `n` integers, your task is to process `q` queries of the form: what is the sum of values in range `[a,b]`?",
+      "inputFormat": "The first input line has two integers `n` and `q`: the number of values and queries.\n\nThe second line has `n` integers `x_1,x_2,...,x_n`: the array values.\n\nFinally, there are `q` lines describing the queries. Each line has two integers `a` and `b`: what is the sum of values in range `[a,b]`?",
+      "outputFormat": "Print the result of each query.",
+      "constraints": [
+        "`1 <= a <= b <= n`",
+        "`1 <= x_i <= 10^9`",
+        "`1 <= n,q <= 2 * 10^5`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "8 4\n3 2 4 5 1 1 5 3\n2 4\n5 6\n1 8\n3 3\n",
+          "expected": "11\n2\n24\n4\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1647",
+    "topic_slug": "range-queries",
+    "topic_label": "Range Queries",
+    "difficulty": "Easy",
+    "title": "Static Range Minimum Queries",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1647",
+    "tags": [
+      "range-queries"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "Given an array of `n` integers, your task is to process `q` queries of the form: what is the minimum value in range `[a,b]`?",
+      "inputFormat": "The first input line has two integers `n` and `q`: the number of values and queries.\n\nThe second line has `n` integers `x_1,x_2,...,x_n`: the array values.\n\nFinally, there are `q` lines describing the queries. Each line has two integers `a` and `b`: what is the minimum value in range `[a,b]`?",
+      "outputFormat": "Print the result of each query.",
+      "constraints": [
+        "`1 <= a <= b <= n`",
+        "`1 <= x_i <= 10^9`",
+        "`1 <= n,q <= 2 * 10^5`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "8 4\n3 2 4 5 1 1 5 3\n2 4\n5 6\n1 8\n3 3\n",
+          "expected": "2\n1\n1\n4\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1648",
+    "topic_slug": "range-queries",
+    "topic_label": "Range Queries",
+    "difficulty": "Easy",
+    "title": "Dynamic Range Sum Queries",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1648",
+    "tags": [
+      "range-queries"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "Given an array of `n` integers, your task is to process `q` queries of the following types:\n\n- update the value at position `k` to `u`\n\n- what is the sum of values in range `[a,b]`?",
+      "inputFormat": "The first input line has two integers `n` and `q`: the number of values and queries.\n\nThe second line has `n` integers `x_1,x_2,...,x_n`: the array values.\n\nFinally, there are `q` lines describing the queries. Each line has three integers: either \"`1` `k` `u`\" or \"`2` `a` `b`\".",
+      "outputFormat": "Print the result of each query of type 2.",
+      "constraints": [
+        "`1 <= a <= b <= n`",
+        "`1 <= k <= n`",
+        "`1 <= x_i, u <= 10^9`",
+        "`1 <= n,q <= 2 * 10^5`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "8 4\n3 2 4 5 1 1 5 3\n2 1 4\n2 5 6\n1 3 1\n2 1 4\n",
+          "expected": "14\n2\n11\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1649",
+    "topic_slug": "range-queries",
+    "topic_label": "Range Queries",
+    "difficulty": "Medium",
+    "title": "Dynamic Range Minimum Queries",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1649",
+    "tags": [
+      "range-queries"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Medium",
+      "description": "Given an array of `n` integers, your task is to process `q` queries of the following types:\n\n- update the value at position `k` to `u`\n\n- what is the minimum value in range `[a,b]`?",
+      "inputFormat": "The first input line has two integers `n` and `q`: the number of values and queries.\n\nThe second line has `n` integers `x_1,x_2,...,x_n`: the array values.\n\nFinally, there are `q` lines describing the queries. Each line has three integers: either \"`1` `k` `u`\" or \"`2` `a` `b`\".",
+      "outputFormat": "Print the result of each query of type 2.",
+      "constraints": [
+        "`1 <= a <= b <= n`",
+        "`1 <= k <= n`",
+        "`1 <= x_i, u <= 10^9`",
+        "`1 <= n,q <= 2 * 10^5`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "8 4\n3 2 4 5 1 1 5 3\n2 1 4\n2 5 6\n1 2 3\n2 1 4\n",
+          "expected": "2\n1\n3\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1674",
+    "topic_slug": "trees",
+    "topic_label": "Tree Algorithms",
+    "difficulty": "Easy",
+    "title": "Subordinates",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1674",
+    "tags": [
+      "trees"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "Given the structure of a company, your task is to calculate for each employee the number of their subordinates.",
+      "inputFormat": "The first input line has an integer `n`: the number of employees. The employees are numbered `1,2,...,n`, and employee `1` is the general director of the company.\n\nAfter this, there are `n-1` integers: for each employee `2,3,...,n` their direct boss in the company.",
+      "outputFormat": "Print `n` integers: for each employee `1,2,...,n` the number of their subordinates.",
+      "constraints": [
+        "`1 <= n <= 2 * 10^5`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "5\n1 1 2 3\n",
+          "expected": "4 1 1 0 0\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1130",
+    "topic_slug": "trees",
+    "topic_label": "Tree Algorithms",
+    "difficulty": "Easy",
+    "title": "Tree Matching",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1130",
+    "tags": [
+      "trees"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "You are given a tree consisting of `n` nodes.\n\nA matching is a set of edges where each node is an endpoint of at most one edge. What is the maximum number of edges in a matching?",
+      "inputFormat": "The first input line contains an integer `n`: the number of nodes. The nodes are numbered `1,2,...,n`.\n\nThen there are `n-1` lines describing the edges. Each line contains two integers `a` and `b`: there is an edge between nodes `a` and `b`.",
+      "outputFormat": "Print one integer: the maximum number of pairs.",
+      "constraints": [
+        "`1 <= a,b <= n`",
+        "`1 <= n <= 2 * 10^5`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "5\n1 2\n1 3\n3 4\n3 5\n",
+          "expected": "2\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1131",
+    "topic_slug": "trees",
+    "topic_label": "Tree Algorithms",
+    "difficulty": "Easy",
+    "title": "Tree Diameter",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1131",
+    "tags": [
+      "trees"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "You are given a tree consisting of `n` nodes.\n\nThe diameter of a tree is the maximum distance between two nodes. Your task is to determine the diameter of the tree.",
+      "inputFormat": "The first input line contains an integer `n`: the number of nodes. The nodes are numbered `1,2,...,n`.\n\nThen there are `n-1` lines describing the edges. Each line contains two integers `a` and `b`: there is an edge between nodes `a` and `b`.",
+      "outputFormat": "Print one integer: the diameter of the tree.",
+      "constraints": [
+        "`1 <= a,b <= n`",
+        "`1 <= n <= 2 * 10^5`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "5\n1 2\n1 3\n3 4\n3 5\n",
+          "expected": "3\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1132",
+    "topic_slug": "trees",
+    "topic_label": "Tree Algorithms",
+    "difficulty": "Medium",
+    "title": "Tree Distances I",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1132",
+    "tags": [
+      "trees"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Medium",
+      "description": "You are given a tree consisting of `n` nodes.\n\nYour task is to determine for each node the maximum distance to another node.",
+      "inputFormat": "The first input line contains an integer `n`: the number of nodes. The nodes are numbered `1,2,...,n`.\n\nThen there are `n-1` lines describing the edges. Each line contains two integers `a` and `b`: there is an edge between nodes `a` and `b`.",
+      "outputFormat": "Print `n` integers: for each node `1,2,...,n`, the maximum distance to another node.",
+      "constraints": [
+        "`1 <= a,b <= n`",
+        "`1 <= n <= 2 * 10^5`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "5\n1 2\n1 3\n3 4\n3 5\n",
+          "expected": "2 3 2 3 3\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1731",
+    "topic_slug": "strings",
+    "topic_label": "String Algorithms",
+    "difficulty": "Easy",
+    "title": "Word Combinations",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1731",
+    "tags": [
+      "strings"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "You are given a string of length `n` and a dictionary containing `k` words. In how many ways can you create the string using the words?",
+      "inputFormat": "The first input line has a string containing `n` characters between a–z.\n\nThe second line has an integer `k`: the number of words in the dictionary.\n\nFinally there are `k` lines describing the words. Each word is unique and consists of characters a–z.",
+      "outputFormat": "Print the number of ways modulo `10^9+7`.",
+      "constraints": [
+        "the total length of the words is at most `10^6`",
+        "`1 <= k <= 10^5`",
+        "`1 <= n <= 5000`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "ababc\n4\nab\nabab\nc\ncb\n",
+          "expected": "2\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1753",
+    "topic_slug": "strings",
+    "topic_label": "String Algorithms",
+    "difficulty": "Easy",
+    "title": "String Matching",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1753",
+    "tags": [
+      "strings"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "Given a string and a pattern, your task is to count the number of positions where the pattern occurs in the string.",
+      "inputFormat": "The first input line has a string of length `n`, and the second input line has a pattern of length `m`. Both of them consist of characters a–z.",
+      "outputFormat": "Print one integer: the number of occurrences.",
+      "constraints": [
+        "`1 <= n,m <= 10^6`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "saippuakauppias\npp\n",
+          "expected": "2\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1732",
+    "topic_slug": "strings",
+    "topic_label": "String Algorithms",
+    "difficulty": "Easy",
+    "title": "Finding Borders",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1732",
+    "tags": [
+      "strings"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "A border of a string is a prefix that is also a suffix of the string but not the whole string. For example, the borders of `abcababcab` are `ab` and `abcab`.\n\nYour task is to find all border lengths of a given string.",
+      "inputFormat": "The only input line has a string of length `n` consisting of characters a–z.",
+      "outputFormat": "Print all border lengths of the string in increasing order.",
+      "constraints": [
+        "`1 <= n <= 10^6`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "abcababcab\n",
+          "expected": "2 5\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  },
+  {
+    "id": "cses-1733",
+    "topic_slug": "strings",
+    "topic_label": "String Algorithms",
+    "difficulty": "Medium",
+    "title": "Finding Periods",
+    "source": "cses",
+    "source_url": "https://cses.fi/problemset/task/1733",
+    "tags": [
+      "strings"
+    ],
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Medium",
+      "description": "A period of a string is a prefix that can be used to generate the whole string by repeating the prefix. The last repetition may be partial. For example, the periods of `abcabca` are `abc`, `abcabc` and `abcabca`.\n\nYour task is to find all period lengths of a string.",
+      "inputFormat": "The only input line has a string of length `n` consisting of characters a–z.",
+      "outputFormat": "Print all period lengths in increasing order.",
+      "constraints": [
+        "`1 <= n <= 10^6`",
+        "Time limit: 1.00 s",
+        "Memory limit: 512 MB"
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "abcabca\n",
+          "expected": "3 6 7\n",
+          "isPublic": true
+        }
+      ],
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": ""
+      }
+    }
+  }
+]

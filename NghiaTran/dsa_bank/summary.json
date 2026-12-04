@@ -1,0 +1,13 @@
+{
+  "total": 28,
+  "topics": {
+    "dynamic-programming": 4,
+    "graphs": 4,
+    "introductory": 4,
+    "range-queries": 4,
+    "sorting-searching": 4,
+    "strings": 4,
+    "trees": 4
+  },
+  "source": "cses"
+}
