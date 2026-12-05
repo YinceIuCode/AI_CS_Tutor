@@ -1,0 +1,199 @@
+[
+  {
+    "id": "aoj-ITP2_1_A",
+    "course_code": "ITP2",
+    "topic_slug": "stl-containers",
+    "topic_label": "Dynamic Arrays, Deque & Linked List",
+    "difficulty": "Easy",
+    "title": "Vector",
+    "source": "aoj",
+    "source_url": "https://onlinejudge.u-aizu.ac.jp/courses/lesson/8/ITP2/1/ITP2_1_A",
+    "tags": [
+      "itp2",
+      "itp2_1",
+      "stl-containers"
+    ],
+    "solution_code": "#pragma region Macros\n\n#include <bits/extc++.h>\nusing namespace std;\nusing namespace __gnu_pbds;\n// using namespace __gnu_cxx;\n\n#define TO_STRING(VariableName) # VariableName\n#define pb emplace_back\n#define pf emplace_front\n#define push emplace\n#define int ll\n#define endl '\\n'\n\nusing ll = long long;\nusing ld = long double;\nconst ld PI = acos(-1);\nconst ld EPS = 1e-10;\nconst int INF = 1 << 30;\nconst ll INFL = 1LL << 60;\n// const ll MOD = 998244353;\nconst ll MOD = 1000000007;\n\nint ceil(int x, int y) {return (x > 0 ? (x + y - 1) / y : x / y);}\nint POW(int x, int y) {\n    if (y != (int)(y) or y < 0 or x != 0 && x != 1 && y > 64) {cout << \"Error\" << endl;return 0;}\n    if (y == 0) return 1;\n    if (y % 2 == 0) return POW(x * x, y / 2);\n    return x * POW(x, y - 1);\n}\n\n__attribute__((constructor))\nvoid constructor() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n    cout << fixed << setprecision(15);\n}\n\n#pragma endregion\n\nsigned main() {\n    int Q;\n    cin >> Q;\n\n    deque<int> dq;\n    int q1, q2, q3;\n    for (int i = 0; i < Q; i++) {\n        cin >> q1;\n        if (q1 == 0) {\n            cin >> q2;\n            dq.pb(q2);\n        } else if (q1 == 1) {\n            cin >> q2;\n            cout << dq[q2] << endl;\n        } else {\n            dq.pop_back();\n        }\n    }\n}\n",
+    "solution_language": "C++17",
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "For a dynamic array $A = \\{a_0, a_1, ...\\}$ of integers, perform a sequence of the following operations:\n\n  - pushBack($x$): add element $x$ at the end of $A$\n\n  - randomAccess($p$):print element $a_p$\n\n  - popBack(): delete the last element of $A$\n\n$A$ is a 0-origin array and it is empty in the initial state.",
+      "inputFormat": "The input is given in the following format.\n\n$q$\n$query_1$\n$query_2$\n:\n$query_q$\n\n  Each query $query_i$ is given by\n\n0 $x$\n\nor\n\n1 $p$\n\nor\n\n2\n\n  where the first digits 0, 1 and 2 represent pushBack, randomAccess and popBack operations respectively.\n\n  randomAccess and popBack operations will not be given for an empty array.",
+      "outputFormat": "For each randomAccess, print $a_p$ in a line.",
+      "constraints": [
+        "$1 <= q <= 200,000$",
+        "$0 <= p < $ the size of $A$",
+        "$-1,000,000,000 <= x <= 1,000,000,000$",
+        "Time limit: 1 s",
+        "Memory limit: 256 MB"
+      ],
+      "examples": [
+        {
+          "input": "8\n0 1\n0 2\n0 3\n2\n0 4\n1 0\n1 1\n1 2\n",
+          "output": "1\n2\n4\n",
+          "explanation": ""
+        }
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <string>\n#include <algorithm>\n#include <deque>\n#include <list>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "8\n0 1\n0 2\n0 3\n2\n0 4\n1 0\n1 1\n1 2\n",
+          "expected": "1\n2\n4\n",
+          "isPublic": true
+        },
+        {
+          "label": "Hidden 1",
+          "input": "3\n0 1\n1 0\n2\n",
+          "expected": "1\n",
+          "isPublic": false
+        },
+        {
+          "label": "Hidden 2",
+          "input": "10\n0 1\n0 2\n0 3\n2\n0 4\n0 5\n0 6\n1 0\n1 2\n1 4\n",
+          "expected": "1\n4\n6\n",
+          "isPublic": false
+        },
+        {
+          "label": "Hidden 3",
+          "input": "70\n0 3\n0 6\n0 7\n0 5\n0 3\n2\n1 1\n0 2\n0 7\n0 0\n0 9\n0 3\n2\n1 4\n0 1\n0 8\n0 7\n0 9\n0 2\n2\n2\n1 10\n1 7\n0 8\n0 9\n0 7\n0 3\n0 6\n2\n1 3\n0 9\n0 4\n0 7\n0 8\n0 4\n2\n1 7\n0 0\n0 6\n0 3\n0 2\n0 0\n2\n0 5\n0 4\n0 7\n0 6\n0 5\n2\n1 2\n1 9\n0 5\n0 4\n0 7\n0 4\n0 4\n0 7\n0 8\n0 6\n0 8\n0 8\n1 0\n1 6\n0 0\n0 6\n0 8\n0 9\n0 2\n2\n1 5\n",
+          "expected": "6\n2\n7\n9\n5\n9\n7\n8\n3\n0\n7\n",
+          "isPublic": false
+        },
+        {
+          "label": "Hidden 4",
+          "input": "283\n0 0\n0 4\n0 8\n0 7\n0 1\n2\n2\n1 0\n1 1\n1 2\n0 2\n0 2\n0 6\n0 1\n0 0\n2\n1 0\n1 1\n1 2\n1 3\n1 4\n1 5\n1 6\n0 5\n0 9\n0 4\n0 9\n0 0\n1 0\n1 1\n1 2\n1 3\n1 4\n1 5\n1 6\n1 7\n1 8\n1 9\n1 10\n1 11\n0 1\n0 7\n0 7\n0 1\n0 1\n2\n1 0\n1 1\n1 2\n1 3\n1 4\n1 5\n1 6\n1 7\n1 8\n1 9\n1 10\n1 11\n1 12\n1 13\n1 14\n1 15\n0 7\n0 7\n0 6\n0 7\n0 3\n1 0\n1 1\n1 2\n1 3\n1 4\n1 5\n1 6\n1 7\n1 8\n1 9\n1 10\n1 11\n1 12\n1 13\n1 14\n1 15\n1 16\n1 17\n1 18\n1 19\n1 20\n0 5\n0 6\n0 3\n0 9\n0 4\n2\n1 0\n1 1\n1 2\n1 3\n1 4\n1 5\n1 6\n1 7\n1 8\n1 9\n1 10\n1 11\n1 12\n1 13\n1 14\n1 15\n1 16\n1 17\n1 18\n1 19\n1 20\n1 21\n1 22\n1 23\n1 24\n0 2\n0 9\n0 3\n0 9\n0 0\n1 0\n1 1\n1 2\n1 3\n1 4\n1 5\n1 6\n1 7\n1 8\n1 9\n1 10\n1 11\n1 12\n1 13\n1 14\n1 15\n1 16\n1 17\n1 18\n1 19\n1 20\n1 21\n1 22\n1 23\n1 24\n1 25\n1 26\n1 27\n1 28\n1 29\n0 8\n0 5\n0 0\n0 9\n0 6\n2\n2\n1 0\n1 1\n1 2\n1 3\n1 4\n1 5\n1 6\n1 7\n1 8\n1 9\n1 10\n1 11\n1 12\n1 13\n1 14\n1 15\n1 16\n1 17\n1 18\n1 19\n1 20\n1 21\n1 22\n1 23\n1 24\n1 25\n1 26\n1 27\n1 28\n1 29\n1 30\n1 31\n1 32\n0 6\n0 1\n0 1\n0 5\n0 9\n2\n2\n1 0\n1 1\n1 2\n1 3\n1 4\n1 5\n1 6\n1 7\n1 8\n1 9\n1 10\n1 11\n1 12\n1 13\n1 14\n1 15\n1 16\n1 17\n1 18\n1 19\n1 20\n1 21\n1 22\n1 23\n1 24\n1 25\n1 26\n1 27\n1 28\n1 29\n1 30\n1 31\n1 32\n1 33\n1 34\n1 35\n0 1\n0 0\n0 3\n0 0\n0 4\n2\n1 0\n1 1\n1 2\n1 3\n1 4\n1 5\n1 6\n1 7\n1 8\n1 9\n1 10\n1 11\n1 12\n1 13\n1 14\n1 15\n1 16\n1 17\n1 18\n1 19\n1 20\n1 21\n1 22\n1 23\n1 24\n1 25\n1 26\n1 27\n1 28\n1 29\n1 30\n1 31\n1 32\n1 33\n1 34\n1 35\n1 36\n1 37\n1 38\n1 39\n",
+          "expected": "0\n4\n8\n0\n4\n8\n2\n2\n6\n1\n0\n4\n8\n2\n2\n6\n1\n5\n9\n4\n9\n0\n0\n4\n8\n2\n2\n6\n1\n5\n9\n4\n9\n0\n1\n7\n7\n1\n0\n4\n8\n2\n2\n6\n1\n5\n9\n4\n9\n0\n1\n7\n7\n1\n7\n7\n6\n7\n3\n0\n4\n8\n2\n2\n6\n1\n5\n9\n4\n9\n0\n1\n7\n7\n1\n7\n7\n6\n7\n3\n5\n6\n3\n9\n0\n4\n8\n2\n2\n6\n1\n5\n9\n4\n9\n0\n1\n7\n7\n1\n7\n7\n6\n7\n3\n5\n6\n3\n9\n2\n9\n3\n9\n0\n0\n4\n8\n2\n2\n6\n1\n5\n9\n4\n9\n0\n1\n7\n7\n1\n7\n7\n6\n7\n3\n5\n6\n3\n9\n2\n9\n3\n9\n0\n8\n5\n0\n0\n4\n8\n2\n2\n6\n1\n5\n9\n4\n9\n0\n1\n7\n7\n1\n7\n7\n6\n7\n3\n5\n6\n3\n9\n2\n9\n3\n9\n0\n8\n5\n0\n6\n1\n1\n0\n4\n8\n2\n2\n6\n1\n5\n9\n4\n9\n0\n1\n7\n7\n1\n7\n7\n6\n7\n3\n5\n6\n3\n9\n2\n9\n3\n9\n0\n8\n5\n0\n6\n1\n1\n1\n0\n3\n0\n",
+          "isPublic": false
+        },
+        {
+          "label": "Hidden 5",
+          "input": "1312\n0 14\n0 87\n0 56\n0 43\n0 91\n0 27\n0 65\n0 59\n0 36\n0 32\n2\n2\n2\n1 5\n0 58\n0 95\n0 29\n0 37\n0 35\n0 93\n0 18\n0 28\n0 43\n0 11\n2\n2\n1 13\n1 8\n1 11\n0 4\n0 18\n0 28\n0 88\n0 69\n0 17\n0 17\n0 96\n0 24\n0 43\n1 15\n1 22\n0 44\n0 90\n0 5\n0 39\n0 54\n0 86\n0 69\n0 82\n0 42\n0 64\n2\n2\n1 23\n0 22\n0 28\n0 99\n0 43\n0 46\n0 68\n0 40\n0 22\n0 11\n0 10\n1 21\n0 78\n0 5\n0 20\n0 36\n0 44\n0 26\n0 22\n0 65\n0 8\n0 16\n2\n2\n2\n1 24\n0 36\n0 52\n0 99\n0 79\n0 50\n0 68\n0 71\n0 73\n0 31\n0 81\n1 14\n0 63\n0 99\n0 81\n0 99\n0 96\n0 59\n0 73\n0 13\n0 68\n0 90\n1 66\n1 10\n0 84\n0 76\n0 42\n0 36\n0 7\n0 45\n0 56\n0 79\n0 18\n0 87\n2\n2\n1 33\n0 10\n0 42\n0 87\n0 6\n0 1\n0 13\n0 72\n0 21\n0 55\n0 19\n2\n1 79\n0 40\n0 67\n0 5\n0 28\n0 27\n0 50\n0 84\n0 58\n0 20\n0 24\n2\n2\n1 60\n1 2\n0 72\n0 50\n0 25\n0 85\n0 22\n0 99\n0 40\n0 42\n0 98\n0 13\n2\n1 78\n1 29\n1 64\n0 55\n0 94\n0 4\n0 79\n0 69\n0 73\n0 76\n0 50\n0 55\n0 60\n2\n2\n2\n0 21\n0 67\n0 4\n0 13\n0 61\n0 54\n0 26\n0 59\n0 44\n0 2\n2\n1 61\n1 108\n1 109\n0 8\n0 58\n0 98\n0 36\n0 8\n0 53\n0 48\n0 3\n0 33\n0 33\n2\n1 109\n0 68\n0 29\n0 0\n0 46\n0 88\n0 97\n0 49\n0 90\n0 3\n0 33\n2\n2\n2\n1 69\n1 108\n0 88\n0 57\n0 29\n0 36\n0 60\n0 14\n0 21\n0 60\n0 4\n0 28\n2\n1 51\n1 79\n0 99\n0 43\n0 39\n0 2\n0 28\n0 3\n0 0\n0 81\n0 47\n0 38\n2\n0 34\n0 39\n0 92\n0 15\n0 27\n0 4\n0 29\n0 49\n0 64\n0 85\n2\n2\n1 28\n1 113\n1 129\n0 88\n0 92\n0 95\n0 43\n0 44\n0 29\n0 90\n0 82\n0 40\n0 41\n2\n1 17\n1 66\n0 23\n0 61\n0 81\n0 9\n0 90\n0 25\n0 96\n0 67\n0 77\n0 34\n1 79\n1 24\n1 72\n0 12\n0 86\n0 0\n0 46\n0 26\n0 94\n0 16\n0 52\n0 78\n0 29\n2\n1 50\n0 80\n0 31\n0 93\n0 57\n0 27\n0 12\n0 86\n0 14\n0 55\n0 12\n1 79\n0 69\n0 89\n0 74\n0 55\n0 41\n0 20\n0 33\n0 87\n0 88\n0 38\n2\n1 184\n1 50\n0 49\n0 37\n0 5\n0 59\n0 17\n0 18\n0 45\n0 83\n0 73\n0 58\n2\n2\n2\n1 126\n1 58\n0 29\n0 0\n0 59\n0 18\n0 38\n0 25\n0 88\n0 74\n0 33\n0 57\n2\n2\n2\n1 122\n1 195\n1 164\n1 146\n0 31\n0 62\n0 82\n0 90\n0 92\n0 91\n0 57\n0 15\n0 21\n0 57\n2\n1 151\n0 21\n0 37\n0 40\n0 54\n0 30\n0 98\n0 25\n0 81\n0 16\n0 16\n2\n1 84\n1 19\n0 18\n0 21\n0 70\n0 62\n0 12\n0 79\n0 77\n0 85\n0 36\n0 4\n2\n2\n1 63\n1 222\n0 27\n0 50\n0 36\n0 60\n0 18\n0 5\n0 63\n0 49\n0 44\n0 11\n1 34\n0 55\n0 14\n0 89\n0 68\n0 93\n0 18\n0 5\n0 82\n0 22\n0 82\n2\n1 118\n0 93\n0 86\n0 53\n0 43\n0 74\n0 14\n0 13\n0 79\n0 77\n0 62\n1 167\n0 32\n0 94\n0 17\n0 46\n0 35\n0 37\n0 91\n0 53\n0 43\n0 73\n2\n1 41\n1 205\n0 63\n0 55\n0 90\n0 58\n0 30\n0 4\n0 71\n0 61\n0 33\n0 85\n2\n2\n2\n0 50\n0 68\n0 3\n0 85\n0 6\n0 95\n0 39\n0 49\n0 20\n0 67\n2\n2\n1 267\n0 60\n0 36\n0 55\n0 70\n0 18\n0 11\n0 42\n0 32\n0 96\n0 79\n2\n1 42\n1 199\n0 83\n0 72\n0 98\n0 30\n0 63\n0 47\n0 50\n0 30\n0 73\n0 14\n2\n2\n1 250\n0 32\n0 4\n0 54\n0 43\n0 98\n0 86\n0 40\n0 78\n0 59\n0 62\n2\n2\n1 148\n1 283\n0 54\n0 35\n0 21\n0 57\n0 65\n0 47\n0 71\n0 76\n0 69\n0 18\n2\n2\n2\n1 121\n1 138\n0 20\n0 84\n0 8\n0 34\n0 98\n0 91\n0 76\n0 98\n0 15\n0 52\n2\n2\n2\n0 16\n0 24\n0 9\n0 39\n0 0\n0 78\n0 9\n0 53\n0 81\n0 14\n2\n2\n1 6\n1 223\n0 32\n0 22\n0 81\n0 75\n0 50\n0 79\n0 90\n0 54\n0 50\n0 31\n2\n2\n2\n1 335\n0 33\n0 82\n0 81\n0 87\n0 15\n0 96\n0 25\n0 4\n0 22\n0 92\n2\n2\n1 169\n0 15\n0 57\n0 8\n0 95\n0 99\n0 62\n0 97\n0 83\n0 76\n0 54\n2\n2\n1 170\n0 66\n0 63\n0 60\n0 82\n0 11\n0 85\n0 86\n0 85\n0 30\n0 90\n2\n2\n1 160\n1 85\n1 59\n0 90\n0 36\n0 60\n0 18\n0 43\n0 37\n0 28\n0 82\n0 21\n0 10\n1 155\n0 70\n0 37\n0 53\n0 8\n0 22\n0 83\n0 50\n0 57\n0 97\n0 27\n2\n2\n1 295\n0 28\n0 39\n0 98\n0 88\n0 10\n0 93\n0 77\n0 90\n0 76\n0 99\n2\n1 321\n1 385\n0 52\n0 17\n0 41\n0 35\n0 68\n0 98\n0 84\n0 95\n0 76\n0 5\n2\n2\n2\n1 65\n1 153\n0 72\n0 74\n0 45\n0 0\n0 25\n0 97\n0 83\n0 12\n0 27\n0 82\n2\n2\n2\n2\n1 239\n0 57\n0 54\n0 61\n0 62\n0 72\n0 41\n0 16\n0 52\n0 50\n0 62\n2\n2\n1 13\n0 6\n0 51\n0 64\n0 90\n0 63\n0 91\n0 72\n0 37\n0 37\n0 59\n2\n0 87\n0 56\n0 90\n0 41\n0 70\n0 52\n0 65\n0 11\n0 69\n0 17\n2\n2\n1 295\n0 38\n0 67\n0 64\n0 89\n0 32\n0 54\n0 4\n0 75\n0 79\n0 41\n2\n2\n2\n0 56\n0 44\n0 60\n0 49\n0 14\n0 65\n0 14\n0 26\n0 86\n0 83\n2\n2\n1 81\n1 90\n1 209\n0 73\n0 64\n0 35\n0 48\n0 95\n0 77\n0 13\n0 33\n0 98\n0 49\n0 93\n0 68\n0 56\n0 60\n0 33\n0 23\n0 86\n0 71\n0 58\n0 77\n0 81\n0 61\n0 90\n0 23\n0 50\n0 0\n0 54\n0 75\n0 64\n0 42\n2\n2\n2\n2\n1 146\n0 76\n0 83\n0 19\n0 33\n0 43\n0 4\n0 56\n0 81\n0 75\n0 66\n2\n2\n1 91\n1 94\n0 2\n0 74\n0 7\n0 18\n0 16\n0 83\n0 77\n0 87\n0 72\n0 73\n2\n2\n1 377\n0 18\n0 41\n0 53\n0 26\n0 74\n0 80\n0 93\n0 85\n0 48\n0 5\n1 183\n1 96\n0 24\n0 19\n0 80\n0 41\n0 2\n0 10\n0 80\n0 26\n0 83\n0 89\n1 481\n1 199\n1 75\n0 20\n0 5\n0 90\n0 13\n0 91\n0 38\n0 70\n0 21\n0 67\n0 29\n2\n1 384\n1 148\n1 402\n0 69\n0 32\n0 69\n0 10\n0 73\n0 30\n0 33\n0 63\n0 87\n0 79\n2\n2\n2\n1 484\n1 348\n0 15\n0 49\n0 15\n0 86\n0 81\n0 11\n0 34\n0 33\n0 87\n0 22\n2\n2\n2\n2\n1 292\n1 475\n1 127\n0 53\n0 12\n0 69\n0 5\n0 4\n0 33\n0 99\n0 34\n0 19\n0 15\n1 11\n1 520\n0 2\n0 37\n0 62\n0 89\n0 10\n0 5\n0 60\n0 4\n0 11\n0 57\n2\n2\n1 411\n1 77\n1 415\n0 28\n0 78\n0 47\n0 0\n0 45\n0 82\n0 87\n0 99\n0 51\n0 89\n2\n2\n1 24\n0 6\n0 7\n0 92\n0 17\n0 64\n0 21\n0 20\n0 80\n0 66\n0 94\n2\n2\n1 154\n1 112\n0 17\n0 9\n0 65\n0 56\n0 8\n0 69\n0 45\n0 95\n0 22\n0 71\n1 35\n0 76\n0 52\n0 71\n0 40\n0 25\n0 43\n0 72\n0 91\n0 89\n0 27\n2\n2\n0 96\n0 24\n0 33\n0 13\n0 86\n0 99\n0 70\n0 94\n0 68\n0 15\n2\n2\n2\n1 145\n0 39\n0 2\n0 13\n0 31\n0 28\n0 57\n0 4\n0 71\n0 46\n0 83\n2\n0 40\n0 21\n0 72\n0 26\n0 34\n0 58\n0 25\n0 56\n0 52\n0 45\n2\n1 398\n1 207\n0 25\n0 42\n0 16\n0 39\n0 74\n0 44\n0 96\n0 30\n0 67\n0 94\n2\n2\n2\n0 92\n0 32\n0 76\n0 79\n0 90\n0 53\n0 35\n0 95\n0 98\n0 7\n2\n2\n1 24\n1 137\n1 252\n0 9\n0 96\n0 40\n0 39\n0 63\n0 35\n0 4\n0 73\n0 6\n0 64\n2\n1 141\n0 39\n0 4\n0 65\n0 86\n0 2\n0 25\n0 79\n0 91\n0 47\n0 7\n2\n1 33\n0 53\n0 28\n0 27\n0 94\n0 19\n0 43\n0 81\n0 23\n0 68\n0 87\n2\n2\n2\n1 578\n0 98\n0 86\n0 18\n0 52\n0 63\n0 98\n0 95\n0 10\n0 5\n0 79\n2\n1 595\n1 8\n1 586\n0 48\n0 47\n0 72\n0 16\n0 86\n0 12\n0 59\n0 77\n0 0\n0 53\n2\n2\n2\n1 79\n1 611\n1 615\n0 34\n0 3\n0 25\n0 84\n0 28\n0 97\n0 63\n0 33\n0 15\n0 60\n2\n2\n1 625\n1 378\n1 579\n0 79\n0 34\n0 16\n0 14\n0 85\n0 75\n0 65\n0 86\n0 30\n0 26\n2\n1 593\n1 463\n0 15\n0 95\n0 33\n0 28\n0 76\n0 47\n0 13\n0 26\n0 0\n0 62\n2\n2\n2\n1 475\n0 75\n0 82\n0 44\n0 40\n0 20\n0 26\n0 18\n0 65\n0 94\n0 99\n2\n1 193\n1 673\n0 42\n0 32\n0 34\n0 7\n0 10\n0 34\n0 69\n0 96\n0 15\n0 84\n2\n2\n0 51\n0 16\n0 61\n0 43\n0 37\n0 87\n0 61\n0 2\n0 81\n0 60\n2\n2\n1 355\n1 30\n0 8\n0 62\n0 42\n0 70\n0 96\n0 63\n0 66\n0 11\n0 0\n0 15\n2\n2\n0 50\n0 93\n0 33\n0 39\n0 80\n0 94\n0 93\n0 13\n0 54\n0 82\n2\n1 709\n0 51\n0 73\n0 11\n0 65\n0 68\n0 81\n0 13\n0 83\n0 99\n0 77\n1 210\n1 332\n0 72\n0 91\n0 40\n0 11\n0 23\n0 87\n0 57\n0 36\n0 93\n0 39\n2\n1 229\n0 18\n0 96\n0 34\n0 83\n0 64\n0 67\n0 97\n0 0\n0 67\n0 74\n1 326\n1 672\n1 17\n0 90\n0 92\n0 47\n0 29\n0 49\n0 35\n0 22\n0 40\n0 68\n0 43\n1 160\n0 36\n0 53\n0 60\n0 52\n0 20\n0 57\n0 4\n0 87\n0 83\n0 40\n2\n1 614\n1 189\n1 49\n0 27\n0 98\n0 20\n0 63\n0 21\n0 60\n0 83\n0 16\n0 67\n0 23\n2\n2\n0 53\n0 63\n0 8\n0 62\n0 68\n0 95\n0 98\n0 60\n0 68\n0 76\n2\n2\n2\n1 291\n1 253\n1 531\n0 44\n0 42\n0 80\n0 12\n0 9\n0 55\n0 47\n0 54\n0 66\n0 34\n2\n1 228\n0 38\n0 71\n0 13\n0 58\n0 99\n0 22\n0 84\n0 55\n0 61\n0 90\n1 98\n1 275\n0 0\n0 42\n0 52\n0 12\n0 4\n0 7\n0 59\n0 58\n0 25\n0 94\n2\n2\n0 60\n0 26\n0 14\n0 73\n0 37\n0 65\n0 48\n0 21\n0 20\n0 9\n2\n1 798\n1 527\n1 792\n",
+          "expected": "27\n18\n95\n35\n4\n96\n24\n17\n43\n28\n73\n37\n22\n42\n63\n56\n10\n54\n96\n99\n69\n73\n73\n90\n69\n52\n42\n39\n4\n68\n28\n73\n42\n43\n42\n36\n42\n46\n36\n48\n31\n98\n12\n95\n43\n0\n72\n69\n99\n88\n28\n59\n29\n11\n20\n22\n10\n12\n50\n2\n37\n58\n29\n65\n31\n84\n82\n40\n29\n21\n81\n39\n68\n54\n37\n59\n47\n81\n18\n68\n6\n28\n49\n43\n27\n58\n85\n0\n50\n61\n12\n45\n43\n2\n10\n50\n53\n4\n23\n3\n35\n83\n68\n79\n74\n43\n34\n67\n99\n99\n28\n87\n43\n57\n60\n14\n22\n17\n91\n95\n22\n42\n46\n26\n74\n86\n9\n43\n48\n23\n57\n16\n90\n86\n94\n37\n47\n57\n78\n72\n28\n29\n72\n78\n22\n30\n18\n69\n91\n85\n79\n16\n38\n98\n",
+          "isPublic": false
+        }
+      ],
+      "referenceSolution": {
+        "language": "C++17",
+        "judgeId": 7065680,
+        "author": "T341",
+        "cpuTimeMs": 2,
+        "memoryKb": 4576
+      },
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": "",
+        "timeLimitSec": 1.0,
+        "memoryLimitKb": 262144,
+        "solvedUser": 3166,
+        "successRate": 65.13
+      }
+    }
+  },
+  {
+    "id": "aoj-ITP2_1_C",
+    "course_code": "ITP2",
+    "topic_slug": "stl-containers",
+    "topic_label": "Dynamic Arrays, Deque & Linked List",
+    "difficulty": "Medium",
+    "title": "List",
+    "source": "aoj",
+    "source_url": "https://onlinejudge.u-aizu.ac.jp/courses/lesson/8/ITP2/1/ITP2_1_C",
+    "tags": [
+      "itp2",
+      "itp2_1",
+      "stl-containers"
+    ],
+    "solution_code": "#include<iostream>\n#include<list>\nusing namespace std;\nusing ll=long long;\nint main(){\n\tcin.tie(0)->sync_with_stdio(0);\n\tlist<int>a;\n\tlist<int>::iterator itr=a.end();\n\tint q;cin>>q;\n\twhile(q--){\n\t\tint t;cin>>t;\n\t\tswitch(t){\n\t\t\tcase 0:{\n\t\t\t\tint x;cin>>x;\n\t\t\t\titr=a.insert(itr,x);\n\t\t\t}break;\n\t\t\tcase 1:{\n\t\t\t\tint d;cin>>d;\n\t\t\t\tif(d<0){\n\t\t\t\t\td=-d;\n\t\t\t\t\twhile(d--) itr--;\n\t\t\t\t}else while(d--) itr++;\n\t\t\t}break;\n\t\t\tcase 2:{\n\t\t\t\titr=a.erase(itr);\n\t\t\t}\n\t\t}\n\t}\n\tfor(auto x:a)cout<<x<<\"\\n\";\n\tcout<<flush;\n}\n\n",
+    "solution_language": "C++17",
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Medium",
+      "description": "For a dynamic list $L$ of integers, perform a sequence of the following operations. $L$ has a special element called END at the end of the list and an element of $L$ is indicated by a cursor.\n\n  - insert($x$): Insert $x$ before the element indicated by the cursor. After this operation, the cursor points the inserted element.\n\n  - move($d$): Move the cursor to the end by $d$, if $d$ is positive. Move the cursor to the front by $d$, if $d$ is negative.\n\n  - erase(): Delete the element indicated by the cursor. After this operation, the cursor points the element next to the deleted element. In case there is no such element, the cursor should point END.\n\n  In the initial state, $L$ is empty and the cursor points END.",
+      "inputFormat": "The input is given in the following format.\n\n$q$\n$query_1$\n$query_2$\n:\n$query_q$\n\nEach query $query_i$ is given by\n\n0 $x$\n\nor\n\n1 $d$\n\nor\n\n2\n\n  where the first digits 0, 1 and 2 represent insert, move and erase operations respectively.",
+      "outputFormat": "Print all elements of the list in order after performing given operations. Print an element in a line.",
+      "constraints": [
+        "$1 <= q <= 500,000$",
+        "The cursor indicates an element of $L$ or END during the operations",
+        "Erase operation will not given when the cursor points END",
+        "$-1,000,000,000 <= x <= 1,000,000,000$",
+        "Moving distance of the cursor ($\\sum{|d|}$) does not exceed 1,000,000",
+        "$L$ is not empty after performing all operations",
+        "Time limit: 2 s",
+        "Memory limit: 256 MB"
+      ],
+      "examples": [
+        {
+          "input": "5\n0 1\n0 2\n0 3\n1 1\n2\n",
+          "output": "3\n1\n",
+          "explanation": ""
+        }
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <string>\n#include <algorithm>\n#include <deque>\n#include <list>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "5\n0 1\n0 2\n0 3\n1 1\n2\n",
+          "expected": "3\n1\n",
+          "isPublic": true
+        },
+        {
+          "label": "Hidden 1",
+          "input": "1\n0 1\n",
+          "expected": "1\n",
+          "isPublic": false
+        },
+        {
+          "label": "Hidden 2",
+          "input": "3\n0 1\n0 2\n2\n",
+          "expected": "1\n",
+          "isPublic": false
+        },
+        {
+          "label": "Hidden 3",
+          "input": "7\n0 1\n1 1\n0 2\n1 1\n0 3\n1 -2\n2\n",
+          "expected": "2\n3\n",
+          "isPublic": false
+        },
+        {
+          "label": "Hidden 4",
+          "input": "11\n0 1\n0 2\n1 2\n0 3\n0 4\n1 2\n0 5\n2\n1 -1\n2\n0 6\n",
+          "expected": "2\n1\n4\n6\n",
+          "isPublic": false
+        },
+        {
+          "label": "Hidden 5",
+          "input": "58\n0 83\n0 86\n0 77\n0 15\n0 93\n2\n0 27\n0 90\n0 59\n0 63\n0 26\n0 72\n0 36\n0 11\n0 68\n0 67\n0 30\n0 62\n0 23\n0 67\n0 35\n2\n0 93\n0 56\n0 11\n0 42\n0 29\n2\n0 84\n0 37\n0 98\n0 24\n0 15\n2\n0 91\n0 80\n0 56\n0 73\n0 62\n1 9\n2\n0 27\n0 36\n0 5\n0 46\n0 29\n1 -7\n0 45\n0 14\n0 67\n0 34\n0 64\n0 87\n0 8\n0 76\n0 78\n0 88\n2\n",
+          "expected": "62\n73\n78\n76\n8\n87\n64\n34\n67\n14\n45\n56\n80\n91\n24\n98\n37\n84\n29\n46\n5\n36\n27\n11\n56\n93\n67\n23\n62\n30\n67\n68\n11\n36\n72\n26\n63\n59\n90\n27\n15\n77\n86\n83\n",
+          "isPublic": false
+        },
+        {
+          "label": "Hidden 6",
+          "input": "1149\n0 54\n0 99\n0 32\n0 60\n0 76\n0 68\n0 39\n0 12\n0 26\n0 86\n1 9\n2\n0 67\n0 1\n0 97\n0 2\n0 17\n0 92\n0 52\n0 56\n0 1\n0 80\n1 10\n0 31\n0 17\n0 97\n0 71\n0 81\n0 75\n0 9\n0 27\n0 67\n0 56\n1 -19\n2\n2\n0 24\n0 28\n0 71\n0 32\n0 29\n0 3\n0 19\n0 70\n0 68\n0 8\n2\n0 96\n0 23\n0 18\n0 45\n0 46\n0 51\n0 21\n0 55\n0 79\n0 88\n1 18\n2\n0 34\n0 64\n0 24\n0 14\n0 87\n0 56\n0 43\n0 91\n0 27\n0 65\n1 -6\n2\n0 75\n0 7\n0 74\n0 21\n0 58\n0 95\n0 29\n0 37\n0 35\n0 93\n1 28\n0 29\n0 76\n0 4\n0 43\n0 63\n0 13\n0 38\n0 6\n0 40\n0 4\n1 33\n2\n0 70\n0 83\n0 90\n0 99\n0 72\n0 25\n0 44\n0 90\n0 5\n0 39\n1 -46\n0 55\n0 4\n0 48\n0 11\n0 22\n0 28\n0 99\n0 43\n0 46\n0 68\n2\n2\n0 5\n0 1\n0 61\n0 30\n0 78\n0 5\n0 20\n0 36\n0 44\n0 26\n1 -25\n0 58\n0 24\n0 37\n0 62\n0 24\n0 0\n0 36\n0 52\n0 99\n0 79\n2\n2\n0 31\n0 81\n0 30\n0 33\n0 94\n0 60\n0 63\n0 99\n0 81\n0 99\n1 38\n1 -30\n2\n2\n0 40\n0 90\n0 84\n0 76\n0 42\n0 36\n0 7\n0 45\n0 56\n0 79\n1 21\n2\n0 1\n0 13\n0 72\n0 21\n0 55\n0 19\n0 99\n0 21\n0 4\n0 39\n0 27\n0 50\n0 84\n0 58\n0 20\n0 24\n0 22\n0 69\n0 96\n0 81\n2\n0 72\n0 72\n0 50\n0 25\n0 85\n0 22\n0 99\n0 40\n0 42\n0 98\n1 115\n0 36\n0 32\n0 55\n0 94\n0 4\n0 79\n0 69\n0 73\n0 76\n0 50\n2\n0 79\n0 84\n0 93\n0 5\n0 21\n0 67\n0 4\n0 13\n0 61\n0 54\n1 -10\n0 89\n0 72\n0 8\n0 58\n0 98\n0 36\n0 8\n0 53\n0 48\n0 3\n1 -37\n0 67\n0 46\n0 68\n0 29\n0 0\n0 46\n0 88\n0 97\n0 49\n0 90\n1 37\n0 52\n0 96\n0 75\n0 88\n0 57\n0 29\n0 36\n0 60\n0 14\n0 21\n2\n2\n0 50\n0 48\n0 56\n0 2\n0 94\n0 97\n0 99\n0 43\n0 39\n0 2\n1 -115\n2\n0 59\n0 51\n0 35\n0 34\n0 39\n0 92\n0 15\n0 27\n0 4\n0 29\n1 100\n2\n0 71\n0 49\n0 89\n0 67\n0 88\n0 92\n0 95\n0 43\n0 44\n0 29\n0 40\n0 41\n0 69\n0 26\n0 32\n0 61\n0 42\n0 60\n0 17\n0 23\n1 81\n0 96\n0 67\n0 77\n0 34\n0 90\n0 26\n0 24\n0 57\n0 14\n0 68\n2\n2\n0 0\n0 46\n0 26\n0 94\n0 16\n0 52\n0 78\n0 29\n0 46\n0 90\n2\n0 57\n0 27\n0 12\n0 86\n0 14\n0 55\n0 12\n0 90\n0 12\n0 79\n2\n0 74\n0 55\n0 41\n0 20\n0 33\n0 87\n0 88\n0 38\n0 66\n0 70\n1 32\n2\n0 37\n0 5\n0 59\n0 17\n0 18\n0 45\n0 83\n0 73\n0 58\n0 73\n2\n2\n0 25\n0 88\n0 74\n0 33\n0 57\n0 81\n0 93\n0 58\n0 70\n0 99\n1 10\n1 -23\n0 90\n0 92\n0 91\n0 57\n0 15\n0 21\n0 57\n0 74\n0 91\n0 47\n1 -11\n2\n2\n0 16\n0 16\n0 2\n0 31\n0 39\n0 96\n0 4\n0 38\n0 80\n0 18\n1 68\n2\n0 76\n0 83\n0 7\n0 59\n0 57\n0 44\n0 99\n0 11\n0 27\n0 50\n0 49\n0 44\n0 11\n0 5\n0 34\n0 91\n0 75\n0 55\n0 14\n0 89\n1 -93\n2\n2\n0 17\n0 30\n0 93\n0 74\n0 26\n0 93\n0 86\n0 53\n0 43\n0 74\n1 150\n1 -25\n0 17\n0 46\n0 35\n0 37\n0 91\n0 53\n0 43\n0 73\n0 28\n0 25\n1 12\n2\n2\n0 4\n0 71\n0 61\n0 33\n0 85\n0 89\n0 73\n0 4\n0 51\n0 5\n0 3\n0 85\n0 6\n0 95\n0 39\n0 49\n0 20\n0 67\n0 26\n0 63\n0 36\n0 55\n0 70\n0 18\n0 11\n0 42\n0 32\n0 96\n0 79\n0 21\n2\n0 27\n0 34\n0 40\n0 83\n0 72\n0 98\n0 30\n0 63\n0 47\n0 50\n2\n2\n0 22\n0 47\n0 24\n0 82\n0 35\n0 32\n0 4\n0 54\n0 43\n0 98\n1 -227\n2\n0 22\n0 54\n0 35\n0 21\n0 57\n0 65\n0 47\n0 71\n0 76\n0 69\n1 53\n1 239\n1 -132\n0 84\n0 8\n0 34\n0 98\n0 91\n0 76\n0 98\n0 15\n0 52\n0 71\n1 -35\n2\n0 9\n0 39\n0 0\n0 78\n0 9\n0 53\n0 81\n0 14\n0 38\n0 89\n1 86\n2\n0 75\n0 50\n0 79\n0 90\n0 54\n0 50\n0 31\n0 13\n0 57\n0 94\n2\n2\n0 87\n0 15\n0 96\n0 25\n0 4\n0 22\n0 92\n0 51\n0 97\n0 32\n1 -291\n2\n2\n0 99\n0 62\n0 97\n0 83\n0 76\n0 54\n0 77\n0 9\n0 87\n0 32\n2\n0 85\n0 30\n0 90\n0 83\n0 14\n0 76\n0 16\n0 20\n0 92\n0 25\n1 14\n2\n0 18\n0 43\n0 37\n0 28\n0 82\n0 21\n0 10\n0 55\n0 88\n0 25\n2\n0 53\n0 8\n0 22\n0 83\n0 50\n0 57\n0 97\n0 27\n0 26\n0 69\n1 233\n0 39\n0 98\n0 88\n0 10\n0 93\n0 77\n0 90\n0 76\n0 99\n0 52\n2\n2\n0 68\n0 98\n0 84\n0 95\n0 76\n0 5\n0 66\n0 28\n0 54\n0 28\n2\n0 12\n0 27\n0 82\n0 21\n0 93\n0 34\n0 39\n0 34\n0 21\n0 59\n0 54\n0 61\n0 62\n0 72\n0 41\n0 16\n0 52\n0 50\n0 62\n0 82\n1 -15\n0 90\n0 63\n0 91\n0 72\n0 37\n0 37\n0 59\n0 28\n0 71\n0 80\n0 52\n0 65\n0 11\n0 69\n0 17\n0 61\n0 83\n0 51\n0 12\n0 0\n1 -69\n1 4\n2\n0 70\n0 56\n0 44\n0 60\n0 49\n0 14\n0 65\n0 14\n0 26\n0 86\n1 341\n0 21\n0 93\n0 90\n0 89\n0 9\n0 31\n0 73\n0 64\n0 35\n0 48\n2\n2\n0 98\n0 49\n0 55\n0 55\n0 93\n0 68\n0 56\n0 60\n0 33\n0 23\n1 -255\n2\n2\n0 50\n0 0\n0 54\n0 75\n0 64\n0 42\n0 24\n0 59\n0 19\n0 89\n0 83\n0 19\n0 33\n0 43\n0 4\n0 56\n0 81\n0 75\n0 66\n0 11\n1 -37\n1 -127\n2\n2\n0 18\n0 16\n0 83\n0 77\n0 87\n0 72\n0 73\n0 57\n0 62\n0 25\n2\n0 93\n0 85\n0 48\n0 5\n0 30\n0 29\n0 59\n0 98\n0 60\n0 62\n0 10\n0 80\n0 26\n0 83\n0 89\n0 40\n0 8\n0 23\n0 38\n0 57\n2\n0 13\n0 91\n0 38\n0 70\n0 21\n0 67\n0 29\n0 71\n0 80\n0 43\n2\n0 88\n0 54\n0 86\n0 69\n0 32\n0 69\n0 10\n0 73\n0 30\n0 33\n1 187\n2\n2\n0 30\n0 86\n0 15\n0 49\n0 15\n0 86\n0 81\n0 11\n0 34\n0 33\n1 107\n2\n0 24\n0 39\n0 59\n0 63\n0 18\n0 53\n0 12\n0 69\n0 5\n0 4\n0 69\n0 50\n0 87\n0 2\n0 37\n0 62\n0 89\n0 10\n0 5\n0 60\n2\n2\n0 43\n0 79\n0 61\n0 28\n0 78\n0 47\n0 0\n0 45\n0 82\n0 87\n1 41\n2\n2\n0 94\n0 36\n0 6\n0 7\n0 92\n0 17\n0 64\n0 21\n0 20\n0 80\n1 -309\n1 17\n0 9\n0 65\n0 56\n0 8\n0 69\n0 45\n0 95\n0 22\n0 71\n0 95\n1 181\n2\n2\n0 25\n0 43\n0 72\n0 91\n0 89\n0 27\n0 66\n0 78\n0 12\n0 50\n1 32\n2\n0 15\n0 41\n0 42\n0 39\n0 37\n0 63\n0 98\n0 90\n0 39\n0 2\n1 -31\n2\n0 25\n0 95\n0 40\n0 21\n0 72\n0 26\n0 34\n0 58\n0 25\n0 56\n2\n2\n0 3\n0 61\n0 25\n0 42\n0 16\n0 39\n0 74\n0 44\n0 96\n0 30\n1 337\n1 -331\n0 32\n0 76\n0 79\n0 90\n0 53\n0 35\n0 95\n0 98\n0 7\n0 41\n2\n2\n0 0\n0 92\n0 9\n0 96\n0 40\n0 39\n0 63\n0 35\n0 4\n0 73\n1 289\n2\n0 30\n0 39\n0 4\n0 65\n0 86\n0 2\n0 25\n0 79\n0 91\n0 47\n0 31\n0 53\n0 28\n0 27\n0 94\n0 19\n0 43\n0 81\n0 23\n0 68\n2\n0 86\n0 18\n0 52\n0 63\n0 98\n0 95\n0 10\n0 5\n0 79\n0 42\n0 48\n0 47\n0 72\n0 16\n0 86\n0 12\n0 59\n0 77\n0 0\n0 53\n2\n0 98\n0 49\n0 54\n0 61\n0 6\n0 34\n0 3\n0 25\n0 84\n0 28\n1 15\n2\n0 14\n0 85\n0 97\n0 0\n0 97\n0 8\n0 29\n0 49\n0 13\n0 79\n1 -341\n0 65\n0 86\n0 30\n0 26\n0 92\n0 16\n0 29\n0 69\n0 52\n0 9\n1 157\n0 26\n0 0\n0 62\n0 86\n0 29\n0 63\n0 0\n0 8\n0 97\n0 16\n2\n0 40\n0 20\n0 26\n0 18\n0 65\n0 94\n0 99\n0 34\n0 46\n0 8\n0 32\n0 34\n0 7\n0 10\n0 34\n0 69\n0 96\n0 15\n0 84\n0 96\n1 202\n0 61\n0 43\n0 37\n0 87\n0 61\n0 2\n0 81\n0 60\n0 88\n0 79\n0 93\n0 24\n0 28\n0 35\n0 8\n0 62\n0 42\n0 70\n0 96\n0 63\n1 -171\n2\n0 32\n0 90\n0 50\n0 93\n0 33\n0 39\n0 80\n0 94\n0 93\n0 13\n1 -362\n2\n0 51\n0 51\n0 73\n0 11\n0 65\n0 68\n0 81\n0 13\n0 83\n0 99\n0 91\n0 40\n0 11\n0 23\n0 87\n0 57\n0 36\n0 93\n0 39\n0 81\n2\n0 71\n0 18\n0 96\n0 34\n0 83\n0 64\n0 67\n0 97\n0 0\n0 67\n1 554\n0 32\n0 49\n0 29\n0 23\n0 90\n0 92\n0 47\n0 29\n0 49\n0 35\n1 -657\n1 404\n0 36\n0 53\n0 60\n0 52\n0 20\n0 57\n0 4\n0 87\n0 83\n0 40\n2\n0 28\n0 69\n0 70\n0 27\n0 98\n0 20\n0 63\n0 21\n0 60\n0 83\n1 391\n0 63\n0 8\n0 62\n0 68\n0 95\n0 98\n0 60\n0 68\n0 76\n0 9\n",
+          "expected": "88\n79\n99\n81\n99\n63\n60\n94\n33\n30\n79\n56\n45\n7\n36\n25\n92\n20\n16\n76\n14\n83\n90\n30\n85\n87\n9\n77\n54\n69\n26\n27\n97\n57\n50\n83\n22\n8\n53\n88\n55\n10\n21\n82\n28\n37\n43\n18\n83\n97\n62\n99\n84\n90\n40\n52\n29\n4\n27\n15\n92\n39\n34\n35\n51\n59\n0\n24\n62\n37\n24\n58\n55\n21\n51\n98\n42\n40\n99\n22\n85\n25\n50\n72\n72\n96\n69\n22\n24\n20\n58\n84\n50\n27\n39\n4\n21\n99\n19\n55\n21\n72\n13\n1\n33\n30\n73\n10\n69\n32\n69\n86\n54\n88\n80\n71\n29\n67\n21\n70\n38\n91\n13\n38\n67\n0\n97\n67\n64\n83\n34\n96\n18\n71\n39\n93\n36\n57\n87\n23\n11\n40\n91\n99\n83\n13\n81\n68\n65\n11\n73\n51\n51\n8\n40\n89\n83\n26\n80\n10\n62\n60\n98\n59\n29\n30\n5\n48\n85\n93\n62\n57\n73\n72\n87\n95\n71\n22\n95\n45\n69\n8\n56\n65\n9\n77\n83\n16\n18\n23\n96\n68\n70\n93\n35\n37\n29\n95\n58\n21\n74\n7\n75\n3\n29\n32\n71\n28\n26\n44\n36\n20\n5\n69\n76\n71\n47\n65\n57\n21\n35\n54\n22\n30\n61\n1\n5\n43\n99\n28\n22\n11\n48\n4\n55\n90\n49\n97\n88\n46\n0\n29\n68\n46\n67\n65\n27\n91\n23\n17\n60\n42\n61\n32\n26\n69\n41\n40\n29\n44\n43\n95\n92\n88\n67\n86\n26\n14\n65\n14\n49\n60\n44\n56\n70\n49\n71\n56\n87\n14\n24\n64\n34\n12\n39\n68\n4\n40\n6\n38\n13\n63\n43\n4\n76\n29\n76\n60\n32\n99\n2\n39\n43\n99\n97\n94\n2\n56\n48\n50\n60\n36\n29\n57\n88\n75\n96\n52\n80\n1\n56\n74\n43\n53\n86\n93\n9\n52\n69\n29\n16\n92\n26\n30\n86\n65\n26\n74\n93\n33\n34\n11\n81\n86\n15\n49\n15\n86\n30\n17\n2\n97\n1\n67\n3\n48\n53\n0\n12\n51\n83\n61\n17\n69\n11\n65\n50\n30\n96\n44\n74\n39\n16\n73\n4\n35\n63\n39\n40\n96\n9\n92\n0\n98\n95\n35\n53\n90\n79\n76\n32\n42\n25\n61\n3\n58\n34\n26\n72\n21\n40\n95\n25\n78\n66\n27\n89\n91\n72\n43\n25\n71\n11\n66\n75\n81\n56\n4\n43\n33\n19\n83\n89\n19\n59\n83\n60\n21\n63\n20\n98\n27\n70\n69\n28\n83\n87\n4\n57\n20\n52\n60\n53\n36\n24\n42\n64\n75\n54\n0\n50\n37\n2\n39\n90\n98\n63\n37\n39\n42\n41\n15\n72\n91\n63\n90\n8\n36\n98\n58\n8\n72\n89\n70\n89\n38\n14\n81\n53\n9\n78\n82\n62\n50\n52\n16\n41\n72\n62\n61\n54\n59\n21\n34\n39\n34\n93\n21\n82\n27\n12\n54\n96\n84\n15\n96\n69\n34\n10\n7\n34\n32\n8\n46\n34\n99\n94\n65\n18\n26\n20\n40\n97\n8\n0\n63\n29\n86\n62\n0\n26\n28\n66\n13\n93\n94\n80\n39\n33\n93\n50\n90\n32\n76\n95\n84\n98\n68\n76\n90\n77\n93\n10\n88\n98\n87\n82\n45\n0\n47\n78\n28\n61\n79\n43\n10\n89\n62\n37\n2\n87\n50\n69\n4\n5\n69\n12\n53\n18\n63\n59\n39\n24\n0\n39\n9\n38\n88\n87\n33\n20\n41\n18\n80\n38\n4\n80\n20\n21\n64\n17\n92\n7\n6\n36\n94\n31\n2\n16\n16\n12\n90\n12\n55\n14\n86\n12\n27\n57\n47\n91\n74\n57\n21\n15\n57\n91\n92\n71\n52\n15\n98\n76\n91\n98\n34\n8\n84\n90\n46\n29\n78\n52\n16\n94\n26\n46\n0\n57\n24\n26\n90\n99\n70\n58\n93\n81\n57\n33\n74\n88\n25\n73\n83\n45\n18\n17\n59\n5\n37\n32\n97\n51\n92\n22\n4\n25\n96\n15\n87\n13\n31\n50\n54\n90\n79\n50\n75\n67\n96\n56\n67\n27\n9\n75\n89\n14\n35\n49\n29\n47\n92\n90\n23\n29\n49\n32\n55\n75\n91\n34\n5\n11\n44\n49\n50\n27\n11\n99\n44\n57\n59\n7\n63\n96\n70\n42\n62\n8\n35\n28\n24\n93\n79\n88\n60\n81\n2\n61\n87\n37\n43\n61\n83\n76\n71\n97\n17\n39\n28\n84\n25\n3\n34\n6\n61\n54\n49\n98\n0\n77\n59\n12\n86\n79\n13\n49\n29\n8\n97\n0\n97\n85\n14\n72\n47\n48\n42\n79\n5\n10\n95\n98\n63\n52\n18\n86\n23\n81\n43\n19\n94\n27\n28\n53\n31\n47\n91\n79\n25\n2\n86\n65\n4\n39\n30\n28\n73\n43\n53\n91\n37\n35\n46\n17\n54\n9\n76\n68\n60\n98\n95\n68\n62\n8\n63\n61\n98\n43\n54\n4\n32\n35\n82\n24\n47\n22\n63\n30\n98\n72\n83\n40\n34\n27\n79\n96\n32\n42\n11\n18\n70\n55\n36\n63\n26\n67\n20\n49\n39\n95\n6\n85\n3\n5\n51\n4\n73\n89\n85\n33\n61\n71\n4\n67\n21\n5\n93\n84\n79\n76\n73\n23\n33\n60\n56\n68\n93\n55\n55\n49\n98\n64\n73\n31\n9\n89\n90\n93\n21\n69\n79\n4\n94\n55\n32\n36\n5\n90\n44\n25\n72\n99\n90\n83\n70\n",
+          "isPublic": false
+        }
+      ],
+      "referenceSolution": {
+        "language": "C++17",
+        "judgeId": 9646913,
+        "author": "Clever_Elsie_",
+        "cpuTimeMs": 6,
+        "memoryKb": 18924
+      },
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": "",
+        "timeLimitSec": 2.0,
+        "memoryLimitKb": 262144,
+        "solvedUser": 1411,
+        "successRate": 25.67
+      }
+    }
+  }
+]

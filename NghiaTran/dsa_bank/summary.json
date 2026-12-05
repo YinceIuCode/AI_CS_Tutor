@@ -1,13 +1,30 @@
 {
-  "total": 28,
-  "topics": {
-    "dynamic-programming": 4,
-    "graphs": 4,
-    "introductory": 4,
-    "range-queries": 4,
-    "sorting-searching": 4,
-    "strings": 4,
-    "trees": 4
+  "total": 20,
+  "courses": {
+    "ALDS1": 5,
+    "DSL": 5,
+    "ITP1": 5,
+    "ITP2": 5
   },
-  "source": "cses"
+  "topics": {
+    "arrays": 1,
+    "binary-search-trees": 1,
+    "control-flow": 1,
+    "disjoint-set": 1,
+    "dynamic-programming": 1,
+    "elementary-data-structures": 3,
+    "graphs": 1,
+    "loops": 1,
+    "prefix-sums": 1,
+    "range-queries": 2,
+    "searching-hashing": 1,
+    "sets-maps": 1,
+    "sliding-window": 1,
+    "stl-containers": 2,
+    "strings": 1,
+    "structs-classes": 1
+  },
+  "with_hidden_tests": 20,
+  "with_solution_code": 20,
+  "source": "aoj"
 }

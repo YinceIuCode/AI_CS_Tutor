@@ -1,0 +1,112 @@
+[
+  {
+    "id": "aoj-ITP1_11_A",
+    "course_code": "ITP1",
+    "topic_slug": "structs-classes",
+    "topic_label": "Structures & Classes",
+    "difficulty": "Easy",
+    "title": "Dice I",
+    "source": "aoj",
+    "source_url": "https://onlinejudge.u-aizu.ac.jp/courses/lesson/2/ITP1/11/ITP1_11_A",
+    "tags": [
+      "itp1",
+      "itp1_11",
+      "structs-classes"
+    ],
+    "solution_code": "#include<iostream>\n#include<string>\nusing namespace std;\nint data[7];\nvoid N(){int x=data[5];data[5]=data[1];data[1]=data[2];data[2]=data[6];data[6]=x;}\nvoid S(){int x=data[5];data[5]=data[6];data[6]=data[2];data[2]=data[1];data[1]=x;}\nvoid E(){int x=data[3];data[3]=data[1];data[1]=data[4];data[4]=data[6];data[6]=x;}\nvoid W(){int x=data[4];data[4]=data[1];data[1]=data[3];data[3]=data[6];data[6]=x;}\nint main(){\n  string com;\n  for(int i=1;i<=6;++i)cin>>data[i];\n  getline(cin,com);\n  getline(cin,com);\n  for(auto ch:com){\n    if(ch=='N')N();\n    if(ch=='S')S();\n    if(ch=='E')E();\n    if(ch=='W')W();\n  }\n  cout<<data[1]<<endl;\n  return 0;\n}\n",
+    "solution_language": "C++11",
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "Write a program to simulate rolling a dice, which can be constructed by the following net.\n\n  As shown in the figures, each face is identified by a different label from 1 to 6.\n\n  Write a program which reads integers assigned to each face identified by the label and a sequence of commands to roll the dice, and prints the integer on the top face. At the initial state, the dice is located as shown in the above figures.",
+      "inputFormat": "In the first line, six integers assigned to faces are given in ascending order of their corresponding labels.\n\n  In the second line, a string which represents a sequence of commands, is given. The command is one of 'E', 'N', 'S' and 'W' representing four directions shown in the above figures.",
+      "outputFormat": "Print the integer which appears on the top face after the simulation.",
+      "constraints": [
+        "$0 <= $ the integer assigned to a face $ <= 100$",
+        "$0 <= $ the length of the command $<= 100$",
+        "Time limit: 1 s",
+        "Memory limit: 128 MB"
+      ],
+      "examples": [
+        {
+          "input": "1 2 4 8 16 32\nSE\n",
+          "output": "8\n",
+          "explanation": ""
+        },
+        {
+          "input": "1 2 4 8 16 32\nEESWN\n",
+          "output": "32\n",
+          "explanation": ""
+        }
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <string>\nusing namespace std;\n\nstruct Dice {\n    // TODO: Define state and methods for the structure/class\n};\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "1 2 4 8 16 32\nSE\n",
+          "expected": "8\n",
+          "isPublic": true
+        },
+        {
+          "label": "Sample 2",
+          "input": "1 2 4 8 16 32\nEESWN\n",
+          "expected": "32\n",
+          "isPublic": true
+        },
+        {
+          "label": "Hidden 1",
+          "input": "1 2 3 4 5 6\nS\n",
+          "expected": "5\n",
+          "isPublic": false
+        },
+        {
+          "label": "Hidden 2",
+          "input": "7 8 9 10 11 12\nW\n",
+          "expected": "9\n",
+          "isPublic": false
+        },
+        {
+          "label": "Hidden 3",
+          "input": "1 2 3 4 5 6\nSWNNEEES\n",
+          "expected": "1\n",
+          "isPublic": false
+        },
+        {
+          "label": "Hidden 4",
+          "input": "1 2 3 4 5 6\nSWNNEEESSEWWNNE\n",
+          "expected": "5\n",
+          "isPublic": false
+        },
+        {
+          "label": "Hidden 5",
+          "input": "1 2 3 4 5 6\nSSSSSEEEWWWNNNSSSNEENNNWWWWEEEENNNNNNNSSNNSNSNSNSWEWEWENNN\n",
+          "expected": "6\n",
+          "isPublic": false
+        },
+        {
+          "label": "Hidden 6",
+          "input": "32 59 68 1 2 12\nSSNWNNSESSNWNWNNSEWWSSWWNWWNSESSWNNWNNSESSSSNWNNSESSSSNWNNSESSWWNWNNSESSSSNWNNSESSEWNWSSSESSWWNWSNSE\n",
+          "expected": "1\n",
+          "isPublic": false
+        }
+      ],
+      "referenceSolution": {
+        "language": "C++11",
+        "judgeId": 1110462,
+        "author": "un6549",
+        "cpuTimeMs": 0,
+        "memoryKb": 1208
+      },
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": "",
+        "timeLimitSec": 1.0,
+        "memoryLimitKb": 131072,
+        "solvedUser": 9070,
+        "successRate": 53.31
+      }
+    }
+  }
+]

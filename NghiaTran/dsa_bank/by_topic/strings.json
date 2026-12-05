@@ -1,159 +1,107 @@
 [
   {
-    "id": "cses-1731",
+    "id": "aoj-ITP1_9_D",
+    "course_code": "ITP1",
     "topic_slug": "strings",
-    "topic_label": "String Algorithms",
-    "difficulty": "Easy",
-    "title": "Word Combinations",
-    "source": "cses",
-    "source_url": "https://cses.fi/problemset/task/1731",
-    "tags": [
-      "strings"
-    ],
-    "content": {
-      "language": "C++",
-      "fileName": "solution.cpp",
-      "difficulty": "Easy",
-      "description": "You are given a string of length `n` and a dictionary containing `k` words. In how many ways can you create the string using the words?",
-      "inputFormat": "The first input line has a string containing `n` characters between a–z.\n\nThe second line has an integer `k`: the number of words in the dictionary.\n\nFinally there are `k` lines describing the words. Each word is unique and consists of characters a–z.",
-      "outputFormat": "Print the number of ways modulo `10^9+7`.",
-      "constraints": [
-        "the total length of the words is at most `10^6`",
-        "`1 <= k <= 10^5`",
-        "`1 <= n <= 5000`",
-        "Time limit: 1.00 s",
-        "Memory limit: 512 MB"
-      ],
-      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
-      "testCases": [
-        {
-          "label": "Sample 1",
-          "input": "ababc\n4\nab\nabab\nc\ncb\n",
-          "expected": "2\n",
-          "isPublic": true
-        }
-      ],
-      "analysis": {
-        "timeComplexity": "",
-        "spaceComplexity": "",
-        "optimalNote": ""
-      }
-    }
-  },
-  {
-    "id": "cses-1753",
-    "topic_slug": "strings",
-    "topic_label": "String Algorithms",
-    "difficulty": "Easy",
-    "title": "String Matching",
-    "source": "cses",
-    "source_url": "https://cses.fi/problemset/task/1753",
-    "tags": [
-      "strings"
-    ],
-    "content": {
-      "language": "C++",
-      "fileName": "solution.cpp",
-      "difficulty": "Easy",
-      "description": "Given a string and a pattern, your task is to count the number of positions where the pattern occurs in the string.",
-      "inputFormat": "The first input line has a string of length `n`, and the second input line has a pattern of length `m`. Both of them consist of characters a–z.",
-      "outputFormat": "Print one integer: the number of occurrences.",
-      "constraints": [
-        "`1 <= n,m <= 10^6`",
-        "Time limit: 1.00 s",
-        "Memory limit: 512 MB"
-      ],
-      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
-      "testCases": [
-        {
-          "label": "Sample 1",
-          "input": "saippuakauppias\npp\n",
-          "expected": "2\n",
-          "isPublic": true
-        }
-      ],
-      "analysis": {
-        "timeComplexity": "",
-        "spaceComplexity": "",
-        "optimalNote": ""
-      }
-    }
-  },
-  {
-    "id": "cses-1732",
-    "topic_slug": "strings",
-    "topic_label": "String Algorithms",
-    "difficulty": "Easy",
-    "title": "Finding Borders",
-    "source": "cses",
-    "source_url": "https://cses.fi/problemset/task/1732",
-    "tags": [
-      "strings"
-    ],
-    "content": {
-      "language": "C++",
-      "fileName": "solution.cpp",
-      "difficulty": "Easy",
-      "description": "A border of a string is a prefix that is also a suffix of the string but not the whole string. For example, the borders of `abcababcab` are `ab` and `abcab`.\n\nYour task is to find all border lengths of a given string.",
-      "inputFormat": "The only input line has a string of length `n` consisting of characters a–z.",
-      "outputFormat": "Print all border lengths of the string in increasing order.",
-      "constraints": [
-        "`1 <= n <= 10^6`",
-        "Time limit: 1.00 s",
-        "Memory limit: 512 MB"
-      ],
-      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
-      "testCases": [
-        {
-          "label": "Sample 1",
-          "input": "abcababcab\n",
-          "expected": "2 5\n",
-          "isPublic": true
-        }
-      ],
-      "analysis": {
-        "timeComplexity": "",
-        "spaceComplexity": "",
-        "optimalNote": ""
-      }
-    }
-  },
-  {
-    "id": "cses-1733",
-    "topic_slug": "strings",
-    "topic_label": "String Algorithms",
+    "topic_label": "String Manipulation",
     "difficulty": "Medium",
-    "title": "Finding Periods",
-    "source": "cses",
-    "source_url": "https://cses.fi/problemset/task/1733",
+    "title": "Transformation",
+    "source": "aoj",
+    "source_url": "https://onlinejudge.u-aizu.ac.jp/courses/lesson/2/ITP1/9/ITP1_9_D",
     "tags": [
+      "itp1",
+      "itp1_9",
       "strings"
     ],
+    "solution_code": "#include<iostream>\n#include<string>\nusing namespace std;\nint main(){\n\tstring str,com;\n\tint n,a,b;\n\tcin>>str>>n;\n\tfor(int i=0;i<n;++i){\n\t\tcin>>com>>a>>b;\n\t\tswitch(com[2]){\n\t\t\tcase 'p':\n\t\t\t\tcin>>com;\n\t\t\t\tstr=str.substr(0,a)+com+str.substr(b+1);\n\t\t\t\tbreak;\n\t\t\tcase 'v':\n\t\t\t\tcom=str.substr(a,b-a+1);\n\t\t\t\tstr=str.substr(0,a)+string(com.rbegin(),com.rend())+str.substr(b+1);\n\t\t\t\tbreak;\n\t\t\tcase 'i':\n\t\t\t\tcout<<str.substr(a,b-a+1)<<endl;\n\t\t\t\tbreak;\n\t\t}\n\t}\n\treturn 0;\n}\n",
+    "solution_language": "C++11",
     "content": {
       "language": "C++",
       "fileName": "solution.cpp",
       "difficulty": "Medium",
-      "description": "A period of a string is a prefix that can be used to generate the whole string by repeating the prefix. The last repetition may be partial. For example, the periods of `abcabca` are `abc`, `abcabc` and `abcabca`.\n\nYour task is to find all period lengths of a string.",
-      "inputFormat": "The only input line has a string of length `n` consisting of characters a–z.",
-      "outputFormat": "Print all period lengths in increasing order.",
+      "description": "Write a program which performs a sequence of commands to a given string $str$. The command is one of:\n\n- print a b: print from the a-th character to the b-th character of $str$\n\n- reverse a b: reverse from the a-th character to the b-th character of $str$\n\n- replace a b p: replace from the a-th character to the b-th character of $str$ with p\n\n  Note that the indices of $str$ start with 0.",
+      "inputFormat": "In the first line, a string $str$ is given. $str$ consists of lowercase letters. In the second line, the number of commands q is given. In the next q lines, each command is given in the above mentioned format.",
+      "outputFormat": "For each print command, print a string in a line.",
       "constraints": [
-        "`1 <= n <= 10^6`",
-        "Time limit: 1.00 s",
-        "Memory limit: 512 MB"
+        "$1 <= $ length of $str <= 1000$",
+        "$1 <= q <= 100$",
+        "$0 <= a <= b < $ length of $str$",
+        "for replace command, $b - a + 1 = $ length of $p$",
+        "Time limit: 1 s",
+        "Memory limit: 128 MB"
       ],
-      "starterCode": "#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "examples": [
+        {
+          "input": "abcde\n3\nreplace 1 3 xyz\nreverse 0 2\nprint 1 4\n",
+          "output": "xaze\n",
+          "explanation": ""
+        },
+        {
+          "input": "xyz\n3\nprint 0 2\nreplace 0 2 abc\nprint 0 2\n",
+          "output": "xyz\nabc\n",
+          "explanation": ""
+        }
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <string>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
       "testCases": [
         {
           "label": "Sample 1",
-          "input": "abcabca\n",
-          "expected": "3 6 7\n",
+          "input": "abcde\n3\nreplace 1 3 xyz\nreverse 0 2\nprint 1 4\n",
+          "expected": "xaze\n",
           "isPublic": true
+        },
+        {
+          "label": "Sample 2",
+          "input": "xyz\n3\nprint 0 2\nreplace 0 2 abc\nprint 0 2\n",
+          "expected": "xyz\nabc\n",
+          "isPublic": true
+        },
+        {
+          "label": "Hidden 1",
+          "input": "abcdefg\n10\nreplace 0 2 dyo\nreverse 2 6\nreverse 4 5\nprint 3 4\nreplace 1 5 hydja\nreplace 4 5 zq\nprint 0 2\nreplace 0 3 bwgm\nreverse 5 6\nprint 3 4\n",
+          "expected": "fd\ndhy\nmz\n",
+          "isPublic": false
+        },
+        {
+          "label": "Hidden 2",
+          "input": "abcdefghij\n15\nreverse 3 7\nprint 1 8\nreplace 1 3 xyz\nprint 1 8\nreplace 4 6 fff\nprint 1 8\nreplace 5 5 o\nprint 1 8\nreverse 3 7\nprint 1 8\nreplace 8 9 xy\nprint 0 9\nreverse 3 8\nreverse 0 5\nprint 0 9\n",
+          "expected": "bchgfedi\nxyzgfedi\nxyzfffdi\nxyzfofdi\nxydfofzi\naxydfofzxy\nfzxyxaofdy\n",
+          "isPublic": false
+        },
+        {
+          "label": "Hidden 3",
+          "input": "abcdefghijklmnopqrstuvwxyz\n16\nreplace 3 8 ffffff\nreplace 5 9 ooooo\nreplace 0 0 x\nreplace 25 25 y\nreverse 3 8\nreverse 2 5\nreverse 11 19\nreverse 8 12\nreverse 0 25\nreplace 8 9 xy\nprint 0 25\nreverse 0 25\nreplace 0 25 yyyyoyyyyyyyyyyyoooyyyyyyy\nprint 0 25\nreverse 0 25\nprint 0 25\n",
+          "expected": "yyxwvulmxypqrfoktsfocooobx\nyyyyoyyyyyyyyyyyoooyyyyyyy\nyyyyyyyoooyyyyyyyyyyyoyyyy\n",
+          "isPublic": false
+        },
+        {
+          "label": "Hidden 4",
+          "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n50\nreverse 212 248\nprint 192 240\nprint 16 212\nreverse 53 250\nprint 45 78\nreverse 1 120\nreplace 5 246 eihpfnbklftkfayixenfxzxgbruvaotgeomspwqrohdbzxcuknvkklmgylffosbzthlllfgbbztftrnnsweexmbcgbdcbrdaoxeylihblmofiyfykglgqjyylksasxeztvvjjzitpwlkpvrqfylsgeuobspbcupqvrlphqbmbcnpwwcofcctfymlvhdxfytfnzffbhatyzmkjdckalelcodkjeysjajraantvdopukrlfzjzii\nprint 124 228\nreverse 134 169\nreplace 98 157 mrywthzzdwhquxuaqkdcbxeeypnzhauwqxpqgftcjqgyfjvhwxgjpevufuyi\nreverse 113 219\nreverse 64 100\nprint 78 190\nreplace 183 223 eajlsalokhfidmnmklyoltvdpjzbkqexisgxjtdnu\nreverse 147 239\nreverse 29 204\nreverse 189 227\nreplace 26 89 blmvzdqyvawwjetyxzhqqelzosdeksxpjgamabucmhrqoobmwazeiqplrsiehvga\nreplace 77 156 ukdziiybpivytllnipxgxjbhosqvqpxpisudernerdvfaxfxqqdllvrvnpqucyldxdbqgnehajihhvyl\nprint 41 74\nprint 211 218\nreverse 187 232\nprint 15 70\nprint 55 233\nreplace 38 61 dhbvecdwfnbagkyhmobfxoat\nprint 21 88\nreplace 37 200 qyamjhdyddvigrkyapgcwsjdfekxstswjtfmngligxgamaigrvhlzuddkgwnivbsyplxpongtpkxjkkwtxsdmmeejrklcggcjwebafctgjjtwcyssdbmmogqmccilbhfsfjkoomhtlbjpzlkboyolbwgndrqavdsltxl\nreverse 32 234\nprint 52 128\nprint 17 37\nreplace 4 47 tpzwmdjprkyknqslfyifeazrsqkmbiazwsbubsfbuwbu\nreverse 0 68\nreplace 100 142 nhxtwcwdqiqmaqncwepbxjwtycfrsrgmjedtidyhwpa\nprint 216 228\nreplace 65 179 timeugjfgjoxixqufrhxgqhsnrzpfqovzrwnewkgwsknpspminamwqhmgxilzclmfftormckxmyvjltjgjmmdgxrnvapxpkrfjywghxuvltihregszu\nreverse 13 66\nprint 42 60\nreverse 7 231\nprint 3 197\nreverse 98 119\nprint 54 188\nprint 23 66\nreverse 81 249\nprint 154 239\nreverse 124 229\nprint 66 110\nreverse 88 156\nreplace 29 69 hrvvyvqxvuiuatmzcieqdfsycblipitojlrnpnvmj\nreplace 119 231 gpahvvebvomgmagbknmjaoponcrawltsmsfhrnidvgxeiqrvtmthdqsgmisrfqzdqqmgmvtxgdkpprgrcyrlzvvqramyijiaobrrqyfjenzcjwxyg\nreplace 16 178 vahvywfxdexsmccscqyrzjlyqazaseqwbfzhtdrsqqbkhbnmxbkyvongnfkijzzgwstvegfdirbhihzamzpvvyjdawubgxzxrhrkqpytxskayxdbdazzllxnxoksyzmmgdovbexhhqponkrcfolabhnyyuzhxcrsdfm\n",
+          "expected": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nylksasxeztvvjjzitpwlkpvrqfylsgeuobspbcupqvrlphqbmbcnpwwcofcctfymlvhdxfytfnzffbhatyzmkjdckalelcodkjeysjajr\nwsnnrtftzbbgflllhtzbsofwthzzdwhquxudoclelakcdjkmzytahbffznftyfxdhvlmyftccfocwwpncbmbqvvjjzitpwlkpiyufuvepjgxwhvjf\nyxzhqqelzosdeksxpjgamabucmhrqoobmw\nebruvaot\ntkfayixenfxblmvzdqyvawwjetyxzhqqelzosdeksxpjgamabucmhrqo\nsxpjgamabucmhrqoobmwazukdziiybpivytllnipxgxjbhosqvqpxpisudernerdvfaxfxqqdllvrvnpqucyldxdbqgnehajihhvylexmbcgbdcbmryflygmlkkvnkucxzbdwwpncrqwpsmoegtoavurbevufuyipklwptizjjvvqbmbohc\nxenfxblmvzdqyvawwdhbvecdwfnbagkyhmobfxoatabucmhrqoobmwazukdziiybpivy\niyufuvebruvaotlxtlsdvaqrdngwbloyobklzpjblthmookjfsfhbliccmqgommbdssycwtjjgtcf\nfayixenfxblmvzdochobm\nrgivddydhjmay\nmbiazwsbubsfbuwbuwl\ntoavawqyamjhdyddvigrkyapgcwsjdfekxstswjtfmngligxgamaigrvuzsgerhitlvuxhgwyjfrkpxpavnrxgdmmjgjtljvymxkcmrotffmlczlixgmhqwmanimpspnkswgkwenwrzvoqfpzrnshqgxhrfuqxixojgfjguemfuyipklwubwubfsbubswzaibmk\naigrvuzsgerhitlvuxhgwyjfrkpxpavnrxgdmmjgjtljhmgxilzclmfftormckxmyvqwmanimpspnkswgkwenwrzvoqfpzrnshqgxhrfuqxixojgfjguemfuyipklwubwubfsbu\nkyapgcwsjdfekxstswjtfmngligxgamaigrvuzsgerhi\npiyufmeugjfgjoxixqufrhxgqhsnrzpfqovzrwnewkgwsknpspminamwqvymxkcmrotffmlczlixgmhjltjgjm\nitlvuxhgwyjfrkpaaaiizjzflftccfqyvurbevuittpzw\n",
+          "isPublic": false
+        },
+        {
+          "label": "Hidden 5",
+          "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n100\nprint 650 965\nreplace 701 965 tlhmlrczeztnqjdtxctnapzwziadyxuewjajlgfoojhhwqpyblxeecxrutnekcydcuissclrmnjnwiollqatpbfoidvyripbmjoxflivcbykcfslibpjewybujmwqmrcsfgvrjxkpczmrgsuhkyexpcpswozsiunckrtxgbpekikbwyzwzjxahypdftkrqlmxdogfzamyatfewpuvvfsodlobdgtlmjeqrkkmtxqkostwceaxcubgbdnptojroipmcnnggsmj\nreverse 503 822\nreverse 554 761\nprint 604 791\nprint 453 588\nreplace 83 944 dktysqqbritbxikrrqtlptxjuinyglmtnvkyppztemgmayxckfwljmawdmuboxahzekbaarkovxgqezlbeackoltrgdddfzmsfhaonyqemwxanjbaqlwpsbnvviboqveacmjtqghdywyqkptlmqhikhpgkenmwglxehqasxpaslcwkrhgqfatiyawzmsdoeanorziantrcevossthftgcfbpyrfyuthshcsvjlcwtrudrrcnwvxgmozobwhqqhdthdmqpdconwvuxvufbcsfjsgspkopvomdkvujwxvklacvgmtmzgfxrddllickdjnprbhiqoyaiyoeasdudndtfoxdiumkdyfaooewwupasmraqtsuatuhpgqhbklwkernekrtrkpvinrfmafjcezwlpdnmzmzxjxydjqjicgvtrqjabbvtnnwwscwohkszhkojcmqxraxosnrdbihtjkurrqstokwijjhwpzplvjwywgkxynihlnixsrehyaweoqamcpdlyylrdafxcjlfzwuticgypxpznjncicizlmecdnsvaxyvrhpnefjhomsfsqopvgksxruqnrzzibsclewafhrvleolhzkgxpguexjoldblfsnfgzlthiyhyxvxefszsjpsllfinwwnoavcosfkydkiglocxgaptolgainunrztxymuiflhlhowmfdqyqfrudmrrxwzrvtaqqvaeohjggbnnqvwwpndklqgpvsfljdfmlgpjxdnjxebrorotsrcsbkdphopvcmubfzbeejstquclwftoztwszxjvekjourucltafxnzahgvdecgcrjaczkzqqeoodeutqgmalrpmanooupms\nreplace 887 947 gciukbewojvfkmsqnzrmmvjjckcwhbhsktgoyeuxwdodecxengeghqlwvxmzl\nreplace 818 963 sxshjwjpkgwzqrpcvgwcxrifwovwpzmkldwpgrlznsschsjpmjflxtyqqhmeujmltuishurhubtttbfenytiojsozmrnlkvkvxthigimjxeksnomhdltbkngorqsihapnuynrqlmbxllyrcwfn\nreplace 114 522 szdufokmowgzvjuhsjnqpqcznzhrtxzguhcvtzsratzfpsesrhxswwbsyptgkkwgpqicymflmtxfkmzsddrfcdqjhwenzhqxfuiznktjdzqsesjwktnknpjkeayjsxvljxybqplkwtygvzkpcmseelfezmzwtxancombmhhqrcdtzjzumwygnitflpriqwvjxshxkhbnniqwixtysamvkwsfataquhyrmodexxxspidppptxnrkonxlttvrodtuxhjkltspbqncimukpjaofelnfqqzlgcnofuocywgpdqpmsovkwyxocmdvijynreqiyqfpnvhaqfbwhwdmfblafsedjcxvcbbickilxpqnncmtjlqjnrwbybqjyfrmgmszlqwlgvrdjcuntzdedvfxjdiwc\nprint 56 57\nreverse 304 944\nreverse 151 911\nreplace 460 513 hndprpiooimjagngxnfrddzaxerrmcefbvbabtjupozavremicnsrl\nreplace 68 912 rrzizsfvvhfabhiidgqcacsrnocwtatasrfsxtymtqelvzfstibfuoefwvypqinipngfdjleezqhuugaqupkreyckrftkhcexpxtvcraqmemagbxckykanabrllqocpkjxlhawekdxiclhfawsppqynlaelcgwbmysryuhbfjkvossdlrhakespurjxrtqsomgosgqswlkehavlrqmlgqcwnabogpqapejfwznelphrnefuowpwchyvxqnclhrzizisubwhidvjpcntkzrtdfuhevwkuryvvnfihkkyymqbhiqoeezockzplqrwllstbkkonuzbgqacitlnokhyicaakyqnbzijmuzjnxwnykpcmadlwucozpmguxctaisqmjurfpcupokrtoskhmpqryjtadrgruvyekcdvputzjdtzsphxgqcghkgjwpysxfhoddnmvuoncoopfiwzkxganxheyudwvllxpuizdqucnfexfurmxsxnwhmkihqubimetcdnuazyxhsripsjjkujknuxcdxpfbrhrpmizkzdjlunhoemsbrwsawtfrwevlvevvnarlizdfozuptusqnybgvufrrisfuksbylvomvvmsxwfwtwhtxfdplpjycaucyrekdqnzjfsafxdwoodktnqqndpdsdzgmwvozmbesxsylcvllaprkzbowcxxxwrmhcmdxdjdtzbsozgnebwspkbkxfendcknnbdzhbdyvykegzxechepfxhhqoeprzxmjbnyfpsdwxurtyyigngkcwnbnsortreilygjpzgxhjnlwqkgblgiitfvrxvxdtpzxrjxkamtuqvees\nreverse 107 233\nreplace 457 682 fydvgtsuqxgprmtjsgieudwjdqakrhknswhbqxfhegjybxxkqolzaaklqcgqerxlvkwferojyhvlxymrwnrkrcpozpqanjzjdradottcqgmopihutqfbqgvfhuqoagyvwlzpdwjcwqjixeswkqozmdqkxjovvsrftuxtktmzynauzbrzrypmdsdupwwthlmdgtbcdeenyisnchgaheqpazwqqydbkhwfsp\nreplace 100 308 gijwxxplobthboxobldduouflenstszognmspekfywuivksxpqiolhtckzuryrzshjxgqkduimceowjqwukdagvxbcoljaizbjvblljnltlhgighvckqcfaygtoshwijvpoljkxqpozhnvupthnhlzklzpefcraofluigmmsejpzscvruxkrxdcfwmklubzrzblqqgcrskcyqcdfw\nreplace 393 872 mitgcnsqiadksgqrutppfsyxdxootlmosvshszmcmotqauysmwvtlmwjzpbyyfotberltmtztrrrqyjxcbdgbeslyfpmmvvhzukqoanpjkjbngmanrxsjtfbbhyohzmgaozpaurhphqspmhbvlluuupozidmgcwffybulptigxjmklubphrhxlpkceqauqqsixdcjnpssfjorxagrwjiaaokezxkgnchgtuihhbaqisopcujtqkkudtnfedmdreqnpxfrxgzzlpnvhkctccpdxmcjjbdqemkhswvfzanwrxlbekekwklruboxvwzzxweunzcoeanzqipjfclehtetjndwpklnmwrapowildgwskuukhrovhbohjwnasrpjcadzwwvudztagbqorhyuxigtddydhdutdoxjqaollwgttxowffbzqaiuhibtexpgadlodgqugxcoeaearddnmcohrvplkafonq\nreplace 632 801 xkrfagquldagarlhftcxnyaqzvrtgcvbxsegxbziinjwaezdhnmidtsxibxovpfuxsutbchfniyyigvujoeomrmyeqddnclfgidllpdkbpjmcknlxcihmtgeqxvzsfomhtpxoneinqqnhdjwvbdvomnlzczcotqoejerayynot\nreverse 297 441\nreverse 172 308\nreverse 400 595\nreplace 567 881 gpotlmffvlafzfasarwsdgbgzsnaarxobtocxvfoongqcnybkjklucvfsbxetilvxiscfuhedhakqyjdwjihofzkaxlczwgrdwapqoinyohjqrbpoukmobsnzxumdxpkrxjdwfonzhovspzqcpiswonsehkwmfjarbowihyaanwhdqcgoxnqantgtjxpyrnkmogvblobltfycgwjoflfzbqjomjtzfiowjfrlpreezkttzmfmbripaatpaocxnuezzpwojexorcloqzimpvfmkaywxrgpteycpbiepzguvqimgaogdycwavogvu\nreplace 141 545 ukviewzlaviuapwaqgjucvkvpjrzufogdyprrqipfosnrdnpdxoobckyphklkppxrtecrwxfmkayvujvqlmounonkwomhfswjwlotnedescmyzfnkkueylragmkzcjimmcxfzwmzknywdzzyuqmwhpmlxadjufyxkpvoskarndjnmqukpidnbdiqtriqjsrpbpxgztmiacazcvshzwyuijvbnvsopwzbmfzdozzejadqcwnjtyadfypvuaainrcdywcqfqfnskyifoiwsvnjhooijcnltfhlrgdpmjkdaahrokxbrevbbqwukdxhwdkjtlhlvphbslupgtfgrwqaqnfdqmyttdhwnoocwnwmmwebucvixhvgwekcwlqtcoppefasniypdjsuamytygenh\nprint 369 423\nprint 98 174\nreplace 812 814 uye\nreplace 388 984 gxutzxidludsrkxeyzuziveogjcwzyaxrvhugdxxufebpchtwjllistvbtaifqnrojzbxunsznwuntjxrqkcvybqxmlypyrfoodldcveqrsvspkfmabskumkwqbchedcmrcxpdgakndzadzmxdnxerfsqwmryinubstktjsayrbmxqfkxjisdwsbnogezqrtonmlarmicaqvxerymbjzyyesrcfkmfztmnnzhwfzqcqshtxvgeifyqwwmmuwxzyvhhabvxldzqeworifgtukskukjmrfjgtbvxqnleumnbjptslxewcwhoeodjjspdsoglzayxrixlrjmctawqpiagprnqgnfymnwwhlhlhfqghzzcsqkijpqjfcjpffookukaywfzztrhljmzlpqtmgvpwowofhdgtcfxmvavajnmurdmxehaknddmyxzurvbgndvhlbtoaxijefjaaatfbrqfwnoycrvrtzrgyfrtundsjdsopenzpfshfveevlxjfqtvpppolsyniminjxgyxkqwymtizvakwqarrwajxnauhfereiminxsjbwmubqghjbgyhekkhfwspncfhyewhh\nreplace 374 677 tkyvarxjxzdqcevmskcowwbkxsnicceqbwrrthcvkzvllmzoknilzjpllqkbbgveazqyrsxocdrbmtmyfdkrorsilhihvbjnccpckqeeiyjlyfgjsiofqisfkpsvhsuadxkcoqgxkpeojfrdgtllecitfmafjtsqpxuhmiyfrzhroxjleqomlvjtefgtkyefwrzttqormybaylzjdwilkbxksxnjwuawmephrkhseldpsmirujjtlbbdzxvjoesormbwinsmubjrzvcqepfnauejlvcvbecruvwszpagwfovuftv\nreverse 308 991\nreverse 250 458\nreplace 61 941 rvftiddnlbrxomcuirawrmflwikazufmoegpxkoubauevxgamxfitavmmeheasoeirkwvbavgwakzzexvmoswzepngbjnyzoewaqkpntvxruotdbkitzwzurrgvxoaxofabzlcvadpzcjfphkwhizufpkwvubiavrgobvufizjcfbnosnedfffsyerqaduveeuwsovztvdxesiebkkqiwyzpdcabnavivsifumixdmdyropqbsvpsmgansudflgcjcmwunbagedynrgfbosgrwbzgolkrmibiketjaorrfinsaspybngwhjrvaptkyvcgcvtciyljegyjsbegosyycgnumfgzuzhdwdsvlgeyfrymuhnczimkasxdevhzzryaoimdxnybnvqlnjigxgdyxyzzzsamrwnioedqdmxavdntmdhltiesydrifsugcolsqyeavecfebuvpuofjyeqsoihmoinwdjiirbifrwsmvqitlpoyvmxkkagvpbpseqbcoocfjudmwdxkmawglgztumctpcfbqxebremfpwrkzxvmtgifbddmtusddkxzdlklcwxjyflfghtknzyuxnsuzlppdkfkcyyclvnzadjbhcqiaaggnugiylaeapkfwvfpihvsrcopjllgeltsfwjkepedynnlfxkjgplxfjvobhxzgashnweatjiooearahrdeyvdwpbnzdvgfaqfzoqeejdhlfycuhvrfqqgsdkkehaqkkignzewsyyvdxpfwflufiurgfcbtvvorrzsgmlvypjsqctopzocznvhsjyahklhyfgvdyricbsgqysfqxomfidbimzkbnhlgtnjsimixyyqzysyflvohhtcmakztwsmeez\nprint 429 766\nreverse 528 822\nreplace 748 940 kqvdtpwupkiojolswuavpepkapoiglaowlufxuttzyrcrjimuqxtwfewnksnnusnsqdptklfoqibwkgheaaservrdrjtsnltxphalydjmyixwqjyoxqngmtwmnlgeupeklfvdqpmucfthdzaltpufmwlyxknecwpqmifrkwjxbomuhbkafpcoeibmuqqmokme\nreverse 659 871\nreplace 50 884 rgsjjjpfowdisithqwgcxmabiztljungiqkhgarekvlrfuyjblajjnoxahtnuktryhokkyrajygzrhpdrgxxjfhbeakzqwgnqvfeoeuqnhzopaifepdsnasmuosleyhbyyazplfaxldbvohrgmvdagivxlliqetoxnuyeflxmjikzbteukqwjfpjqzwcxcxkirwhxhxkwjrcbvxywwqnqhqkjwktzczudisqdgjtqduimzfrcrntfsjdrvidnauhhvjbcmqdiqdoreepeexvhuytgabpnsympskhacurmwuwvzygfoakqyombjywzuxyesnokxoemouslwkalearnyzbwkugxtyeeilwmylykaeidihulcjmmqeexzzfblhbxllkptbfgnsknaftnzgxqzujvchazuktvsxzvxkcfiowtlcwbtrjajoztnzqtsmnribhbtbrkkydvxrqxgcjeglbgoqiwsjwqbpmrbetuyahflnrwkuhmimmkaaxasprxrxajbraakzpsqdougfmowidlepvyhlzarfcslhxfxyarpooxwnmcrtglhsnryfbbhbyfppuqnittwuqgbukqmhwukqpmcvjfiwviehauxalnfphkcdctgyooijsqutlromhyvzvyvimrcnmexyjburxazgurvhadtyfnynpizjnqxhzwfguihpvijejanwqqbharxjxmjqhfotwisfadupyhbglfnuoynmhnapgllwseramxuwhhbntrpnlywutoajxbkgsqzewogcrwcaiidyaafufibvmarwhvhdqyvmqffuyurvnkslczjqltzgjpwl\nreplace 389 522 lsiuqpvkpaagqdzgsivmfxucrvhjwuowsvnkjazfroljtguxlkkcroddwexcqkryvennzwkbjyizrcpaflzcwchnikuxkzbipqaslqdjqhfixbgdipygwzpjltpmeoqusajtgb\nreverse 816 950\nreverse 399 895\nprint 116 145\nprint 309 612\nprint 43 455\nprint 261 685\nreverse 487 902\nreverse 127 362\nprint 277 571\nreverse 219 444\nprint 200 221\nreplace 83 368 vhuaztfdbgkxfspxjxpuiyebiqqjeqodtwkftujpxvmljzixxsqoxjlzukaaepcozvxlkjcizprqcnalvwhiptxsnxoutnrtlgynlyzrrrlqivxavcvbmpviwtxwahxsrzouvhlwfzvgtkjodlsobbogcprjioputngiizvgtgdipxqidwpcnvqynfitflpioqkdefycngzwvizoxbjnureuzcbgtvzviqwneqrcfbbpeghszoaqkrmhmrlrqbqckmtpojtyobmhyyzptheqzdnvogbyqd\nreverse 17 314\nreplace 57 804 ihkjjqmemdjwlighwtjrkokzqsuhmwodoymjtulfjkieuvxehmanfhjsukjquvyjsjldridqeipufguagdolagtbkiqubdzfqymhzhphtbqzycdgepgxodgnxzvgntwdbbfhdbvtgxrorjompfpcxtkgilcvoxbutyfpsqljfwbhkrklmmfsromfmlhiumzuepmccqtqoeuevkvpnsozyhhsgfxqnfdbcnralomzfuavzsfjxhfbynycjqjoccznlqdvsdlhgvtgksbmfdjgdpyfygmzdwylvxowbondwejqgfbozcgsrbkiqwrvllqmviywjunybcpmkbtszzwyrygqvgioxburxmiptiqiwrsupgonbffrbvyqtlxrvgjontaysgwcnhcxohxrdadgrvfumpnitbobffirfrcpqpqenpcygmivxoijhhdwfwztbvgxcdfnxskrlbijpononrcyqbsylkfujdimbbppymlgcivnbbnfnwlmhdycepcjelnoppkixrkhumahfimvebrumyygkcflvweagepnngbdryjpriefquuicaydufepctdvpehqorqpzqhfarynskzrykpwovdxqnsksyeqnjjmreioyarbrzghdefevsgimxocggrwkpyeepnndtvzfreaxuufcutdjfynjjnagcggihyazzznkqgrodsszrwulbcxddltvimqqzpzqnhfqpwhpgswsdemvxuzxoifpveh\nreplace 87 555 euejujjffcoifyksyrljbdnqmpgvakewirlxktgxijykwxhxvuedmltnucxwqiqamdughimwaoelvjbhojhakkxwsqvuysmqefwfblnxjdzfolveawrmytgxoqfsixqseammocqqeszwniuchooqhpuseuxgffzrgvxuhuvqgkvmlnpndogyidtvdfzyhgvkxanxydlvelrdoqzbcieffcwaxzoywwjpdvsydprtavyvmoneomlaxtiqrwwqnhrmemlflxpocgkbhhwyyouumgexpqtewrfgispfujlyxiqiokeayjhgjujzwfopvvxydasggpvjvlxfjcfhhqlnacpxuynzdsaueyjsvutojishsyaggdydsebuekhqqfufkncfcujvcjizjuchydefrdfrfzenjyfnhjdrjjhuhkqnsbywctjclamdgxyjxbcumxbqblzzwohwglrulgewc\nprint 264 528\nreverse 556 976\nreverse 890 966\nreverse 310 866\nreplace 585 603 yzzijsghixzsumqamjv\nreplace 422 886 qbhqysxxcwanxxavrbqtekwdfbbszhnjgghyqgwqsskzpmxhxhbcoysknpnwdaxdgmxonmnsrlqlvtdawzlizsafuuocudlolodmbbqzaqnuqhcqlluwqvamlacgivugvejfnazrbuecerbrsvuejmvaqyzfjvlhjytpgxvfnewyvqowcerwtxoiyfckntqdgcsqlwzpdzwaxzpqjmebimrqdqzzadsqqyvzctqmsqsgqiejppuyuwpicshddrzzrbafthaerrwwxbadlmvbyoxpseawmtjofednsiylyozvewicpzoxhksdhrzeqmdritudcstpvwcaqmxuvlrqhbugionlitvwczcphdjfkxkvmvqskwkfyddnylyszmszwtbtvhqbrttdttnuittcglgyfgpbxnbgfrvxmmyehhuwttuwjjucppppsladmnlwsddcnpsrraqedyrdt\nprint 594 761\nreplace 474 728 bdyhrxozyuzccfpmbdiaozfoknmxypytcmbwxagujdartsmfcycyzrmkvkvjlfxawnswvnnbxgkyjqavdknjyfugmiggchqhjmgyjibhvdbrvpyqumcpebpeknbbozeqyapmmrgocadxgxaonfqdozdpgbgfozgwwlojnialpanxjygdfeukzasboswnochkgcjzvdxgcwkaczlbjvkgwsjmsxtamstwnmqubihpxkbxstqdophadrpelqmmkeh\nreplace 150 914 zeujxuxfufgrgvizlpdshcuqprryfbvwbednbwatwcaflfiqxddatzxgyubjsovobztaoxmriglrdenukkkddnrvruadlxahustdhlibjcbssdmzrvwchnswutushdyneykkfivcldgagulwsrdlzyzsfgjzdeuajwangzobvoxckeisabakwpivqgligiudgqqgpyyzjzxheysmpgoprramkvvrcvhlhxfevkxomkcxbuipumxgpslvxmwuhkonrxaatqlqtwqiuqoxjqidqoousukahkaancpppktdciefztusnxfynomzopzrirudgyqobxjqcbexjtxexxwnwrrhojfnkdvvatgqkjcynlilunivzitzroqvltrkjergyviriapvkeychadjzguxpbfbradlkbrcmuxmeoeiicwtcrinczaxqyhicjfkqewtcediwpndwiwrihdrwsvzezlradkomlgqytspotkecvierevhegmttbskodydqjhtjaitpaudxlpqnpblchfkbemyxtvruheidqkenhehkewlflubhxlxufgmoytgjhjxhvszbazkplfljqptnxcfervoqwxswqowgzkrswislqgnqiiljhfmpajciwrrxqekvcanmmdqrvvaaljzwtpejaokagswpdmtjbylpabuyyuaakzawncbzxxayhokxgtzvxgsmtuxdbulrcqmekvbaybrdkcxfkrjebhjlhvlbvwjygdxjcdhtyzldrhvs\nreplace 1 898 mxctjkegpsknhptnhzjcnpdbckqsscxgihjwhxepghhabotmtetaizjawgyhfkbjzcebkkditfyzsutapozhssnbdhybrfsnfykqxjgtkudgjfefdnoqriewumfswvxuphhkuufbyutchfhjoshtllayoiivldpmzqnhmzihqawizvmlbvumwohopkjrvcqnknwrbybozanbgtafrjalzsjkkvhtwvqstpaccagverhdakpwdoroizfigeebiwwlnehhgnpethxcfvnqwwdtqkeuyxpvueltzhpjabequeurpmgxyjxvmulpvjvcqomoaqqymugmlobeysohmldubodoaociwtnteatlxhqdwlvjhgxfkyivxpcasttzashjrrvuodofxcdsqiwaowpmdhrzqsvnqnmpijmjxchfdbtpqawjzfyvlenhusamnpgouqdxaraikrbtnndnksnvzojctpnigsscrsswgdfotmgyoaebnvpmmmgrizhcaqzbljhroavovmvbvgtjdzgbzglrkivlgycckrcbhmhievpndaddqkrfilcmkiysedxbrszbhyjwcamtklluslcwzjjcalpowowsgdyzozymanijyjvmzfxxjlnpxrfhxunixoiljotaiqliekqhtksbvrkntxjlrdluysiozmaneacrlhevocbzsrlfepxzhuzwqrlsuomlfjktevlhbhhuricducbtzcmiizkunmbeeyrsuvpjbuppzrfudrautuvpokfmytxnvsbdmbvwfzvqdgtqrhjowzzkfevaudmpnlugqbguvifzaikyasxqiwjmxxfocndehmyzbqkiuhyseivbdbhapvuuzcfyrwodmuepnaikqtkeyqpufpzwhixozz\nreplace 141 511 yxhhkyqtxskxsomthqduhpifhcpzcptzfpbmzvjdritgggipbvzmrsoqvlwhxqyvjowwiciefjwcahweqtgqtmbwktuhqivufnqqtqqojgslegqswjhgfnpvwtwbaemsbdirblgvbqffemfazcbkjjtpafjquvfabjohqitdtvrelqlnolemhcnhxbilkzbamebltzayicwmzhjdjezpofndqwnxksavzaowbksgnlmmpplvqddrwhitzxgefeljqbnevokyaocrpxdntfpgpyayezzmexebygjdncbjokulcfkftpixtvurnspvauzkffrnfdasaclnjxxvgvuecvydxmiplohecmuhalosbueqqskhmro\nprint 80 996\nprint 80 654\nprint 21 449\nreplace 304 507 vidtylcmxrmwllujjpyuyqrgosukrvqmetdezaolypyhojuktsopqzoahwqbykunazhlzjtixrlekauzzeqnydyfftiqurwidfvdgyswsvysgfedlnyzzdgjwwtwwihsexxxoxbwcztjzlmdnjqednooxunuquqmpupnginurejemilcdgpayzzmfderrqgrtyozdncsdley\nreverse 48 249\nprint 285 443\nreverse 724 854\nprint 405 831\nreplace 228 810 cltkptvhdloblmdndkheubtcaygkpyywizxpnvsnmkmzznfjgtsqohxhfbxkosoggwjddluejjnxcmxuepeisonhoztteeeagsgpfrcokiicwijdejdjoignsaalgcdkxnuanyyfnttmoohjrubhlxtbkmbzkscnaldcxtszyoilvngkyeuuyykqxgjhchzsuuqbpgqtqlpiuqvsonejdvudsvexsffzkhfwrynczoexgtzvevrstbjticqplmcewcvvebtarlgzfxhoghvvuvwleswujfykkmhqqhsfifupslfccmygndzrkhkpasolohdyvwgzaikewbzaenvddsfbnehowvslwowzlkfreeoetrbmwccehvyxlhfiufplbyszopsgzazmqquqqwbefohxterdwiurnfapjxjujlnlogckpbjehacgvzlwtknulxsxpulonbnsrqiemtvfinbjqqnobsvlyijgfxtcxewmbqqpmalvqzthgadmeizvbbwapurqpicwjvffmkisayuofwfbphniguilqhyoftevzrezurocsadzfcopxuwcezlwpwx\nreverse 118 686\nreplace 295 989 ilivxpodrpmibngvvfhgmyioqoacthwidvpuxamykpwutxndrtfrsidodlcgpfnvkgntbzagmruraixnkknfkmutbmbzxpnfvyhzephtgiltmcewzpowiwteealtzizapomnkuxmogcdyoeogdwbzjptdnljftbbntxkydrmbumvwxjcrwhkphfvnabzjhmbnotjcpiepihluvknrqocxavxyabgteirqcilfgbrebvinjukcvcpcmvoqsopmfluadgafiektymujdoxasuemlhswruvtotzzlxqxtvqzxvuqliltntlguqqxfmunrkmfclkmmggbzlrvzswkgmyicllbqxxrlmyuxzcpqqevghjtldsxgyazcsjphzfuzegfufcmzullpsfohvbqdoryiickxblnsqhmbzweitvjupalzniegwkvftuapkvmojsgcuzlzmwasshjjvwfrfawsakyreaxdrcdtxqcbcxduvncivrqltclwttxxhpchokqjcubftzrzdfjjpujmgmznnwxqyxawdchofmrrhnklnztftjrkftmnxakwrdimyywgwdiurblmzsjcclvpyldulvrrbqrajvvowcmokzyzzigqjowpbfrddpjebphpcxhrpvtxhkythpevdcnjzlxwjlemakitfpvcbfuxlhzmjsgxrhyeoggwl\nprint 329 539\nreplace 909 917 sbpjfvbka\nreplace 222 923 otzixnsbykkjazvwszqcdefspqmwvmeiaxpialtxcekjrynkwmjodjqsyilupkxmzehqccqksmkwqujsipjoslrfryqtldqytekcaloympapqzsnhbhzelhzhfzmpixcptqgkfnkyynphvelvnasxdmisfrqimizbxfbiiwrqljuruejcespfexxvngatzzezaubugdwpfdjxgvmtdibhcpsewjxwisfuygngsvffzstkdofxsgzvyaqqxmupjoilnwcihjrwhkwvjxneuyugmfmzmxgzjengluxzhsjcpsxaiswuwzqkranvxothwcovgyrjowglywvrvllyghmokgsarwyiumrhiubtvdwkpjshylmdohlnlblxkwhzwdwnclmzaygjirkvpnbqplfgdvndnqrrucromtookhybzthcbrwbrtalvsbtenieyeobzgumrvnyjuaawipuswowjgtcatddxxxhvjikvtjtbsgibkxwirbubbvilosqeiwhqndnkrlpanwfcrmmgqkqpenfpkwgezllwwztkmechffudedacskmbyjcvisxesceyufutopltsbxbokofjnpbktgvvpuslovpvzbmvxxnvyzmuenzjzaexvlupgvvvvzmbfvybyjxomhohjqmxfwdqvqnlzdkpmbyxtdudslehxktodnwhnmuuetxjjpv\nreverse 165 255\nprint 286 974\nreplace 431 967 xzxqptsawjzkguuxwgqizfqccacyeupxghlbeekoyqayyspzlvteeblnadesuusjaonhqexojekokboljdmyaamxvbfbztagnqzqldxjcisqfjjnmvkpaodwyrhhmimfxkrevporjkmyxuqzooorjbqkkkmjcvnyhxvpmkgunvkdfpvdmeywcnwsjojnwjcvxajnemeskhdxegkihaxlptximgvvfzxnmucfymhgegigtvboadfeyqvzowfbwudtbqdfdapbfhrsnchtqtaywgdvuevxshlpgwfiqusrjtoyhntzjrflolxybtzhxwzetzqqxgjabzxntbigrkfraoamgccocmoukzcpugljetyxgzyzxnuqezztgxjnyrdsrbeoafsdwegqkspemzusxeftwbqskzkhfbahvcndlfoykusmxdvhxtzjklcnhswmtcextevnmayzduavgfqyfuonutvuyqkiwyjbzqedewtksprajdqjtblvpdugluhcomxxuqzwcisgvwaaekcjvewbj\nreplace 13 592 wwzogiiqozyzwwmixmvvzhluhufxdhivcyzdrqkvuouhymyhvqxfmxfirxdyjpclqairxmkkwnezlzypprpafuxssvvmjphmjromokxyozmqmlsxiweeqfttsljcnwsnfneekbayfrgcqabebmuuhugwfmnkxojjthprhktznukrinhhfinyjrgtvntgmrzzhnlxjdhyglvjhomdjgwjllsrjpksvntmajzqjczozzwgqyhyuauhoypzrtplbffocjmbddsgnmqwrtahffwudnyffamifkqwjanvfzytpbuehprzzszgsrinfubayergzxpevhzwizpkmmlbmqmyqhlatmuoazjhdnprrhbiwabvwpjeygtrvnlrinwvssmsdphicwioamdhrmimibjtftjplosvciduabbkuamvasqzlfunucmkzkskwqpgrgyyxzxywqmhqxfuuyyplfngrfcdthmxqdrkizbaxluvfiimyqfkvjgzcqctfulcwjmeucfjmaupgpxvzmkccpnbiurxxjfricpanafawptoxxkhkumojdkoqlizispzoharctny\nprint 408 425\nreverse 395 463\nreverse 593 820\nprint 346 347\nreverse 388 414\nreverse 549 917\nreverse 171 518\nreplace 378 765 pjzktgkmjmrnlbfxwwhipzxeiijxdskbmcxzrxfeqnstmbvzudyuyqsretktxivzplrbuqgsidssewqlenwyeusvwqvlvxyzngevpmappjdznjddwuqnvylhctarzdfirczemzierkknfiiluizsopspkmkmynjxsibigxbnmmwilsjgohcwkknnfvdrlcyddofepqpicqzsepkvwgahkuamydnqrnfdpyxgrxfgnygbqakvpccorjnjfkkaxvcyyjsjcnoctmmwfvzhesmgskixlmqkspcrmijotwchqwgylenuosygqdpqxuzffmrvnjfekoczmgfvodejjhsthimqrjzeaksmekjyxylpjwrmmembegunkpsnfuquqymayjfl\nprint 72 136\nreverse 815 862\nprint 322 849\nprint 363 584\nreverse 470 738\nprint 69 195\nprint 125 264\nprint 136 707\nreverse 366 637\n",
+          "expected": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaatlhmlrczeztnqjdtxctnapzwziadyxuewjajlgfoojhhwqpyblxeecxrutnekcydcuissclaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaajubywejpbilsfckybcvilfxojmbpiryvdiofbptaqlloiwnjnmraaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\naa\nozzejadqcwnjtyadfypvuaainrcdywcqfqfnskyifoiwsvnjhooijcn\ntagijwxxplobthboxobldduouflenstszognmspekfyukviewzlaviuapwaqgjucvkvpjrzufogdy\nczimkasxdevhzzryaoimdxnybnvqlnjigxgdyxyzzzsamrwnioedqdmxavdntmdhltiesydrifsugcolsqyeavecfebuvpuofjyeqsoihmoinwdjiirbifrwsmvqitlpoyvmxkkagvpbpseqbcoocfjudmwdxkmawglgztumctpcfbqxebremfpwrkzxvmtgifbddmtusddkxzdlklcwxjyflfghtknzyuxnsuzlppdkfkcyyclvnzadjbhcqiaaggnugiylaeapkfwvfpihvsrcopjllgeltsfwjkepedynnlfxkjgplxfjvobhxzgashnweatjiooearahrd\nokkyrajygzrhpdrgxxjfhbeakzqwgn\nbcmqdiqdoreepeexvhuytgabpnsympskhacurmwuwvzygfoakqyombjywzuxyesnokxoemouslwkalealsiuqpvkpaslczjqltzgjpwlcfthdzaltpufmwlyxknecwpqmifrkwjxbomuhbkafpcoeibmuqqmokmeznbvjiuywzwylnprtnbhhwuxmareswllgpanhmnyounflgbhypudafsiwtofhqjmxjxrahbqqwnajejivphiugfwzhxqnjzipnynfytdahvrugzaxrubjyxemncrmivyvzvyhmorltuqsjio\naaaaaaargsjjjpfowdisithqwgcxmabiztljungiqkhgarekvlrfuyjblajjnoxahtnuktryhokkyrajygzrhpdrgxxjfhbeakzqwgnqvfeoeuqnhzopaifepdsnasmuosleyhbyyazplfaxldbvohrgmvdagivxlliqetoxnuyeflxmjikzbteukqwjfpjqzwcxcxkirwhxhxkwjrcbvxywwqnqhqkjwktzczudisqdgjtqduimzfrcrntfsjdrvidnauhhvjbcmqdiqdoreepeexvhuytgabpnsympskhacurmwuwvzygfoakqyombjywzuxyesnokxoemouslwkalealsiuqpvkpaslczjqltzgjpwlcfthdzaltpufmwlyxknecwpqmifrkwjxbomuhbkafpc\nnqhqkjwktzczudisqdgjtqduimzfrcrntfsjdrvidnauhhvjbcmqdiqdoreepeexvhuytgabpnsympskhacurmwuwvzygfoakqyombjywzuxyesnokxoemouslwkalealsiuqpvkpaslczjqltzgjpwlcfthdzaltpufmwlyxknecwpqmifrkwjxbomuhbkafpcoeibmuqqmokmeznbvjiuywzwylnprtnbhhwuxmareswllgpanhmnyounflgbhypudafsiwtofhqjmxjxrahbqqwnajejivphiugfwzhxqnjzipnynfytdahvrugzaxrubjyxemncrmivyvzvyhmorltuqsjiooygtcdckhpfnlaxuaheivwifjvcmpqkuwhmqkubgquwttinquppfybhbbfyrnshlgtrcmnwxo\nunxoteqillxvigadvmgrhovbdlxaflpzayybhyelsoumsansdpefiapozhnqueoefvqngwqzkaebhfjxxgrdphjywzuxyesnokxoemouslwkalealsiuqpvkpaslczjqltzgjpwlcfthdzaltpufmwlyxknecwpqmifrkwjxbomuhbkafpcoeibmuqqmokmeznbvjiuywzwylnprtnuyurvnkagqdzgsivmfxucrvhjwuowsvnkjazfroljtguxlkkcroddwexcqkryvennzwkbjyizrcpaflzcwchn\nrfzmiudqtjgdqsiduzcxjw\nogyidtvdfzyhgvkxanxydlvelrdoqzbcieffcwaxzoywwjpdvsydprtavyvmoneomlaxtiqrwwqnhrmemlflxpocgkbhhwyyouumgexpqtewrfgispfujlyxiqiokeayjhgjujzwfopvvxydasggpvjvlxfjcfhhqlnacpxuynzdsaueyjsvutojishsyaggdydsebuekhqqfufkncfcujvcjizjuchydefrdfrfzenjyfnhjdrjjhuhkqnsbywctjclamdgx\nvqowcerwtxoiyfckntqdgcsqlwzpdzwaxzpqjmebimrqdqzzadsqqyvzctqmsqsgqiejppuyuwpicshddrzzrbafthaerrwwxbadlmvbyoxpseawmtjofednsiylyozvewicpzoxhksdhrzeqmdritudcstpvwcaqmxuvlrq\napozhssnbdhybrfsnfykqxjgtkudgjfefdnoqriewumfswvxuphhkuufbyutcyxhhkyqtxskxsomthqduhpifhcpzcptzfpbmzvjdritgggipbvzmrsoqvlwhxqyvjowwiciefjwcahweqtgqtmbwktuhqivufnqqtqqojgslegqswjhgfnpvwtwbaemsbdirblgvbqffemfazcbkjjtpafjquvfabjohqitdtvrelqlnolemhcnhxbilkzbamebltzayicwmzhjdjezpofndqwnxksavzaowbksgnlmmpplvqddrwhitzxgefeljqbnevokyaocrpxdntfpgpyayezzmexebygjdncbjokulcfkftpixtvurnspvauzkffrnfdasaclnjxxvgvuecvydxmiplohecmuhalosbueqqskhmrobljhroavovmvbvgtjdzgbzglrkivlgycckrcbhmhievpndaddqkrfilcmkiysedxbrszbhyjwcamtklluslcwzjjcalpowowsgdyzozymanijyjvmzfxxjlnpxrfhxunixoiljotaiqliekqhtksbvrkntxjlrdluysiozmaneacrlhevocbzsrlfepxzhuzwqrlsuomlfjktevlhbhhuricducbtzcmiizkunmbeeyrsuvpjbuppzrfudrautuvpokfmytxnvsbdmbvwfzvqdgtqrhjowzzkfevaudmpnlugqbguvifzaikyasxqiwjmxxfocndehmyzbqkiuhyseivbdbhapvuuzcfyrwodmuepnaikqtkeyqpufpzwhixozzgdxjcdhtyzldrhvsrumyygkcflvweagepnngbdryjpriefquuicaydufepctdvpehqorecydhmlwnfdbndipkuqmnjdnraaaaa\napozhssnbdhybrfsnfykqxjgtkudgjfefdnoqriewumfswvxuphhkuufbyutcyxhhkyqtxskxsomthqduhpifhcpzcptzfpbmzvjdritgggipbvzmrsoqvlwhxqyvjowwiciefjwcahweqtgqtmbwktuhqivufnqqtqqojgslegqswjhgfnpvwtwbaemsbdirblgvbqffemfazcbkjjtpafjquvfabjohqitdtvrelqlnolemhcnhxbilkzbamebltzayicwmzhjdjezpofndqwnxksavzaowbksgnlmmpplvqddrwhitzxgefeljqbnevokyaocrpxdntfpgpyayezzmexebygjdncbjokulcfkftpixtvurnspvauzkffrnfdasaclnjxxvgvuecvydxmiplohecmuhalosbueqqskhmrobljhroavovmvbvgtjdzgbzglrkivlgycckrcbhmhievpndaddqkrfilcmkiysedxbrszbhyjwcamtklluslcwzjjcalpowowsgdyzozymanijyjvmzfxxjlnpxrfhxunixoiljotaiqliek\nnpdbckqsscxgihjwhxepghhabotmtetaizjawgyhfkbjzcebkkditfyzsutapozhssnbdhybrfsnfykqxjgtkudgjfefdnoqriewumfswvxuphhkuufbyutcyxhhkyqtxskxsomthqduhpifhcpzcptzfpbmzvjdritgggipbvzmrsoqvlwhxqyvjowwiciefjwcahweqtgqtmbwktuhqivufnqqtqqojgslegqswjhgfnpvwtwbaemsbdirblgvbqffemfazcbkjjtpafjquvfabjohqitdtvrelqlnolemhcnhxbilkzbamebltzayicwmzhjdjezpofndqwnxksavzaowbksgnlmmpplvqddrwhitzxgefeljqbnevokyaocrpxdntfpgpyayezzmexebygjdncbjokulcfkftpixt\nzcbkjjtpafjquvfabjovidtylcmxrmwllujjpyuyqrgosukrvqmetdezaolypyhojuktsopqzoahwqbykunazhlzjtixrlekauzzeqnydyfftiqurwidfvdgyswsvysgfedlnyzzdgjwwtwwihsexxxoxbwcztj\nyswsvysgfedlnyzzdgjwwtwwihsexxxoxbwcztjzlmdnjqednooxunuquqmpupnginurejemilcdgpayzzmfderrqgrtyozdncsdleyhmrobljhroavovmvbvgtjdzgbzglrkivlgycckrcbhmhievpndaddqkrfilcmkiysedxbrszbhyjwcamtklluslcwzjjcalpowowsgdyzozymanijyjvmzfxxjlnpxrfhxunixoiljotaiqliekqhtksbvrkntxjlrdluysiozmaneacrlhevocbzsrlfepxzhuzwqrlsuomlfjktevlhbhhiesyhuikqbzymhedncofxxmjwiqxsaykiazfivugbqgulnpmduavefkzzwojhrqtgdqvzfwvbmdbsvnxtymfkopvutuardufrzppubjpvusr\npuxamykpwutxndrtfrsidodlcgpfnvkgntbzagmruraixnkknfkmutbmbzxpnfvyhzephtgiltmcewzpowiwteealtzizapomnkuxmogcdyoeogdwbzjptdnljftbbntxkydrmbumvwxjcrwhkphfvnabzjhmbnotjcpiepihluvknrqocxavxyabgteirqcilfgbrebvinjukcvcpc\nzehqccqksmkwqujsipjoslrfryqtldqytekcaloympapqzsnhbhzelhzhfzmpixcptqgkfnkyynphvelvnasxdmisfrqimizbxfbiiwrqljuruejcespfexxvngatzzezaubugdwpfdjxgvmtdibhcpsewjxwisfuygngsvffzstkdofxsgzvyaqqxmupjoilnwcihjrwhkwvjxneuyugmfmzmxgzjengluxzhsjcpsxaiswuwzqkranvxothwcovgyrjowglywvrvllyghmokgsarwyiumrhiubtvdwkpjshylmdohlnlblxkwhzwdwnclmzaygjirkvpnbqplfgdvndnqrrucromtookhybzthcbrwbrtalvsbtenieyeobzgumrvnyjuaawipuswowjgtcatddxxxhvjikvtjtbsgibkxwirbubbvilosqeiwhqndnkrlpanwfcrmmgqkqpenfpkwgezllwwztkmechffudedacskmbyjcvisxesceyufutopltsbxbokofjnpbktgvvpuslovpvzbmvxxnvyzmuenzjzaexvlupgvvvvzmbfvybyjxomhohjqmxfwdqvqnlzdkpmbyxtdudslehxktodnwhnmuuetxjjpvddpjebphpcxhrpvtxhkythpevdcnjzlxwjlemakitfpvcbfuxlh\nhrmimibjtftjplosvc\nml\nyjpclqairxmkkwnezlzypprpafuxssvvmjphmjromokxyozmqmlsxiweeqfttsljc\npndhjzaoumtalhqymqmblmmkpziwzhvepxzgreyabufnirsgzszzrphepjzktgkmjmrnlbfxwwhipzxeiijxdskbmcxzrxfeqnstmbvzudyuyqsretktxivzplrbuqgsidssewqlenwyeusvwqvlvxyzngevpmappjdznjddwuqnvylhctarzdfirczemzierkknfiiluizsopspkmkmynjxsibigxbnmmwilsjgohcwkknnfvdrlcyddofepqpicqzsepkvwgahkuamydnqrnfdpyxgrxfgnygbqakvpccorjnjfkkaxvcyyjsjcnoctmmwfvzhesmgskixlmqkspcrmijotwchqwgylenuosygqdpqxuzffmrvnjfekoczmgfvodejjhsthimqrjzeaksmekjyxylpjwrmmembegunkpsnfuquqymayjflvxshlpgwfiqusrjtoyhntzjrflolxybtzhxwzetzqqxgjabzxjxgtzzequnxzyzgxytejlgupczkuomcoccg\nufnirsgzszzrphepjzktgkmjmrnlbfxwwhipzxeiijxdskbmcxzrxfeqnstmbvzudyuyqsretktxivzplrbuqgsidssewqlenwyeusvwqvlvxyzngevpmappjdznjddwuqnvylhctarzdfirczemzierkknfiiluizsopspkmkmynjxsibigxbnmmwilsjgohcwkknnfvdrlcyddofepqpicqzsepk\nrxdyjpclqairxmkkwnezlzypprpafuxssvvmjphmjromokxyozmqmlsxiweeqfttsljcnwsnfneekbayfrgcqabebmuuhugwfmnkxouftcqczgjvkfqymiifvulxabz\niweeqfttsljcnwsnfneekbayfrgcqabebmuuhugwfmnkxouftcqczgjvkfqymiifvulxabzikrdqxmhtdcfrgnflpyyuufxqhmqwymsdphicwioamdhrmimibjtftjplosvciduabbku\ncnwsnfneekbayfrgcqabebmuuhugwfmnkxouftcqczgjvkfqymiifvulxabzikrdqxmhtdcfrgnflpyyuufxqhmqwymsdphicwioamdhrmimibjtftjplosvciduabbkuamvasqzlfurinwvssxzxyygrgpqwkskzkmcunlnvrtgyejpwvbawibhrrpndhjzaoumtalhqymqmblmmkpziwzhvepxzgreyabufnirsgzszzrphepjzktgkmjmrnlbfxwwhipzxeiijxdskbmcxzrxfeqnstmbvzudyuyqsretktxivzplrbuqgsidssewqlenwyeusvwqvljplyxyjkemskaezjrqmihtshjjedovfgmzcokefjnvrmffzuxqpdqgysounelygwqhcwtojimrcpskqmlxiksgmsehzvfwmmtconcjsjyycvxakkfjnjroccpvkaqbgyngfxrgxypdfnrqndymaukhagwvkpeszqcipqpefoddyclrdvfnnkkwchogjsliwmmnbxgibisxjnymkmkpsposziuliifnkkreizmezcrifdzr\n",
+          "isPublic": false
         }
       ],
+      "referenceSolution": {
+        "language": "C++11",
+        "judgeId": 1103968,
+        "author": "un6549",
+        "cpuTimeMs": 0,
+        "memoryKb": 1220
+      },
       "analysis": {
         "timeComplexity": "",
         "spaceComplexity": "",
-        "optimalNote": ""
+        "optimalNote": "",
+        "timeLimitSec": 1.0,
+        "memoryLimitKb": 131072,
+        "solvedUser": 12161,
+        "successRate": 39.14
       }
     }
   }

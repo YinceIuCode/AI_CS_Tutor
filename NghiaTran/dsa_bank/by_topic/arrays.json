@@ -1,0 +1,87 @@
+[
+  {
+    "id": "aoj-ITP1_6_B",
+    "course_code": "ITP1",
+    "topic_slug": "arrays",
+    "topic_label": "Arrays",
+    "difficulty": "Medium",
+    "title": "Finding Missing Cards",
+    "source": "aoj",
+    "source_url": "https://onlinejudge.u-aizu.ac.jp/courses/lesson/2/ITP1/6/ITP1_6_B",
+    "tags": [
+      "itp1",
+      "itp1_6",
+      "arrays"
+    ],
+    "solution_code": "#include <iostream>\nusing namespace std;\n\nint main(){\n    int N;\n    cin >> N;\n\n    char a;\n    int b;\n    int X[4][13] = {{}};\n    char M[4] = {'S', 'H', 'C', 'D'};\n    for (int n=0; n<N; n++){\n        cin >> a >> b;\n        for (int i=0; i<4; i++){\n            for (int j=0; j<13; j++){\n                if (a==M[i] && b==j+1) X[i][j]++;\n            }   \n        }   \n    }   \n        \n    for (int i=0; i<4; i++){\n       for (int j=0; j<13; j++){\n           if (X[i][j]==0) cout << M[i] << ' ' << j+1 << endl;\n       }   \n    }   \n}\n",
+    "solution_language": "C++11",
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Medium",
+      "description": "Taro is going to play a card game. However, now he has only n cards, even though there should be 52 cards (he has no Jokers).\n\nThe 52 cards include 13 ranks of each of the four suits: spade, heart, club and diamond.",
+      "inputFormat": "In the first line, the number of cards n (n <= 52) is given.\n\n  In the following n lines, data of the n cards are given. Each card is given by a pair of a character and an integer which represent its suit and rank respectively. A suit is represented by 'S', 'H', 'C' and 'D' for spades, hearts, clubs and diamonds respectively. A rank is represented by an integer from 1 to 13.",
+      "outputFormat": "Print the missing cards. The same as the input format, each card should be printed with a character and an integer separated by a space character in a line.\n Arrange the missing cards in the following priorities:\n\n- Print cards of spades, hearts, clubs and diamonds in this order.\n\n- If the suits are equal, print cards with lower ranks first.",
+      "constraints": [
+        "Time limit: 1 s",
+        "Memory limit: 128 MB"
+      ],
+      "examples": [
+        {
+          "input": "47\nS 10\nS 11\nS 12\nS 13\nH 1\nH 2\nS 6\nS 7\nS 8\nS 9\nH 6\nH 8\nH 9\nH 10\nH 11\nH 4\nH 5\nS 2\nS 3\nS 4\nS 5\nH 12\nH 13\nC 1\nC 2\nD 1\nD 2\nD 3\nD 4\nD 5\nD 6\nD 7\nC 3\nC 4\nC 5\nC 6\nC 7\nC 8\nC 9\nC 10\nC 11\nC 13\nD 9\nD 10\nD 11\nD 12\nD 13\n",
+          "output": "S 1\nH 3\nH 7\nC 12\nD 8\n",
+          "explanation": ""
+        }
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <string>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "47\nS 10\nS 11\nS 12\nS 13\nH 1\nH 2\nS 6\nS 7\nS 8\nS 9\nH 6\nH 8\nH 9\nH 10\nH 11\nH 4\nH 5\nS 2\nS 3\nS 4\nS 5\nH 12\nH 13\nC 1\nC 2\nD 1\nD 2\nD 3\nD 4\nD 5\nD 6\nD 7\nC 3\nC 4\nC 5\nC 6\nC 7\nC 8\nC 9\nC 10\nC 11\nC 13\nD 9\nD 10\nD 11\nD 12\nD 13\n",
+          "expected": "S 1\nH 3\nH 7\nC 12\nD 8\n",
+          "isPublic": true
+        },
+        {
+          "label": "Hidden 1",
+          "input": "36\nH 1\nH 2\nS 11\nS 12\nH 9\nH 11\nD 1\nH 12\nD 5\nD 6\nD 7\nD 8\nD 9\nD 10\nD 11\nD 12\nC 2\nC 3\nC 4\nH 10\nC 5\nC 6\nC 8\nC 11\nC 12\nC 13\nS 3\nC 7\nS 4\nS 5\nS 9\nS 10\nS 6\nS 7\nS 8\nS 13\n",
+          "expected": "S 1\nS 2\nH 3\nH 4\nH 5\nH 6\nH 7\nH 8\nH 13\nC 1\nC 9\nC 10\nD 2\nD 3\nD 4\nD 13\n",
+          "isPublic": false
+        },
+        {
+          "label": "Hidden 2",
+          "input": "4\nS 1\nH 7\nD 2\nC 1\n",
+          "expected": "S 2\nS 3\nS 4\nS 5\nS 6\nS 7\nS 8\nS 9\nS 10\nS 11\nS 12\nS 13\nH 1\nH 2\nH 3\nH 4\nH 5\nH 6\nH 8\nH 9\nH 10\nH 11\nH 12\nH 13\nC 2\nC 3\nC 4\nC 5\nC 6\nC 7\nC 8\nC 9\nC 10\nC 11\nC 12\nC 13\nD 1\nD 3\nD 4\nD 5\nD 6\nD 7\nD 8\nD 9\nD 10\nD 11\nD 12\nD 13\n",
+          "isPublic": false
+        },
+        {
+          "label": "Hidden 3",
+          "input": "52\nS 1\nS 2\nS 3\nS 4\nS 5\nS 6\nS 7\nS 8\nS 9\nS 10\nS 11\nS 12\nS 13\nH 1\nH 2\nH 3\nH 4\nH 5\nH 6\nH 7\nH 8\nH 9\nH 10\nH 11\nH 12\nH 13\nD 1\nD 2\nD 3\nD 4\nD 5\nD 6\nD 7\nD 8\nD 9\nD 10\nD 11\nD 12\nD 13\nC 1\nC 2\nC 3\nC 4\nC 5\nC 6\nC 7\nC 8\nC 9\nC 10\nC 11\nC 12\nC 13\n",
+          "expected": "",
+          "isPublic": false
+        },
+        {
+          "label": "Hidden 4",
+          "input": "48\nS 2\nS 3\nS 4\nS 5\nS 6\nS 7\nS 8\nS 9\nS 10\nS 11\nS 12\nS 13\nH 2\nH 3\nH 4\nH 5\nH 6\nH 7\nH 8\nH 9\nH 10\nH 11\nH 12\nH 13\nD 2\nD 3\nD 4\nD 5\nD 6\nD 7\nD 8\nD 9\nD 10\nD 11\nD 12\nD 13\nC 2\nC 3\nC 4\nC 5\nC 6\nC 7\nC 8\nC 9\nC 10\nC 11\nC 12\nC 13\n",
+          "expected": "S 1\nH 1\nC 1\nD 1\n",
+          "isPublic": false
+        }
+      ],
+      "referenceSolution": {
+        "language": "C++11",
+        "judgeId": 561018,
+        "author": "skwbc",
+        "cpuTimeMs": 0,
+        "memoryKb": 1160
+      },
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": "",
+        "timeLimitSec": 1.0,
+        "memoryLimitKb": 131072,
+        "solvedUser": 23076,
+        "successRate": 36.35
+      }
+    }
+  }
+]

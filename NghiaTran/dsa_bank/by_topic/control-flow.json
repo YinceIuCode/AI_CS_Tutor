@@ -1,0 +1,94 @@
+[
+  {
+    "id": "aoj-ITP1_2_C",
+    "course_code": "ITP1",
+    "topic_slug": "control-flow",
+    "topic_label": "Branching & Conditionals",
+    "difficulty": "Medium",
+    "title": "Sorting Three Numbers",
+    "source": "aoj",
+    "source_url": "https://onlinejudge.u-aizu.ac.jp/courses/lesson/2/ITP1/2/ITP1_2_C",
+    "tags": [
+      "itp1",
+      "itp1_2",
+      "control-flow"
+    ],
+    "solution_code": "#include<iostream>\n#include<algorithm>\nusing namespace std;\nint main(){\nint x[3];\ncin >> x[0] >> x[1] >> x[2];\nsort(x, x+3);\ncout << x[0] << ' ' << x[1] << ' ' << x[2] << endl;\n}\n",
+    "solution_language": "C++",
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Medium",
+      "description": "Write a program which reads three integers, and prints them in ascending order.",
+      "inputFormat": "Three integers separated by a single space are given in a line.",
+      "outputFormat": "Print the given integers in ascending order in a line. Put a single space between two integers.",
+      "constraints": [
+        "1 <= the three integers <= 10000",
+        "Time limit: 1 s",
+        "Memory limit: 128 MB"
+      ],
+      "examples": [
+        {
+          "input": "3 8 1\n",
+          "output": "1 3 8\n",
+          "explanation": ""
+        }
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <string>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "3 8 1\n",
+          "expected": "1 3 8\n",
+          "isPublic": true
+        },
+        {
+          "label": "Hidden 1",
+          "input": "10000 1000 100\n",
+          "expected": "100 1000 10000\n",
+          "isPublic": false
+        },
+        {
+          "label": "Hidden 2",
+          "input": "2 5 8\n",
+          "expected": "2 5 8\n",
+          "isPublic": false
+        },
+        {
+          "label": "Hidden 3",
+          "input": "5 2 2\n",
+          "expected": "2 2 5\n",
+          "isPublic": false
+        },
+        {
+          "label": "Hidden 4",
+          "input": "10 15 10\n",
+          "expected": "10 10 15\n",
+          "isPublic": false
+        },
+        {
+          "label": "Hidden 5",
+          "input": "3 1 2\n",
+          "expected": "1 2 3\n",
+          "isPublic": false
+        }
+      ],
+      "referenceSolution": {
+        "language": "C++",
+        "judgeId": 560729,
+        "author": "skwbc",
+        "cpuTimeMs": 0,
+        "memoryKb": 1176
+      },
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": "",
+        "timeLimitSec": 1.0,
+        "memoryLimitKb": 131072,
+        "solvedUser": 45961,
+        "successRate": 36.77
+      }
+    }
+  }
+]

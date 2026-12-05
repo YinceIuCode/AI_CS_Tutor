@@ -1,0 +1,95 @@
+[
+  {
+    "id": "aoj-ITP1_3_D",
+    "course_code": "ITP1",
+    "topic_slug": "loops",
+    "topic_label": "Loops & Iteration",
+    "difficulty": "Easy",
+    "title": "How Many Divisors?",
+    "source": "aoj",
+    "source_url": "https://onlinejudge.u-aizu.ac.jp/courses/lesson/2/ITP1/3/ITP1_3_D",
+    "tags": [
+      "itp1",
+      "itp1_3",
+      "loops"
+    ],
+    "solution_code": "#include <iostream>\n#include <algorithm>\n#include <vector>\n#include <stack>\n#include <queue>\n#include <cmath>\n#include <string>\nusing namespace std;\n\nint a,b,c;\n\nint main(){\n\tint cnt = 0;\n\tcin >> a >> b >> c;\n\tfor(int i=a;i<b+1;i++){\n\t\tif(c%i==0) cnt++;\n\t}\n\tcout << cnt << endl;\n}\n",
+    "solution_language": "C++11",
+    "content": {
+      "language": "C++",
+      "fileName": "solution.cpp",
+      "difficulty": "Easy",
+      "description": "Write a program which reads three integers a, b and c, and prints the number of divisors of c between a and b.",
+      "inputFormat": "Three integers a, b and c are given in a line separated by a single space.",
+      "outputFormat": "Print the number of divisors in a line.",
+      "constraints": [
+        "1 <= a, b, c <= 10000",
+        "a <= b",
+        "Time limit: 1 s",
+        "Memory limit: 128 MB"
+      ],
+      "examples": [
+        {
+          "input": "5 14 80\n",
+          "output": "3\n",
+          "explanation": ""
+        }
+      ],
+      "starterCode": "#include <iostream>\n#include <vector>\n#include <string>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    // TODO: Write your solution here\n    return 0;\n}\n",
+      "testCases": [
+        {
+          "label": "Sample 1",
+          "input": "5 14 80\n",
+          "expected": "3\n",
+          "isPublic": true
+        },
+        {
+          "label": "Hidden 1",
+          "input": "1 1 1\n",
+          "expected": "1\n",
+          "isPublic": false
+        },
+        {
+          "label": "Hidden 2",
+          "input": "100 1000 5\n",
+          "expected": "0\n",
+          "isPublic": false
+        },
+        {
+          "label": "Hidden 3",
+          "input": "1 10000 9997\n",
+          "expected": "4\n",
+          "isPublic": false
+        },
+        {
+          "label": "Hidden 4",
+          "input": "1 10000 9999\n",
+          "expected": "12\n",
+          "isPublic": false
+        },
+        {
+          "label": "Hidden 5",
+          "input": "10000 10000 10000\n",
+          "expected": "1\n",
+          "isPublic": false
+        }
+      ],
+      "referenceSolution": {
+        "language": "C++11",
+        "judgeId": 1001460,
+        "author": "lp6m",
+        "cpuTimeMs": 0,
+        "memoryKb": 1160
+      },
+      "analysis": {
+        "timeComplexity": "",
+        "spaceComplexity": "",
+        "optimalNote": "",
+        "timeLimitSec": 1.0,
+        "memoryLimitKb": 131072,
+        "solvedUser": 36528,
+        "successRate": 50.66
+      }
+    }
+  }
+]
