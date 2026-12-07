@@ -33,6 +33,7 @@ def test_progressive_push_saves_theory_via_fast_before_strong_coding_finishes():
         timeout=None,
         on_progress=None,
         route="auto",
+        **_kwargs,
     ):
         if "multiple-choice Quiz" in system_prompt:
             routes_seen["quiz"] = route
@@ -108,6 +109,7 @@ def test_coding_branch_exception_does_not_lose_theory_and_quiz():
         timeout=None,
         on_progress=None,
         route="auto",
+        **_kwargs,
     ):
         if "multiple-choice Quiz" in system_prompt:
             return {
@@ -194,6 +196,7 @@ def test_theory_only_node_skips_coding_branch_and_completes_with_two_tasks():
         timeout=None,
         on_progress=None,
         route="auto",
+        **_kwargs,
     ):
         routes_called.append(route)
         if "multiple-choice Quiz" in system_prompt:

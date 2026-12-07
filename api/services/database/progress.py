@@ -125,6 +125,56 @@ class Progress(_BaseDatabase):
         )
 
     @_ClassOrInstanceMethod
+    def reset_tasks_progress(
+        self,
+        user_id: str,
+        task_ids: list[str],
+    ) -> bool:
+        if not user_id or not task_ids:
+            return False
+        progress = self.get_user_progress(user_id)
+        if not progress:
+            return False
+
+        target_ids = {str(tid) for tid in task_ids if tid}
+        if not target_ids:
+            return False
+
+        completed = dict(progress.get("completed_tasks") or {})
+        quiz_answers = dict(progress.get("quiz_answers") or {})
+        code_drafts = dict(progress.get("code_drafts") or {})
+
+        changed = False
+        for tid in target_ids:
+            if tid in completed:
+                completed.pop(tid, None)
+                changed = True
+            if tid in quiz_answers:
+                quiz_answers.pop(tid, None)
+                changed = True
+            if tid in code_drafts:
+                code_drafts.pop(tid, None)
+                changed = True
+
+        if not changed:
+            return False
+
+        return self._update_one(
+            "reset_tasks_progress",
+            lambda client: (
+                client.table("user_progress")
+                .update(
+                    {
+                        "completed_tasks": completed,
+                        "quiz_answers": quiz_answers,
+                        "code_drafts": code_drafts,
+                    }
+                )
+                .eq("user_id", user_id)
+            ),
+        )
+
+    @_ClassOrInstanceMethod
     def mark_task_completed(
         self,
         user_id: str,

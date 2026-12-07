@@ -5,9 +5,12 @@ import queue
 import random
 import re
 import threading
+import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+from services.ai.language_policy import LANGUAGE_POLICY_CONTENT
 from services.ai.llm_client import ModelRoute, acall_llm_json, call_llm_json, parse_llm_json
 from services.database import DatabaseService
 from services.database.groups import build_group_scoped_id
@@ -235,6 +238,8 @@ def _call_ollama_json(
     timeout: float = 90.0,
     on_progress: Callable[[int], None] | None = None,
     route: ModelRoute = "auto",
+    disable_thinking: bool = False,
+    max_tokens: int | None = None,
 ) -> dict[str, Any]:
     return call_llm_json(
         system_prompt=system_prompt,
@@ -243,6 +248,8 @@ def _call_ollama_json(
         timeout=timeout,
         on_progress=on_progress,
         route=route,
+        disable_thinking=disable_thinking,
+        max_tokens=max_tokens,
     )
 
 
@@ -282,22 +289,26 @@ def _is_algorithm_course(group_name: str, outline_text: str) -> bool:
     return any(kw in haystack for kw in keywords)
 
 
-def _default_level_badge(tier: int, vietnamese: bool) -> str:
-    if vietnamese:
-        if tier <= 1:
-            return "Cơ bản"
-        if tier == 2:
-            return "Nền tảng"
-        if tier == 3:
-            return "Trung bình"
-        return "Nâng cao"
-    if tier <= 1:
-        return "Foundation"
-    if tier == 2:
-        return "Core"
+def _default_level_badge(tier: int, vietnamese: bool = False) -> str:
+    del vietnamese
+    if tier <= 2:
+        return "Beginner"
     if tier == 3:
         return "Intermediate"
     return "Advanced"
+
+
+def _normalize_level_badge(raw: str, tier: int) -> str:
+    lowered = re.sub(r"\s+", " ", (raw or "").strip().lower())
+    if not lowered:
+        return _default_level_badge(tier)
+    if any(k in lowered for k in ("cơ bản", "co ban", "nền tảng", "nen tang", "beginner", "foundation", "core", "basic", "easy")):
+        return "Beginner"
+    if any(k in lowered for k in ("trung bình", "trung binh", "intermediate", "medium")):
+        return "Intermediate"
+    if any(k in lowered for k in ("nâng cao", "nang cao", "advanced", "hard")):
+        return "Advanced"
+    return raw.strip()
 
 
 def _extract_doc_preview(
@@ -615,7 +626,9 @@ def _normalize_generated_nodes(
 
         raw_complexity = str(item.get("target_complexity") or item.get("complexity") or "").strip()
         if not raw_complexity or (not is_algo and re.match(r"^o\s*\(", raw_complexity, flags=re.IGNORECASE)):
-            raw_complexity = "O(N)" if is_algo else _default_level_badge(tier, vietnamese)
+            raw_complexity = "O(N)" if is_algo else _default_level_badge(tier)
+        elif not is_algo:
+            raw_complexity = _normalize_level_badge(raw_complexity, tier)
 
         retrieval_query = str(
             item.get("retrieval_query") or f"{label} {description}"
@@ -652,6 +665,88 @@ def _normalize_generated_nodes(
         )
 
     return postprocess_tiered_dag(normalized)
+
+
+def _auto_pin_documents_for_generated_nodes(
+    group_id: str,
+    all_docs: list[dict[str, Any]],
+    saved_nodes: list[dict[str, Any]],
+) -> None:
+    if not all_docs or not saved_nodes:
+        return
+
+    sorted_docs = _sort_docs_naturally(all_docs)
+    valid_node_ids = {str(n["id"]) for n in saved_nodes if n.get("id")}
+    if not valid_node_ids:
+        return
+
+    root_node = next(
+        (n for n in saved_nodes if not (n.get("prerequisites") or [])),
+        saved_nodes[0],
+    )
+    fallback_node_id = str(root_node["id"])
+
+    doc_ids_by_hash: dict[str, list[str]] = {}
+    for doc in sorted_docs:
+        doc_id = str(doc.get("id") or "")
+        fh = str(doc.get("file_hash") or "")
+        if doc_id and fh:
+            doc_ids_by_hash.setdefault(fh, []).append(doc_id)
+
+    inferred_pins: dict[str, set[str]] = {}
+    for node in saved_nodes:
+        node_id = str(node.get("id") or "")
+        if not node_id:
+            continue
+        profile = node.get("socratic_profile")
+        if not isinstance(profile, dict):
+            continue
+
+        raw_indices = profile.get("source_doc_indices")
+        if isinstance(raw_indices, list):
+            for idx in raw_indices:
+                if isinstance(idx, int) and 1 <= idx <= len(sorted_docs):
+                    did = str(sorted_docs[idx - 1].get("id") or "")
+                    if did:
+                        inferred_pins.setdefault(did, set()).add(node_id)
+
+        raw_hashes = profile.get("source_file_hashes")
+        if isinstance(raw_hashes, list):
+            for fh in raw_hashes:
+                for did in doc_ids_by_hash.get(str(fh), []):
+                    inferred_pins.setdefault(did, set()).add(node_id)
+
+    pin_jobs: list[tuple[str, list[str]]] = []
+    for doc in sorted_docs:
+        doc_id = str(doc.get("id") or "")
+        if not doc_id:
+            continue
+        doc_status = str(doc.get("status") or "").lower()
+        if doc_status not in ("indexed", "cached", "ready"):
+            continue
+        raw_pins = doc.get("pinned_node_ids") if isinstance(doc.get("pinned_node_ids"), list) else []
+        has_valid_manual_pins = any(str(pid) in valid_node_ids for pid in raw_pins)
+        if has_valid_manual_pins:
+            continue
+
+        assigned = sorted(inferred_pins.get(doc_id) or {fallback_node_id})
+        pin_jobs.append((doc_id, assigned))
+
+    if not pin_jobs:
+        return
+
+    def _apply_pin(job: tuple[str, list[str]]) -> None:
+        did, assigned_ids = job
+        try:
+            DatabaseService.update_document_pins(did, group_id, assigned_ids)
+        except Exception:
+            logger.warning("Auto-pin failed for doc=%s group=%s", did, group_id)
+
+    if len(pin_jobs) == 1:
+        _apply_pin(pin_jobs[0])
+    else:
+        with ThreadPoolExecutor(max_workers=min(5, len(pin_jobs))) as pool:
+            list(pool.map(_apply_pin, pin_jobs))
 
 
 def _node_has_generated_content(node: dict[str, Any]) -> bool:
@@ -734,6 +829,7 @@ def evaluate_group_grounding(
         ).strip()
         queries.append(query or str(n.get("label") or n.get("id")))
 
+    t_ground_start = time.perf_counter()
     vectors: list[list[float]] = []
     for start in range(0, len(queries), EMBED_BATCH_SIZE):
         batch_queries = queries[start : start + EMBED_BATCH_SIZE]
@@ -741,7 +837,30 @@ def evaluate_group_grounding(
 
     status_updates: dict[str, str] = {}
     total_targets = len(targets)
-    for idx, (node, vec) in enumerate(zip(targets, vectors), start=1):
+
+    def _match_node(pair: tuple[dict[str, Any], list[float]]) -> tuple[str, list[dict[str, Any]] | None]:
+        node_item, vec_item = pair
+        nid = str(node_item["id"])
+        try:
+            return nid, DatabaseService.match_group_chunks(
+                group_id=group_id,
+                query_embedding=vec_item,
+                threshold=GROUNDING_THRESHOLD,
+                match_count=3,
+                node_id=nid,
+            )
+        except Exception:
+            logger.exception("Grounding RPC failed for group=%s node=%s", group_id, nid)
+            return nid, None
+
+    pairs = list(zip(targets, vectors))
+    if len(pairs) <= 1:
+        match_results = [_match_node(p) for p in pairs]
+    else:
+        with ThreadPoolExecutor(max_workers=min(5, len(pairs))) as pool:
+            match_results = list(pool.map(_match_node, pairs))
+
+    for idx, (node, (_, matches)) in enumerate(zip(targets, match_results), start=1):
         node_id = str(node["id"])
         node_label = str(node.get("label") or node_id)
         profile = node.get("socratic_profile") if isinstance(node.get("socratic_profile"), dict) else {}
@@ -764,14 +883,7 @@ def evaluate_group_grounding(
                     "message": f"Grounding {idx}/{total_targets} nodes against RAG chunks...",
                 }
             )
-        try:
-            matches = DatabaseService.match_group_chunks(
-                group_id=group_id,
-                query_embedding=vec,
-                threshold=GROUNDING_THRESHOLD,
-                match_count=3,
-                node_id=node_id,
-            )
+        if matches is not None:
             top_score = max(
                 (float(m.get("similarity") or 0.0) for m in matches),
                 default=0.0,
@@ -793,8 +905,7 @@ def evaluate_group_grounding(
                 f"[grounding] node={node_id} top_score={top_score:.3f} matched={len(matches)} mapped_doc={has_mapped_indexed_doc} -> {resolved_status}",
                 flush=True,
             )
-        except Exception:
-            logger.exception("Grounding RPC failed for group=%s node=%s", group_id, node_id)
+        else:
             resolved_status = "grounded" if has_mapped_indexed_doc else "ungrounded"
             if has_mapped_indexed_doc or not only_ungrounded:
                 status_updates[node_id] = resolved_status
@@ -802,6 +913,13 @@ def evaluate_group_grounding(
                 f"[grounding] node={node_id} top_score=0.000 matched=0 mapped_doc={has_mapped_indexed_doc} -> {resolved_status}",
                 flush=True,
             )
+
+    logger.info(
+        "[perf] grounding group=%s nodes=%d elapsed=%.2fs",
+        group_id,
+        total_targets,
+        time.perf_counter() - t_ground_start,
+    )
 
     if status_updates:
         DatabaseService.bulk_update_nodes_grounding(group_id, status_updates)
@@ -875,6 +993,7 @@ def generate_group_skeleton(
             except Exception:
                 logger.warning("Grounding check skipped after exact-hash CoW for group=%s", group_id)
             final_nodes = DatabaseService.get_roadmap_nodes_by_group(group_id)
+            _auto_pin_documents_for_generated_nodes(group_id, all_docs, final_nodes)
             return {
                 "courseTitle": group.get("name") or "Course Roadmap",
                 "nodes": final_nodes,
@@ -911,6 +1030,7 @@ def generate_group_skeleton(
                 except Exception:
                     logger.warning("Grounding check skipped after semantic CoW for group=%s", group_id)
                 final_nodes = DatabaseService.get_roadmap_nodes_by_group(group_id)
+                _auto_pin_documents_for_generated_nodes(group_id, all_docs, final_nodes)
                 return {
                     "courseTitle": group.get("name") or "Course Roadmap",
                     "nodes": final_nodes,
@@ -944,15 +1064,14 @@ def generate_group_skeleton(
         "   - Encourage natural branching (a parent node branching into 2-3 child nodes, depth 3-4 tiers) rather "
         "than a straight linear chain.\n"
         "3. PEDAGOGICAL TIER ORDER (tier 1..4):\n"
-        "   - tier 1 ('Cơ bản' / 'Foundation'): Course overview / foundational hardware (prerequisites=[]).\n"
-        "   - tier 2 ('Cơ bản' or 'Nền tảng' / 'Core'): Parallel foundational branches under Root.\n"
-        "   - tier 3 ('Trung bình' / 'Intermediate'): Core architecture / intermediate modules branching from tier 2.\n"
-        "   - tier 4 ('Nâng cao' / 'Advanced'): Specialized tracks or capstone topics branching from tier 3.\n"
-        "4. LANGUAGE, COMPLEXITY & RAG QUERY: Match the document language (Vietnamese for Vietnamese slides, "
-        "preserving terms like LEGv8, x86, CPU, ALU, IEEE 754, Floating-Point). Write 'retrieval_query' using "
-        "exact slide keywords for RAG grounding (e.g. 'số nguyên bù 2 biểu diễn nhị phân số chấm động IEEE 754'). "
-        "Use Big-O in 'target_complexity' ONLY for DSA/Algorithms courses; for all other CS courses use "
-        "'Cơ bản', 'Nền tảng', 'Trung bình', 'Nâng cao' (or English equivalents).\n"
+        "   - tier 1 ('Beginner'): Course overview / foundational concepts (prerequisites=[]).\n"
+        "   - tier 2 ('Beginner'): Parallel foundational branches under Root.\n"
+        "   - tier 3 ('Intermediate'): Core architecture / intermediate modules branching from tier 2.\n"
+        "   - tier 4 ('Advanced'): Specialized tracks or capstone topics branching from tier 3.\n"
+        "4. COMPLEXITY & RAG QUERY: Write 'retrieval_query' using exact slide keywords for RAG grounding. "
+        "Use Big-O in 'target_complexity' ONLY for DSA/Algorithms courses; for all other CS courses ALWAYS use "
+        "standard English level badges: 'Beginner', 'Intermediate', or 'Advanced'.\n"
+        f"{LANGUAGE_POLICY_CONTENT}\n"
         "Return ONLY a valid JSON object with key 'nodes': an array of objects with keys: "
         "'slug' (lowercase ASCII kebab-case), 'short_code' ('01'..'10'), 'label', 'description', "
         "'tier' (int 1..4), 'source_doc_indices' (array of 1-based ints matching [DOC_i]), "
@@ -967,12 +1086,15 @@ def generate_group_skeleton(
     )
 
     raw_nodes: Any = None
+    t_skeleton_start = time.perf_counter()
     try:
         llm_data = _call_ollama_json(
             system_prompt,
             user_prompt,
             temperature=0.2,
             route="strong",
+            disable_thinking=True,
+            max_tokens=2048,
             on_progress=(
                 (lambda count: _emit({"stage": "generating", "chars": count, "message": "Synthesizing Skill Tree on GPU..."}))
                 if emit
@@ -982,6 +1104,11 @@ def generate_group_skeleton(
         raw_nodes = llm_data.get("nodes") or llm_data.get("modules")
     except Exception:
         logger.exception("LLM skeleton generation failed for group=%s, using fallback", group_id)
+    logger.info(
+        "[perf] skeleton group=%s elapsed=%.2fs",
+        group_id,
+        time.perf_counter() - t_skeleton_start,
+    )
 
     normalized_nodes = _normalize_generated_nodes(
         raw_nodes,
@@ -995,6 +1122,7 @@ def generate_group_skeleton(
 
     DatabaseService.delete_roadmap_nodes_by_group(group_id)
     DatabaseService.create_roadmap_nodes(normalized_nodes)
+    _auto_pin_documents_for_generated_nodes(group_id, all_docs, normalized_nodes)
     DatabaseService.update_group_syllabus_metadata(
         group_id,
         source_syllabus_hash=primary_syllabus_hash,
@@ -1014,49 +1142,9 @@ def generate_group_skeleton(
         )
         root_id = str(root_node["id"]) if root_node and root_node.get("id") else ""
         if root_id:
-            _emit(
-                {
-                    "stage": "preparing_first_node",
-                    "node_id": root_id,
-                    "message": "Preparing Lesson 01 (Theory & Quiz)...",
-                    "chars": 0,
-                }
-            )
-
-            def _forward_first_node_event(sub_evt: dict[str, Any]) -> None:
-                sub_stage = sub_evt.get("stage")
-                if sub_stage == "generating":
-                    _emit(
-                        {
-                            "stage": "preparing_first_node",
-                            "node_id": root_id,
-                            "message": "Preparing Lesson 01 (Theory & Quiz)...",
-                            "chars": int(sub_evt.get("chars") or 0),
-                        }
-                    )
-                elif sub_stage == "saving":
-                    _emit(
-                        {
-                            "stage": "preparing_first_node",
-                            "node_id": root_id,
-                            "message": "Saving Lesson 01 to workspace...",
-                        }
-                    )
-
-            try:
-                generate_node_tasks(
-                    group_id,
-                    root_id,
-                    force=False,
-                    emit=_forward_first_node_event if emit else None,
-                )
-            except Exception as exc:
-                logger.warning("Inline Lesson 01 generation skipped for node=%s: %s", root_id, exc)
-
-            final_nodes = DatabaseService.get_roadmap_nodes_by_group(group_id)
             bfs_order = compute_bfs_prefetch_order(final_nodes, root_id)
-            if bfs_order:
-                schedule_node_prefetch(group_id, bfs_order, max_nodes=None)
+            prefetch_ids = [root_id, *[nid for nid in bfs_order if nid != root_id]]
+            schedule_node_prefetch(group_id, prefetch_ids, max_nodes=None)
 
     return {
         "courseTitle": group.get("name") or "Course Roadmap",
@@ -1064,6 +1152,190 @@ def generate_group_skeleton(
         "reused": False,
         "reuse_mode": "generated",
     }
+
+
+_STARTER_LOGIC_PATTERN = re.compile(
+    r"\b(?:if|else|for|while|switch)\b|std::transform|std::sort"
+)
+_CPP_FUNC_HEADER_PATTERN = re.compile(
+    r"(?:^|\n)[ \t]*((?:(?:inline|static|constexpr|virtual|unsigned|signed|long|short|const)\s+)*"
+    r"[A-Za-z_][\w:<>,\s\*&]*?)\s+([A-Za-z_]\w*)\s*\(([^;{}]*)\)\s*(?:const\s*)?\{",
+    re.MULTILINE,
+)
+
+
+def _default_cpp_return_stmt(return_type: str) -> str:
+    rt = " ".join(return_type.strip().split())
+    rt_no_qual = re.sub(r"\b(?:inline|static|constexpr|virtual|const)\b", "", rt).strip()
+    if rt_no_qual == "void":
+        return ""
+    if "*" in rt_no_qual:
+        return "return nullptr;"
+    if rt_no_qual == "bool":
+        return "return false;"
+    if rt_no_qual.endswith("string"):
+        return 'return "";'
+    if rt_no_qual == "char":
+        return "return '\\0';"
+    if rt_no_qual in ("double", "float", "long double"):
+        return "return 0.0;"
+    if any(
+        tok in rt_no_qual
+        for tok in ("vector", "pair", "map", "set", "unordered_", "list", "deque", "array")
+    ):
+        return "return {};"
+    return "return 0;"
+
+
+def _find_matching_brace(code: str, open_idx: int) -> int:
+    depth = 0
+    i = open_idx
+    n = len(code)
+    in_line_comment = False
+    in_block_comment = False
+    in_string = False
+    in_char = False
+    while i < n:
+        ch = code[i]
+        nxt = code[i + 1] if i + 1 < n else ""
+        if in_line_comment:
+            if ch == "\n":
+                in_line_comment = False
+        elif in_block_comment:
+            if ch == "*" and nxt == "/":
+                in_block_comment = False
+                i += 1
+        elif in_string:
+            if ch == "\\":
+                i += 1
+            elif ch == '"':
+                in_string = False
+        elif in_char:
+            if ch == "\\":
+                i += 1
+            elif ch == "'":
+                in_char = False
+        else:
+            if ch == "/" and nxt == "/":
+                in_line_comment = True
+                i += 1
+            elif ch == "/" and nxt == "*":
+                in_block_comment = True
+                i += 1
+            elif ch == '"':
+                in_string = True
+            elif ch == "'":
+                in_char = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return i
+        i += 1
+    return -1
+
+
+def _strip_comments_for_check(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
+    text = re.sub(r"//[^\n]*", "", text)
+    return text
+
+
+def _body_has_solution_logic(body: str, func_name: str) -> bool:
+    code_only = _strip_comments_for_check(body)
+    if _STARTER_LOGIC_PATTERN.search(code_only):
+        return True
+    if func_name and func_name != "main":
+        if re.search(rf"\b{re.escape(func_name)}\s*\(", code_only):
+            return True
+    non_empty_lines = [ln.strip() for ln in code_only.splitlines() if ln.strip()]
+    if len(non_empty_lines) > 2:
+        return True
+    return False
+
+
+def sanitize_starter_code(starter_code: str) -> str:
+    if not starter_code or not starter_code.strip():
+        return (
+            "#include <iostream>\n#include <vector>\n\n"
+            "int main() {\n    // TODO: Your code here\n    return 0;\n}\n"
+        )
+
+    code = starter_code
+    replacements: list[tuple[int, int, str]] = []
+    pos = 0
+    while True:
+        match = _CPP_FUNC_HEADER_PATTERN.search(code, pos)
+        if not match:
+            break
+        return_type = match.group(1).strip()
+        func_name = match.group(2).strip()
+        open_brace = match.end() - 1
+        close_brace = _find_matching_brace(code, open_brace)
+        if close_brace == -1:
+            break
+        pos = close_brace + 1
+
+        if return_type in ("if", "for", "while", "switch", "else", "catch"):
+            continue
+        if func_name in ("if", "for", "while", "switch", "catch"):
+            continue
+
+        body = code[open_brace + 1 : close_brace]
+        has_todo = "TODO" in body.upper()
+
+        if func_name == "main":
+            if has_todo:
+                todo_match = re.search(r"^[ \t]*//[^\n]*TODO[^\n]*$", body, flags=re.IGNORECASE | re.MULTILINE)
+                if todo_match:
+                    after_todo = body[todo_match.end() :]
+                    if _body_has_solution_logic(after_todo, "main"):
+                        prefix = body[: todo_match.start()].rstrip()
+                        new_body = (
+                            f"{prefix}\n    // TODO: Your code here\n    return 0;\n"
+                            if prefix.strip()
+                            else "\n    // TODO: Your code here\n    return 0;\n"
+                        )
+                        replacements.append((open_brace + 1, close_brace, new_body))
+            continue
+
+        if has_todo and _body_has_solution_logic(body, func_name):
+            ret_stmt = _default_cpp_return_stmt(return_type)
+            if ret_stmt:
+                new_body = f"\n    // TODO: Your code here\n    {ret_stmt}\n"
+            else:
+                new_body = "\n    // TODO: Your code here\n"
+            replacements.append((open_brace + 1, close_brace, new_body))
+
+    for start, end, new_body in reversed(replacements):
+        code = code[:start] + new_body + code[end:]
+
+    if "// TODO" not in code:
+        code = f"// TODO: Your code here\n{code}"
+    return code
+
+
+_ESCAPED_CRLF_RE = re.compile(r"\\+r\\+n")
+_ESCAPED_LF_RE = re.compile(
+    r"\\+n(?!(?:abla|eq|e|otin|u|atural|eg|i|ewline|oindent|olimits|ormalsize|ot|parallel|leq|geq|subseteq|supseteq|less|gtr|mid|vdash|Vdash)\b)"
+)
+_TRAILING_KEY_TAKEAWAYS_RE = re.compile(
+    r"\n+(?:[-*_]{3,}\s*\n+)?(?:#{1,4}\s+|\*\*\s*)?(?:key\s+takeaways|tóm\s+tắt\s+chính|điểm\s+chính)\s*:?\s*(?:\*\*)?\s*(?:\n[\s\S]*)?$",
+    re.IGNORECASE,
+)
+
+
+def normalize_theory_markdown(raw: str, *, has_key_takeaways: bool = False) -> str:
+    if not raw:
+        return ""
+    text = str(raw).replace("\r\n", "\n").replace("\r", "\n")
+    text = _ESCAPED_CRLF_RE.sub("\n", text)
+    text = _ESCAPED_LF_RE.sub("\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    if has_key_takeaways:
+        text = _TRAILING_KEY_TAKEAWAYS_RE.sub("", text)
+    return text.strip()
 
 
 def _shuffle_quiz_questions(quiz_content: dict[str, Any]) -> dict[str, Any]:
@@ -1284,6 +1556,8 @@ def generate_node_tasks(
     force: bool = False,
     emit: Callable[[dict[str, Any]], None] | None = None,
     expected_epoch: int | None = None,
+    user_id: str | None = None,
+    preserve_completed: bool = False,
 ) -> dict[str, Any]:
     with _get_node_lock(node_id):
         return _generate_node_tasks_locked(
@@ -1292,6 +1566,8 @@ def generate_node_tasks(
             force=force,
             emit=emit,
             expected_epoch=expected_epoch,
+            user_id=user_id,
+            preserve_completed=preserve_completed,
         )
 
 
@@ -1301,6 +1577,8 @@ def _generate_node_tasks_locked(
     force: bool = False,
     emit: Callable[[dict[str, Any]], None] | None = None,
     expected_epoch: int | None = None,
+    user_id: str | None = None,
+    preserve_completed: bool = False,
 ) -> dict[str, Any]:
     def _emit(event: dict[str, Any]) -> None:
         if emit:
@@ -1320,6 +1598,27 @@ def _generate_node_tasks_locked(
         str(t.get("task_type") or "").lower(): t for t in existing if t.get("task_type")
     }
     existing_types = set(existing_by_type.keys())
+
+    completed_task_ids: set[str] = set()
+    if preserve_completed and user_id:
+        try:
+            user_prog = DatabaseService.get_user_progress(user_id)
+            raw_completed = (user_prog or {}).get("completed_tasks")
+            if isinstance(raw_completed, dict):
+                completed_task_ids = {str(k) for k, v in raw_completed.items() if v is True}
+        except Exception:
+            completed_task_ids = set()
+
+    def _should_generate_type(task_type: str) -> bool:
+        if task_type not in existing_types:
+            return True
+        if not force:
+            return False
+        existing_task = existing_by_type.get(task_type) or {}
+        existing_tid = str(existing_task.get("id") or "")
+        if preserve_completed and existing_tid and existing_tid in completed_task_ids:
+            return False
+        return True
     initial_has_coding, initial_expected_types = resolve_node_expected_task_types(
         node, existing_tasks=existing
     )
@@ -1441,14 +1740,15 @@ def _generate_node_tasks_locked(
 
         async def _branch_theory_and_quiz() -> None:
             theory_md = ""
-            if force or "theory" not in existing_types:
+            if _should_generate_type("theory"):
                 theory_sys = (
                     "You are an expert Computer Science tutor writing a clear, concise Theory lesson.\n"
                     "Return ONLY valid JSON with keys:\n"
                     "- 'title': string\n"
-                    "- 'markdownContent': string (structured Markdown, include citations like [File - Trang X] when provided)\n"
+                    "- 'markdownContent': string (valid structured Markdown using standard JSON newlines '\\n' — NEVER double-escape newlines as '\\\\n'; include citations like [File - Trang X] when provided; DO NOT repeat a 'Key Takeaways' section at the end of 'markdownContent' because 'keyTakeaways' is displayed in a separate card)\n"
                     "- 'keyTakeaways': list of 3-5 concise strings\n"
                     "- 'slideReference': string\n"
+                    f"{LANGUAGE_POLICY_CONTENT}\n"
                     "When writing LaTeX math inside JSON strings, ALWAYS escape backslashes as '\\\\' (e.g. '\\\\frac', '\\\\nabla')."
                 )
                 theory_user = (
@@ -1457,11 +1757,14 @@ def _generate_node_tasks_locked(
                     f"Reference Context:\n{rag_context}\n\n"
                     "Return ONLY the valid JSON object for the Theory lesson."
                 )
+                t_theory_start = time.perf_counter()
                 theory_raw = await acall_llm_json(
                     theory_sys,
                     theory_user,
                     temperature=0.25,
                     route="fast",
+                    disable_thinking=True,
+                    max_tokens=2500,
                     on_progress=(
                         (
                             lambda count: _emit(
@@ -1476,10 +1779,21 @@ def _generate_node_tasks_locked(
                         else None
                     ),
                 )
+                logger.info(
+                    "[perf] theory node=%s elapsed=%.2fs",
+                    node_id,
+                    time.perf_counter() - t_theory_start,
+                )
                 if _is_stale():
                     return
-                theory_md = str(
-                    theory_raw.get("markdownContent") or f"## {label}\n\n{description}"
+                key_takeaways = (
+                    theory_raw.get("keyTakeaways")
+                    if isinstance(theory_raw.get("keyTakeaways"), list)
+                    else []
+                )
+                theory_md = normalize_theory_markdown(
+                    str(theory_raw.get("markdownContent") or f"## {label}\n\n{description}"),
+                    has_key_takeaways=bool(key_takeaways),
                 )
                 if not is_grounded and "ungrounded" not in theory_md.lower():
                     theory_md = (
@@ -1488,11 +1802,7 @@ def _generate_node_tasks_locked(
                     )
                 theory_content = {
                     "markdownContent": theory_md,
-                    "keyTakeaways": (
-                        theory_raw.get("keyTakeaways")
-                        if isinstance(theory_raw.get("keyTakeaways"), list)
-                        else []
-                    ),
+                    "keyTakeaways": key_takeaways,
                     "slideReference": theory_raw.get("slideReference")
                     or (", ".join(citations[:3]) if citations else "Ungrounded"),
                     "groundingStatus": grounding_status,
@@ -1519,7 +1829,7 @@ def _generate_node_tasks_locked(
                 if isinstance(existing_content, dict):
                     theory_md = str(existing_content.get("markdownContent") or "")
 
-            if force or "quiz" not in existing_types:
+            if _should_generate_type("quiz"):
                 if _is_stale():
                     return
                 q_count = "3 to 4" if include_coding else "5 to 6"
@@ -1531,6 +1841,8 @@ def _generate_node_tasks_locked(
                     "- 'title': string\n"
                     "- 'questions': list of objects with 'question' (str), "
                     "'options': [{'id':'A'..'D','text':str,'isCorrect':bool}], 'explanation': str\n"
+                    f"{LANGUAGE_POLICY_CONTENT}\n"
+                    "MANDATORY MATH FORMATTING: Wrap EVERY mathematical formula, symbol, or LaTeX expression in questions, options, and explanations inside $ ... $ (inline) or $$ ... $$ (block) — NEVER output bare LaTeX without $ delimiters.\n"
                     "When writing LaTeX math inside JSON strings, ALWAYS escape backslashes as '\\\\'."
                 )
                 quiz_user = (
@@ -1539,11 +1851,19 @@ def _generate_node_tasks_locked(
                     f"Reference Context:\n{rag_context[:1600]}\n\n"
                     "Return ONLY the valid JSON object for the Quiz."
                 )
+                t_quiz_start = time.perf_counter()
                 quiz_raw = await acall_llm_json(
                     quiz_sys,
                     quiz_user,
                     temperature=0.25,
                     route="fast",
+                    disable_thinking=True,
+                    max_tokens=2048,
+                )
+                logger.info(
+                    "[perf] quiz node=%s elapsed=%.2fs",
+                    node_id,
+                    time.perf_counter() - t_quiz_start,
                 )
                 if _is_stale():
                     return
@@ -1562,40 +1882,59 @@ def _generate_node_tasks_locked(
                 saved_tasks.append(quiz_task)
 
         async def _branch_coding() -> None:
-            if not include_coding or (not force and "coding" in existing_types):
+            if not include_coding or not _should_generate_type("coding"):
                 return
             coding_sys = (
                 "You are an expert Computer Science tutor designing a practical C++17 coding challenge.\n"
+                "HARD RULES for problem design:\n"
+                "- FORBID trivial definition-lookup, string-classification via if/else (e.g. mapping 'Direct' -> 'Direct'), "
+                "or echo-input problems.\n"
+                "- REQUIRE a real algorithmic or data-structure implementation matching the module topic "
+                "(e.g. for Recursion: a real recursive computation/traversal; for Stack/Queue/Tree/Sorting: real algorithm or container manipulation).\n"
                 "HARD RULES for starterCode:\n"
                 "- Include all required #include headers.\n"
                 "- NEVER use VLAs (int arr[n]); use std::vector.\n"
                 "- Use std::getline when inputs contain spaces.\n"
-                "- Include '// TODO' and NEVER pre-solve the problem.\n"
+                "- Put the target function signature(s) with an EMPTY body containing ONLY '// TODO: Your code here' "
+                "and 1 default return statement if non-void (e.g. 'return 0;', 'return false;', 'return \"\";', 'return {};').\n"
+                "- Put only stdin/stdout I/O and the function call inside main().\n"
+                "- ABSOLUTELY NO solution logic inside starterCode (NO business-logic if/else, NO solution loops, NO recursive solution calls, NO std::transform).\n"
+                "- Put the full working solution ONLY in the separate 'referenceSolution' key, NEVER in 'starterCode'.\n"
                 "Return ONLY valid JSON with keys: 'title', 'language' ('C++'), 'problemStatement', "
-                "'constraints' ([str]), 'starterCode' (str), "
+                "'constraints' ([str]), 'starterCode' (str), 'referenceSolution' (str), "
                 "'testCases' (3 to 5 objects with 'label', 'input', 'expectedOutput', 'isPublic': bool).\n"
+                f"{LANGUAGE_POLICY_CONTENT}\n"
                 "When writing LaTeX math inside JSON strings, ALWAYS escape backslashes as '\\\\'."
             )
             coding_user = (
                 f"Module: {label}\nDescription: {description}\n"
                 f"Grounding Status: {grounding_status}\n\n"
                 f"Reference Context:\n{rag_context}\n\n"
+                "Design a real algorithmic/data-structure C++17 problem for this module (never a string-echo or concept-label classifier) "
+                "with an empty '// TODO: Your code here' function body in starterCode.\n"
                 "Return ONLY the valid JSON object for the Coding challenge."
             )
+            t_coding_start = time.perf_counter()
             coding_raw = await acall_llm_json(
                 coding_sys,
                 coding_user,
                 temperature=0.25,
                 route="strong",
+                disable_thinking=True,
+                max_tokens=3000,
+            )
+            logger.info(
+                "[perf] coding node=%s elapsed=%.2fs",
+                node_id,
+                time.perf_counter() - t_coding_start,
             )
             if _is_stale():
                 return
-            starter_code = str(
+            raw_starter = str(
                 coding_raw.get("starterCode")
-                or "#include <iostream>\n#include <vector>\n\nint main() {\n    // TODO: Implement solution\n    return 0;\n}\n"
+                or "#include <iostream>\n#include <vector>\n\nint main() {\n    // TODO: Your code here\n    return 0;\n}\n"
             )
-            if "// TODO" not in starter_code:
-                starter_code = f"// TODO: Complete the implementation below\n{starter_code}"
+            starter_code = sanitize_starter_code(raw_starter)
 
             coding_content = {
                 "language": str(coding_raw.get("language") or "C++"),
@@ -1608,6 +1947,11 @@ def _generate_node_tasks_locked(
                     else []
                 ),
                 "starterCode": starter_code,
+                **(
+                    {"referenceSolution": str(coding_raw["referenceSolution"])}
+                    if coding_raw.get("referenceSolution")
+                    else {}
+                ),
                 "testCases": (
                     coding_raw.get("testCases")
                     if isinstance(coding_raw.get("testCases"), list)
@@ -1653,6 +1997,23 @@ def _generate_node_tasks_locked(
         return saved_tasks
 
     saved_rows = asyncio.run(_run_progressive())
+
+    if user_id and saved_rows:
+        existing_ids = {str(t.get("id") or "") for t in existing if t.get("id")}
+        overwritten_ids = [
+            str(t.get("id"))
+            for t in saved_rows
+            if t.get("id") and (force or str(t.get("id")) in existing_ids)
+        ]
+        if overwritten_ids:
+            try:
+                DatabaseService.reset_tasks_progress(user_id, overwritten_ids)
+            except Exception:
+                logger.warning(
+                    "Failed to reset progress for regenerated tasks %s (user=%s)",
+                    overwritten_ids,
+                    user_id,
+                )
 
     if _is_stale():
         return {"nodeId": node_id, "source": "cancelled", "skipped": True, "tasks": []}
@@ -1830,7 +2191,7 @@ def sync_group_roadmap(group_id: str, user_id: str) -> dict[str, Any]:
         "- For each unsynced document, decide whether it supplements existing node(s) ('map_to_existing') "
         "OR introduces genuinely new chapter/topic node(s) ('new_nodes').\n"
         "- Every prerequisite_ids entry in 'new_nodes' MUST reference a valid existing node id or a 'temp_id' in 'new_nodes', and MUST NOT create any cycle.\n"
-        "- Match the language of the existing roadmap titles (Vietnamese or English).\n"
+        f"- {LANGUAGE_POLICY_CONTENT}\n"
         "- Return ONLY valid JSON with exact keys 'map_to_existing' and 'new_nodes':\n"
         "{\n"
         '  "map_to_existing": [{"document_id": "...", "node_ids": ["..."], "reason": "..."}],\n'

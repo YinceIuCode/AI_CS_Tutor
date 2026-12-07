@@ -26,10 +26,10 @@ The system:
 - grades quizzes and hides answer keys from the client;
 - provides Socratic tutoring through Gemini, with a deterministic fallback when no API key is configured.
 
-Implemented API details are in [`docs/api/`](docs/api/README.md). Architecture,
+Implemented API details are in [`docs/api-contract.md`](docs/api-contract.md). Architecture,
 judge isolation, OCR, AI tutoring and database design are in
-[`docs/architecture/`](docs/architecture/README.md) and
-[`docs/database/`](docs/database/README.md).
+[`docs/architecture.md`](docs/architecture.md) and
+[`docs/database-schema.md`](docs/database-schema.md) (see [`docs/README.md`](docs/README.md) for the full index).
 
 ## Installation
 
@@ -133,7 +133,7 @@ psql "$DATABASE_URL" -f \
 
 The backend tolerates the migration not being applied: content-hash deduplication and database-backed chunk storage degrade gracefully, and ingestion keeps a local JSON index under `api/runtime/ocr/`.
 
-See [`docs/database/migrations.md`](docs/database/migrations.md) for the full procedure and rollback notes. Tests never connect to a real database; they inject an in-memory fake Supabase client.
+See [`docs/database-schema.md`](docs/database-schema.md) for the full procedure and rollback notes. Tests never connect to a real database; they inject an in-memory fake Supabase client.
 
 ## Execution
 
@@ -250,10 +250,12 @@ AI_CS_Tutor/
 │   ├── Dockerfile
 │   └── pyproject.toml
 ├── docs/
-│   ├── api/                 # HTTP conventions, resources and client migration
-│   ├── architecture/        # implemented backend architecture and lifecycles
-│   ├── database/            # schema, migration procedure, audit findings
-│   └── archive/             # historical design documents (not current)
+│   ├── README.md            # Documentation index (Single Source of Truth)
+│   ├── setup-local.md       # Local setup (Backend, Frontend, Supabase, Docker GDB)
+│   ├── architecture.md      # System architecture, RAG, Zero Tutor, Judge & Visualizer
+│   ├── api-contract.md      # Active HTTP conventions and FastAPI endpoints
+│   ├── database-schema.md   # Supabase schema, migrations, RBAC & RLS
+│   └── REPORT_NOTES.md      # Technical report notes
 ├── scripts/                 # cross-platform dev runners
 ├── web/                     # Next.js frontend
 ├── .gitignore
@@ -276,7 +278,7 @@ AI_CS_Tutor/
 
 - Ensure Node.js 20+ is installed and `npm install` completed.
 - Ensure port 3000 is free and `NEXT_PUBLIC_API_URL` points to the backend.
-- Progress sync requires credentials or an `Authorization` header; see the client migration notes in [`docs/api/migration.md`](docs/api/migration.md).
+- Progress sync requires credentials or an `Authorization` header; see [`docs/api-contract.md`](docs/api-contract.md).
 
 ## Contributing
 

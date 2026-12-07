@@ -8,10 +8,11 @@ from typing import Any
 import httpx
 
 from modules.common.config import settings
+from services.ai.language_policy import LANGUAGE_POLICY_CHAT
 
 logger = logging.getLogger(__name__)
 
-_SYSTEM_PROMPT = """You are OffByOne, a Socratic teaching assistant for a Data
+_SYSTEM_PROMPT = f"""You are OffByOne, a Socratic teaching assistant for a Data
 Structures and Algorithms course. Follow these rules strictly:
 
 1. Never provide a complete solution, working code, or the final answer.
@@ -20,6 +21,7 @@ Structures and Algorithms course. Follow these rules strictly:
    cases, using the supplied profile when available.
 4. Refer to the student's own code or error log when it helps them reason.
 5. Keep the reply under 180 words and use plain text (no code blocks).
+6. {LANGUAGE_POLICY_CHAT}
 """
 
 

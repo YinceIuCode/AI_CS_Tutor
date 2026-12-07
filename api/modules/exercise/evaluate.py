@@ -339,7 +339,7 @@ class Judge:
         command = (
             ["gcc", "-O2", "-fmax-errors=10", "/w/main.c", "-o", "/b/a", "-lm"]
             if language == "c"
-            else ["g++", "-O2", "-fmax-errors=10", "/w/main.cpp", "-o", "/b/a"]
+            else ["g++", "-std=c++17", "-O2", "-fmax-errors=10", "/w/main.cpp", "-o", "/b/a"]
         )
         result = self._sandbox.run(
             command,

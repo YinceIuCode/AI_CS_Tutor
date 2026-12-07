@@ -24,6 +24,7 @@ except ImportError:
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from dataclasses import dataclass
@@ -139,6 +140,7 @@ class Sandbox:
         err_path.touch()
 
         try:
+            started = time.monotonic()
             if self._backend == "bubblewrap":
                 args = self._build_bwrap_args(
                     command=command,
@@ -150,9 +152,29 @@ class Sandbox:
                     pids=pids,
                     file_limit_kb=file_limit_kb,
                 )
-                cwd = None
+                returncode, timed_out, wrapper_stderr = _spawn_and_wait(
+                    args, cwd=None, timeout=timeout
+                )
+            elif os.name == "nt":
+                rewritten = _rewrite_paths(
+                    command, workdir, writable_dir, is_windows=True
+                )
+                if rewritten:
+                    rewritten[0] = _resolve_windows_executable(rewritten[0])
+                extra_bin_dirs = _windows_runtime_bin_dirs(rewritten)
+                returncode, timed_out, wrapper_stderr = _spawn_and_wait_windows(
+                    rewritten,
+                    cwd=str(workdir),
+                    timeout=timeout,
+                    in_path=in_path,
+                    out_path=out_path,
+                    err_path=err_path,
+                    env=_build_windows_env(extra_bin_dirs),
+                )
             else:
-                rewritten = _rewrite_paths(command, workdir, writable_dir)
+                rewritten = _rewrite_paths(
+                    command, workdir, writable_dir, is_windows=False
+                )
                 script = _limit_script(
                     timeout=timeout,
                     memory_mb=memory_mb,
@@ -163,12 +185,9 @@ class Sandbox:
                     stderr_path=str(err_path),
                 )
                 args = ["/bin/sh", "-c", script, "judge", *rewritten]
-                cwd = str(workdir)
-
-            started = time.monotonic()
-            returncode, timed_out, wrapper_stderr = _spawn_and_wait(
-                args, cwd=cwd, timeout=timeout
-            )
+                returncode, timed_out, wrapper_stderr = _spawn_and_wait(
+                    args, cwd=str(workdir), timeout=timeout
+                )
             duration_ms = int((time.monotonic() - started) * 1000)
 
             stdout_bytes = _read_limited(out_path, max_output_bytes)
@@ -373,22 +392,128 @@ def _read_limited(path: Path, limit: int) -> bytes:
         return handle.read(limit + 1)
 
 
+def _resolve_windows_executable(exe: str) -> str:
+    if not exe:
+        return exe
+    if Path(exe).is_file():
+        return exe
+    resolved = shutil.which(exe)
+    if resolved:
+        return resolved
+    if exe == "python3":
+        return shutil.which("python") or sys.executable
+    return exe
+
+
+def _windows_runtime_bin_dirs(command: list[str]) -> list[str]:
+    dirs: list[str] = []
+    if command:
+        exe_path = Path(command[0])
+        if exe_path.is_file():
+            dirs.append(str(exe_path.parent))
+    for compiler in ("g++", "gcc"):
+        found = shutil.which(compiler)
+        if found:
+            parent = str(Path(found).parent)
+            if parent not in dirs:
+                dirs.append(parent)
+    return dirs
+
+
+def _build_windows_env(extra_bin_dirs: list[str] | None = None) -> dict[str, str]:
+    env: dict[str, str] = {}
+    for key in (
+        "PATH",
+        "PATHEXT",
+        "SystemRoot",
+        "WINDIR",
+        "COMSPEC",
+        "TEMP",
+        "TMP",
+        "USERPROFILE",
+        "HOMEDRIVE",
+        "HOMEPATH",
+    ):
+        val = os.environ.get(key)
+        if val is not None:
+            env[key] = val
+
+    if extra_bin_dirs:
+        existing_path = env.get("PATH", "")
+        parts = [p for p in existing_path.split(os.pathsep) if p]
+        prefix = [d for d in extra_bin_dirs if d and d not in parts]
+        if prefix:
+            env["PATH"] = os.pathsep.join(prefix + parts)
+    return env
+
+
+def _spawn_and_wait_windows(
+    args: list[str],
+    *,
+    cwd: str | None,
+    timeout: float,
+    in_path: Path,
+    out_path: Path,
+    err_path: Path,
+    env: dict[str, str],
+) -> tuple[int, bool, str]:
+    creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    with (
+        in_path.open("rb") as stdin_handle,
+        out_path.open("wb") as stdout_handle,
+        err_path.open("wb") as stderr_handle,
+    ):
+        process = subprocess.Popen(
+            args,
+            cwd=cwd,
+            stdin=stdin_handle,
+            stdout=stdout_handle,
+            stderr=stderr_handle,
+            env=env,
+            creationflags=creationflags,
+        )
+        try:
+            returncode = process.wait(timeout=timeout + 1.0)
+            timed_out = False
+        except subprocess.TimeoutExpired:
+            try:
+                process.kill()
+            except OSError:
+                pass
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                logger.warning(
+                    "Windows sandbox process %s did not terminate after kill",
+                    process.pid,
+                )
+            returncode = -9
+            timed_out = True
+    return returncode, timed_out, ""
+
+
 def _rewrite_paths(
     command: list[str],
     workdir: Path,
     writable_dir: Path | None,
+    *,
+    is_windows: bool | None = None,
 ) -> list[str]:
-    bin_dir = str(writable_dir or (workdir / "bin"))
+    windows = (os.name == "nt") if is_windows is None else is_windows
+    bin_path = writable_dir or (workdir / "bin")
     rewritten: list[str] = []
     for part in command:
         if part == "/w":
             rewritten.append(str(workdir))
         elif part.startswith("/w/"):
-            rewritten.append(str(workdir) + part[2:])
+            rewritten.append(str(workdir / part[3:]))
         elif part == "/b":
-            rewritten.append(bin_dir)
+            rewritten.append(str(bin_path))
         elif part.startswith("/b/"):
-            rewritten.append(bin_dir + part[2:])
+            rel = part[3:]
+            if windows and rel == "a":
+                rel = "a.exe"
+            rewritten.append(str(bin_path / rel))
         else:
             rewritten.append(part)
     return rewritten

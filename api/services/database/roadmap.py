@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from services.database.base import _BaseDatabase, _ClassOrInstanceMethod
@@ -62,18 +63,26 @@ class Roadmap(_BaseDatabase):
         group_id: str,
         status_by_node_id: dict[str, str],
     ) -> int:
-        updated = 0
-        for node_id, grounding_status in status_by_node_id.items():
-            ok = self._update_one(
+        if not status_by_node_id:
+            return 0
+        items = list(status_by_node_id.items())
+
+        def _update_single(pair: tuple[str, str]) -> bool:
+            nid, st = pair
+            return self._update_one(
                 "bulk_update_nodes_grounding",
-                lambda client, nid=node_id, st=grounding_status: client.table("roadmap_nodes")
-                .update({"grounding_status": st})
-                .eq("id", nid)
+                lambda client, n=nid, s=st: client.table("roadmap_nodes")
+                .update({"grounding_status": s})
+                .eq("id", n)
                 .eq("group_id", group_id),
             )
-            if ok:
-                updated += 1
-        return updated
+
+        if len(items) == 1:
+            return 1 if _update_single(items[0]) else 0
+
+        with ThreadPoolExecutor(max_workers=min(5, len(items))) as pool:
+            results = list(pool.map(_update_single, items))
+        return sum(1 for ok in results if ok)
 
     @_ClassOrInstanceMethod
     def get_roadmap_node_by_id(self, node_id: str) -> dict[str, Any] | None:

@@ -897,7 +897,12 @@ def generate_group_node_tasks(
 
     force = bool(request.force) if request else False
     try:
-        result = generate_node_tasks(group_id, node_id, force=force)
+        result = generate_node_tasks(
+            group_id,
+            node_id,
+            force=force,
+            user_id=str(current_user["id"]),
+        )
         tasks = [
             {
                 "id": t.get("id"),
@@ -950,6 +955,7 @@ def generate_group_node_tasks_stream(
                 node_id,
                 force=force,
                 emit=event_queue.put,
+                user_id=str(current_user["id"]),
             )
             tasks = [
                 {

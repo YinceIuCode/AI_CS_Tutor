@@ -113,7 +113,9 @@ def test_normalize_maps_source_doc_indices_and_grounds_indexed_docs():
     ]
 
     normalized = _normalize_generated_nodes(raw_nodes, gid, "Hệ thống máy tính", docs, "Phần cứng")
-    assert normalized[0]["target_complexity"] == "Cơ bản"
+    assert normalized[0]["target_complexity"] == "Beginner"
+    assert normalized[1]["target_complexity"] == "Beginner"
+    assert normalized[2]["target_complexity"] == "Intermediate"
     assert normalized[0]["socratic_profile"]["source_file_hashes"] == ["hash0"]
     assert normalized[2]["prerequisites"] == [normalized[1]["id"]]
 

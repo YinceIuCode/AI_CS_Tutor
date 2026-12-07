@@ -1,24 +1,16 @@
-# Tài liệu Kỹ thuật — OffByOne (`AI_CS_Tutor`)
+# OffByOne (`AI_CS_Tutor`) — Documentation
 
-> **Ngày cập nhật:** 2026-11-25  
-> **Nhánh Git hiện tại:** `feat/full-stack-test`  
-> **Nguyên tắc:** Toàn bộ tài liệu trong `docs/` được đồng bộ trực tiếp theo mã nguồn đang chạy trong `web/` và `api/`.
+> Thư mục `docs/` được tổ chức theo nguyên tắc **Single Source of Truth**, đồng bộ trực tiếp theo mã nguồn trong `api/`, `web/` và `supabase/`.
 
----
+## Tài liệu chính
 
-## Mục lục điều hướng
-
-| Tài liệu | Nội dung chính |
+| Tài liệu | Nội dung |
 | :--- | :--- |
-| [architecture.md](architecture.md) | Kiến trúc hệ thống, cây thư mục thực tế, phiên bản Tech Stack (`web/package.json`, `api/requirements.txt`), sơ đồ luồng dữ liệu Mermaid và trạng thái thực tế của các module/fallback. |
-| [database-schema.md](database-schema.md) | Lược đồ 6 bảng cốt lõi trên Supabase (`users`, `knowledge_documents`, `roadmap_nodes`, `tasks`, `user_progress`, `code_submissions`), cơ chế băm mật khẩu (`bcrypt` / `PBKDF2`), và hiện trạng RBAC/RLS. |
-| [api-contract.md](api-contract.md) | Danh mục đầy đủ 26 route (24 OpenAPI paths) đang đăng ký trong FastAPI (`api/main.py`): Method, Endpoint, Auth/Role, Payload, Response và file xử lý. |
-| [setup-local.md](setup-local.md) | Hướng dẫn cài đặt, bảng biến môi trường cho `web/.env.local` và `api/.env`, lệnh chạy local (`npm run web`, `npm run api`, `scripts/run.*`) và cách xử lý nhanh các lỗi thường gặp. |
+| [setup-local.md](setup-local.md) | Hướng dẫn cài đặt, biến môi trường và chạy local (Backend, Frontend, Supabase, Docker GDB Visualizer). |
+| [architecture.md](architecture.md) | Kiến trúc tổng thể: Multi-Group RAG, PDF/OCR, AI Roadmap Pipeline, Zero Socratic Tutor, Judge Sandbox, GDB Visualizer, Auth/RBAC và Vận hành. |
+| [api-contract.md](api-contract.md) | Quy ước HTTP/envelope và danh mục đầy đủ các endpoint đang đăng ký trong FastAPI (`api/`). |
+| [database-schema.md](database-schema.md) | Lược đồ 8 bảng Supabase (`pgvector`), quy trình khởi tạo/migration và bảo mật mật khẩu/RLS. |
 
----
+## Ghi chú báo cáo đồ án
 
-## Tài liệu tham khảo bổ sung trong repo
-
-* `docs/style.md` — Quy ước phong cách mã nguồn và đặt tên.
-* `docs/api.md` & `docs/api-specs/BACKEND_API_SPECIFICATION.md` — Đặc tả thiết kế API ban đầu (xem [api-contract.md](api-contract.md) cho hợp đồng API khớp 100% code hiện tại).
-* `web/docs/` — Tài liệu nội bộ chi tiết về giao diện Frontend (`admin.md`, `auth.md`, `workspace.md`, `ui-tech-stack.md`, `frontend-architecture-audit.md`).
+- [REPORT_NOTES.md](REPORT_NOTES.md) — Tổng hợp số liệu kỹ thuật trích xuất từ codebase phục vụ viết báo cáo đồ án.

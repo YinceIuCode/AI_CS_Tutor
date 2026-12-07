@@ -156,20 +156,52 @@ def _sanitize_quiz_content(content: dict[str, Any]) -> None:
                 _sanitize_options(question)
 
 
+_CODING_SOLUTION_KEYS = (
+    "solution_code",
+    "solutionCode",
+    "reference_solution",
+    "referenceSolution",
+)
+
+
 def _sanitize_coding_content(content: dict[str, Any]) -> None:
-    test_cases = content.get("testCases")
-    if isinstance(test_cases, list):
-        content["testCases"] = [
-            test_case
-            for test_case in test_cases
-            if isinstance(test_case, dict)
-            and bool(test_case.get("isPublic", test_case.get("is_public", True)))
-        ]
+    for key in _CODING_SOLUTION_KEYS:
+        content.pop(key, None)
+
+    problem = content.get("problem")
+    if isinstance(problem, dict):
+        for key in _CODING_SOLUTION_KEYS:
+            problem.pop(key, None)
+
+    for key in ("testCases", "test_cases"):
+        test_cases = content.get(key)
+        if isinstance(test_cases, list):
+            content[key] = [
+                test_case
+                for test_case in test_cases
+                if isinstance(test_case, dict)
+                and bool(test_case.get("isPublic", test_case.get("is_public", True)))
+            ]
+
+
+def _sanitize_theory_content(content: dict[str, Any]) -> None:
+    from services.rag.roadmap_pipeline import normalize_theory_markdown
+
+    has_takeaways = bool(
+        (isinstance(content.get("keyTakeaways"), list) and content.get("keyTakeaways"))
+        or (isinstance(content.get("key_takeaways"), list) and content.get("key_takeaways"))
+    )
+    for key in ("markdownContent", "markdown", "content"):
+        val = content.get(key)
+        if isinstance(val, str) and val:
+            content[key] = normalize_theory_markdown(val, has_key_takeaways=has_takeaways)
 
 
 def _sanitize_task_content(task_type: str, raw_content: Any) -> dict[str, Any]:
     content = copy.deepcopy(raw_content) if isinstance(raw_content, dict) else {}
-    if task_type == "quiz":
+    if task_type == "theory":
+        _sanitize_theory_content(content)
+    elif task_type == "quiz":
         _sanitize_quiz_content(content)
     elif task_type == "coding":
         _sanitize_coding_content(content)
@@ -439,8 +471,8 @@ def evaluate_quiz(request: QuizEvaluateRequest):
     result = {
         "isCorrect": is_correct,
         "selectedOption": request.selectedOption,
-        "correctOption": correct_opt if is_correct else None,
-        "explanation": explanation if is_correct else "Chưa chính xác. Hãy xem lại lý thuyết và trích dẫn từ slide bài giảng.",
+        "correctOption": correct_opt,
+        "explanation": explanation,
     }
     return success_response(result)
 

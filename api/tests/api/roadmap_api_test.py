@@ -301,6 +301,71 @@ def test_progress_patch_maps_camel_case_to_database_columns(client, monkeypatch)
     assert "file_name" not in captured
 
 
+def test_coding_task_detail_strips_solution_fields_and_hidden_tests(client, monkeypatch):
+    task = {
+        "id": "coding-secret-1",
+        "node_id": "node-1",
+        "task_type": "coding",
+        "title": "Two Sum",
+        "description": "Solve Two Sum",
+        "sequence_order": 3,
+        "content": {
+            "starterCode": "// TODO",
+            "solution_code": "SECRET_SNAKE_SOLUTION",
+            "solutionCode": "SECRET_CAMEL_SOLUTION",
+            "reference_solution": "SECRET_REF_SNAKE",
+            "referenceSolution": "SECRET_REF_CAMEL",
+            "problem": {
+                "title": "Two Sum",
+                "description": "Find two indices",
+                "referenceSolution": "SECRET_NESTED_REF",
+            },
+            "testCases": [
+                {"input": "1 2", "expectedOutput": "3", "isPublic": True, "label": "Sample 1"},
+                {"input": "9 9", "expectedOutput": "18", "isPublic": False, "label": "Hidden 1"},
+            ],
+        },
+    }
+    monkeypatch.setattr(
+        DatabaseService, "get_task_by_id", staticmethod(lambda _id: task)
+    )
+
+    response = client.get("/lecture/tasks/coding-secret-1")
+    assert response.status_code == 200
+    body = response.json()
+    for secret_key in ("solution_code", "solutionCode", "reference_solution", "referenceSolution"):
+        assert secret_key not in body
+        assert secret_key not in body.get("problem", {})
+    assert len(body["testCases"]) == 1
+    assert body["testCases"][0]["label"] == "Sample 1"
+
+
+def test_cpp_judge_compile_command_includes_std_cpp17(tmp_path):
+    from modules.exercise.evaluate import Judge
+    from modules.exercise.sandbox import SandboxResult
+
+    captured_commands: list[list[str]] = []
+
+    class _FakeSandbox:
+        def run(self, command, **_kwargs):
+            captured_commands.append(list(command))
+            return SandboxResult(
+                stdout="",
+                stderr="",
+                returncode=0,
+                duration_ms=10,
+                timed_out=False,
+                output_exceeded=False,
+                max_rss_mb=0.0,
+            )
+
+    judge = Judge(sandbox=_FakeSandbox())
+    err = judge._compile(workdir=tmp_path, bin_dir=tmp_path, language="cpp")
+    assert err is None
+    assert len(captured_commands) == 1
+    assert captured_commands[0][:4] == ["g++", "-std=c++17", "-O2", "-fmax-errors=10"]
+
+
 def test_progress_patch_rejects_other_user(client, monkeypatch):
     monkeypatch.setattr(
         DatabaseService, "upsert_user_progress", staticmethod(lambda _payload: True)

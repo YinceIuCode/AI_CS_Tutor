@@ -430,3 +430,256 @@ def test_get_group_roadmap_clears_stale_update_available_on_unaffected_active_no
     assert healed == {"node-01": "grounded"}
 
 
+def test_generate_roadmap_auto_pins_docs_and_leaves_zero_unsynced(monkeypatch):
+    group_id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    docs = [
+        {
+            "id": "doc-1",
+            "group_id": group_id,
+            "name": "01_Intro.pdf",
+            "role": "syllabus",
+            "status": "indexed",
+            "file_hash": "hash-1",
+            "pinned_node_ids": [],
+        },
+        {
+            "id": "doc-2",
+            "group_id": group_id,
+            "name": "02_Arrays.pdf",
+            "role": "lecture",
+            "status": "indexed",
+            "file_hash": "hash-2",
+            "pinned_node_ids": [],
+        },
+        {
+            "id": "doc-3",
+            "group_id": group_id,
+            "name": "03_Trees.pdf",
+            "role": "lecture",
+            "status": "indexed",
+            "file_hash": "hash-3",
+            "pinned_node_ids": [],
+        },
+    ]
+    saved_nodes: list[dict] = []
+
+    monkeypatch.setattr(
+        DatabaseService,
+        "get_group_by_id",
+        staticmethod(lambda gid: {"id": gid, "name": "DSA", "user_id": "u-1"}),
+    )
+    monkeypatch.setattr(DatabaseService, "get_documents_by_group", staticmethod(lambda gid: docs))
+    monkeypatch.setattr(DatabaseService, "find_reusable_group_by_hash", staticmethod(lambda *a, **k: None))
+    monkeypatch.setattr(DatabaseService, "match_reusable_syllabus_group", staticmethod(lambda *a, **k: []))
+    monkeypatch.setattr(roadmap_pipeline, "embed_batch", lambda texts: [[0.1] * 4 for _ in texts])
+    monkeypatch.setattr(roadmap_pipeline, "_build_outline_text", lambda name, d: "Outline")
+    monkeypatch.setattr(
+        roadmap_pipeline,
+        "_call_ollama_json",
+        lambda *a, **k: {
+            "nodes": [
+                {
+                    "slug": "intro",
+                    "short_code": "01",
+                    "label": "Intro",
+                    "description": "Intro",
+                    "tier": 1,
+                    "source_doc_indices": [1],
+                    "prerequisites": [],
+                    "retrieval_query": "intro",
+                },
+                {
+                    "slug": "arrays",
+                    "short_code": "02",
+                    "label": "Arrays",
+                    "description": "Arrays",
+                    "tier": 2,
+                    "source_doc_indices": [2],
+                    "prerequisites": ["intro"],
+                    "retrieval_query": "arrays",
+                },
+                {
+                    "slug": "trees",
+                    "short_code": "03",
+                    "label": "Trees",
+                    "description": "Trees",
+                    "tier": 2,
+                    "source_doc_indices": [3],
+                    "prerequisites": ["intro"],
+                    "retrieval_query": "trees",
+                },
+            ]
+        },
+    )
+    monkeypatch.setattr(DatabaseService, "delete_roadmap_nodes_by_group", staticmethod(lambda gid: True))
+    monkeypatch.setattr(
+        DatabaseService,
+        "create_roadmap_nodes",
+        staticmethod(lambda nodes: saved_nodes.extend(nodes) or True),
+    )
+    monkeypatch.setattr(DatabaseService, "update_group_syllabus_metadata", staticmethod(lambda *a, **k: True))
+    monkeypatch.setattr(roadmap_pipeline, "evaluate_group_grounding", lambda *a, **k: {})
+    monkeypatch.setattr(DatabaseService, "get_roadmap_nodes_by_group", staticmethod(lambda gid: list(saved_nodes)))
+    monkeypatch.setattr(roadmap_pipeline, "generate_node_tasks", lambda *a, **k: {"tasks": []})
+    monkeypatch.setattr(roadmap_pipeline, "schedule_node_prefetch", lambda *a, **k: None)
+
+    def _update_pins(doc_id, gid, pinned_ids):
+        for d in docs:
+            if d["id"] == doc_id:
+                d["pinned_node_ids"] = list(pinned_ids)
+        return True
+
+    monkeypatch.setattr(DatabaseService, "update_document_pins", staticmethod(_update_pins))
+
+    gen_res = roadmap_pipeline.generate_group_skeleton(group_id, "u-1")
+    assert len(gen_res["nodes"]) == 3
+    for d in docs:
+        assert len(d["pinned_node_ids"]) >= 1
+
+    sync_res = roadmap_pipeline.sync_group_roadmap(group_id, "u-1")
+    assert sync_res["synced"] is False
+    assert "already synced" in sync_res["message"].lower()
+
+
+def test_sync_does_not_overwrite_completed_tasks_or_unaffected_nodes(monkeypatch):
+    group_id = "bbbbbbbb-1111-2222-3333-444444444444"
+    existing_nodes = [
+        {
+            "id": "bbbbbbbb_intro",
+            "group_id": group_id,
+            "short_code": "01",
+            "label": "Intro",
+            "target_complexity": "Beginner",
+            "sequence_order": 1,
+            "prerequisites": [],
+            "tasks": [{"id": "bbbbbbbb_intro-task-1", "task_type": "theory"}],
+        },
+        {
+            "id": "bbbbbbbb_arrays",
+            "group_id": group_id,
+            "short_code": "02",
+            "label": "Arrays",
+            "target_complexity": "Intermediate",
+            "sequence_order": 2,
+            "prerequisites": ["bbbbbbbb_intro"],
+            "tasks": [{"id": "bbbbbbbb_arrays-task-1", "task_type": "theory"}],
+        },
+    ]
+    docs = [
+        {
+            "id": "doc-extra",
+            "group_id": group_id,
+            "name": "Extra.pdf",
+            "role": "lecture",
+            "status": "indexed",
+            "file_hash": "hash-extra",
+            "pinned_node_ids": [],
+        }
+    ]
+    llm_resp = {
+        "map_to_existing": [
+            {
+                "document_id": "doc-extra",
+                "node_ids": ["bbbbbbbb_arrays"],
+                "reason": "Covers arrays only",
+            }
+        ],
+        "new_nodes": [],
+    }
+
+    state = _setup_sync_mocks(
+        monkeypatch,
+        existing_nodes,
+        docs,
+        completed_tasks={"bbbbbbbb_intro-task-1": True},
+        llm_response=llm_resp,
+    )
+    create_tasks_called: list[Any] = []
+    monkeypatch.setattr(
+        DatabaseService,
+        "create_tasks",
+        staticmethod(lambda rows: create_tasks_called.append(rows) or True),
+    )
+
+    result = roadmap_pipeline.sync_group_roadmap(group_id, "user-1")
+    assert result["synced"] is True
+    assert create_tasks_called == []
+    assert "bbbbbbbb_intro" not in result["updated_nodes"]
+    assert "bbbbbbbb_intro" not in state["grounding_updates"]
+    assert "bbbbbbbb_arrays" in result["updated_nodes"]
+    assert state["grounding_updates"]["bbbbbbbb_arrays"] == "update_available"
+
+
+def test_regenerate_node_tasks_resets_stale_progress_and_respects_preserve_completed(monkeypatch):
+    group_id = "cccccccc-1111-2222-3333-444444444444"
+    node_id = "cccccccc_stack"
+    node = {
+        "id": node_id,
+        "group_id": group_id,
+        "label": "Stack",
+        "description": "LIFO structure",
+        "socratic_profile": {"has_coding": False, "expected_task_types": ["theory", "quiz"]},
+    }
+    existing_tasks = [
+        {"id": f"{node_id}-task-1", "node_id": node_id, "task_type": "theory", "content": {"markdownContent": "Old"}},
+        {"id": f"{node_id}-task-2", "node_id": node_id, "task_type": "quiz", "content": {"questions": []}},
+    ]
+    user_progress_store = {
+        "user_id": "u-1",
+        "completed_tasks": {f"{node_id}-task-1": True, f"{node_id}-task-2": True},
+        "quiz_answers": {f"{node_id}-task-2": {"selectedOption": "A", "isSubmitted": True}},
+        "code_drafts": {},
+    }
+
+    monkeypatch.setattr(DatabaseService, "get_roadmap_node_by_id", staticmethod(lambda nid: node))
+    monkeypatch.setattr(DatabaseService, "get_tasks_by_node_id", staticmethod(lambda nid: list(existing_tasks)))
+    monkeypatch.setattr(DatabaseService, "get_documents_by_group", staticmethod(lambda gid: []))
+    monkeypatch.setattr(DatabaseService, "get_user_progress", staticmethod(lambda uid: dict(user_progress_store)))
+    monkeypatch.setattr(DatabaseService, "create_tasks", staticmethod(lambda rows: True))
+    monkeypatch.setattr(DatabaseService, "bulk_update_nodes_grounding", staticmethod(lambda *a, **k: 1))
+    monkeypatch.setattr(roadmap_pipeline, "embed_batch", lambda texts: [[0.1] * 4 for _ in texts])
+    monkeypatch.setattr(DatabaseService, "match_group_chunks", staticmethod(lambda *a, **k: []))
+
+    reset_calls: list[tuple[str, list[str]]] = []
+    monkeypatch.setattr(
+        DatabaseService,
+        "reset_tasks_progress",
+        staticmethod(lambda uid, tids: reset_calls.append((uid, list(tids))) or True),
+    )
+
+    async def _fake_acall_json(sys_prompt, user_prompt, **_kwargs):
+        if "Quiz" in sys_prompt:
+            return {
+                "title": "New Quiz",
+                "questions": [
+                    {
+                        "question": "New Q?",
+                        "options": [
+                            {"id": "A", "text": "Yes", "isCorrect": True},
+                            {"id": "B", "text": "No", "isCorrect": False},
+                        ],
+                        "explanation": "Because",
+                    }
+                ],
+            }
+        return {"title": "New Theory", "markdownContent": "## New", "keyTakeaways": ["A"]}
+
+    monkeypatch.setattr(roadmap_pipeline, "acall_llm_json", _fake_acall_json)
+
+    # 1) preserve_completed=True skips overwriting completed tasks
+    res_preserved = roadmap_pipeline.generate_node_tasks(
+        group_id, node_id, force=True, user_id="u-1", preserve_completed=True
+    )
+    assert reset_calls == []
+    assert res_preserved["nodeId"] == node_id
+
+    # 2) Explicit force regeneration without preserve_completed resets stale progress for overwritten tasks
+    roadmap_pipeline.generate_node_tasks(
+        group_id, node_id, force=True, user_id="u-1", preserve_completed=False
+    )
+    assert len(reset_calls) == 1
+    assert reset_calls[0][0] == "u-1"
+    assert set(reset_calls[0][1]) == {f"{node_id}-task-1", f"{node_id}-task-2"}
+
+
+

@@ -1,70 +1,138 @@
-# Hợp đồng API Backend (`api/`) — OffByOne
+# Backend API Contract — OffByOne (`api/`)
 
-> **Ngày cập nhật:** 2026-11-25 | **Nhánh Git:** `feat/full-stack-test`  
-> **Base URL (Local):** `http://127.0.0.1:8000` (Swagger UI tại `/docs`)  
-> **Định dạng phản hồi chuẩn:** `{"success": true, "message": "...", ...}` hoặc `{"success": false, "message": "...", "details": ...}` (`api/modules/common/response.py`).
-
----
-
-## 1. Hệ thống & Sức khỏe dịch vụ
-
-| Method | Endpoint | Yêu cầu Auth / Role | Payload đầu vào | Response chính | File xử lý |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/` | Public | — | `{ status: "online", service, version, docs_url }` | `api/main.py` |
-| `GET` | `/health` | Public | — | `{ status: "healthy" }` | `api/main.py` |
+> **Base URL (Local):** `http://127.0.0.1:8000` | **Swagger UI:** `/docs` | **OpenAPI:** `/openapi.json`  
+> Tài liệu hợp nhất duy nhất cho mọi quy ước HTTP và toàn bộ route đang đăng ký trong [api/modules/api/\_\_main\_\_.py](../api/modules/api/__main__.py).
 
 ---
 
-## 2. Xác thực & Phiên đăng nhập (`/api/auth/*`)
+## 1. Quy ước HTTP & Envelope
 
-| Method | Endpoint | Yêu cầu Auth / Role | Payload đầu vào | Response chính | File xử lý |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `POST` | `/api/auth/login` | Public (Rate-limited IP+email) | `{ email, password }` | `{ user: PublicUserDTO, accessToken }` + set `HttpOnly` cookies `access_token`, `refresh_token` | `api/modules/authenticate/login.py` |
-| `POST` | `/api/auth/register` | Public | `{ fullName, email, password, confirmPassword? }` | `201` `{ user: PublicUserDTO, accessToken }` + khởi tạo `user_progress` + set cookies | `api/modules/authenticate/signup.py` |
-| `POST` | `/api/auth/signup` | Public *(alias của `/register`)* | `{ fullName, email, password, confirmPassword? }` | Giống `/api/auth/register` | `api/modules/authenticate/signup.py` |
-| `POST` | `/api/auth/refresh` | Cookie `refresh_token` hoặc body | `{ refreshToken? }` | `{ accessToken, user: PublicUserDTO }` + set cookie `access_token` mới | `api/modules/authenticate/login.py` |
-| `GET` | `/api/auth/me` | JWT (`get_current_user`) | — | `{ user: { id, email, fullName, role, accountType } }` | `api/modules/authenticate/login.py` |
-| `POST` | `/api/auth/guest` | Public | — | `{ user: PublicUserDTO, accessToken }` (role `student`, `accountType: "guest"`) + set cookie `access_token` | `api/modules/authenticate/login.py` |
-| `POST` | `/api/auth/logout` | Public | — | `{ success: true, message }` + xóa cookies `access_token`, `refresh_token` | `api/modules/authenticate/logout.py` |
-
----
-
-## 3. Lộ trình học tập, Bài tập & Tiến độ (`/api/*`)
-
-| Method | Endpoint | Yêu cầu Auth / Role | Payload đầu vào | Response chính | File xử lý |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/api/roadmap` | Public | Query: `document_id?` | `{ courseTitle, nodes: [...], documentMeta }` | `api/modules/lecture/roadmap.py` |
-| `POST` | `/api/roadmap/generate` | Public | `{ topic?, language?, moduleCount?, targetModules? }` | Khung Roadmap Tầng 1 (`courseTitle, language, modules[]` với `isGenerated: false, tasks: null`) | `api/modules/lecture/roadmap.py` |
-| `POST` | `/api/roadmap/modules/{module_id}/generate` | Public | `{ courseTitle?, language?, module, forceRegenerate? }` | Chi tiết Tầng 2 (`tasks`: `theory`, `quiz`, `coding`, tự trả cache Supabase nếu đã có, tự validate & retry tối đa 1 lần) | `api/modules/lecture/roadmap.py` |
-| `GET` | `/api/tasks/{task_id}` | Public | Path: `task_id` | `TaskDetailDTO` (đã loại bỏ `isCorrect`/`explanation` với quiz và ẩn hidden test case với coding) | `api/modules/lecture/roadmap.py` |
-| `POST` | `/api/quiz/evaluate` | Public | `{ taskId, selectedOption }` | `{ isCorrect, selectedOption, correctOption, explanation }` | `api/modules/lecture/roadmap.py` |
-| `GET` | `/api/progress/{user_id}` | JWT (`get_current_user` + chính chủ hoặc `admin`/`tutor`) | Path: `user_id` | `UserProgressDTO` (`userId, completedTasks, quizAnswers, codeDrafts, hintsRemaining, roadmapFlowState, updatedAt`) | `api/modules/lecture/roadmap.py` |
-| `PUT` | `/api/progress/{user_id}` | JWT (`get_current_user` + chính chủ hoặc `admin`/`tutor`) | `{ completedTasks, quizAnswers, codeDrafts, hintsRemaining, roadmapFlowState? }` | `{ status: "synced" \| "skipped", userId }` | `api/modules/lecture/roadmap.py` |
-| `POST` | `/api/progress/draft` | Public *(stub)* | `{ taskId, code, language? }` | `{ taskId, saved: true }` *(chưa ghi trực tiếp DB ở endpoint này)* | `api/modules/tutor.py` |
-| `GET` | `/api/documents` | Public | — | `{ documents: [...], source: "supabase" }` | `api/modules/admin.py` |
-| `POST` | `/api/documents/upload` | Public *(stub)* | `multipart/form-data` (`file`: `.pdf`) | `{ fileName, fileSize, status: "ready", extractedTopicsCount, courseTitle, message }` | `api/modules/lecture/ocr.py` |
+- **Transport:** HTTP/JSON (`Content-Type: application/json`), riêng upload PDF dùng `multipart/form-data` (`file`) và các endpoint `/stream` hoặc `/api/tutor/chat` trả `text/event-stream` (SSE).
+- **Success Envelope** (`modules/common/response.py`):
+  ```json
+  { "success": true, "message": "...", "...": "dict payload merged at top level" }
+  ```
+- **Error Envelope:**
+  ```json
+  { "success": false, "message": "...", "details": {} }
+  ```
+- **Authentication Transport:** Chấp nhận `Authorization: Bearer <accessToken>` hoặc HttpOnly cookie `accessToken` (fallback `access_token`). Refresh token đọc từ cookie `refreshToken` (`refresh_token`) hoặc body `{ "refreshToken": "..." }`.
+- **Request Correlation:** `RequestContextMiddleware` đọc/sinh header `X-Request-Id` và trả lại trong response header.
+- **Validation & CORS:** Pydantic dùng `extra="ignore"`; lỗi validation trả `422`. `CORSMiddleware` bật `allow_credentials=True` theo `ALLOWED_ORIGINS`.
+- **Mã trạng thái chuẩn:** `200` OK, `201` Created, `400` Bad Request, `401` Unauthorized, `403` Forbidden, `404` Not Found, `413` Payload Too Large, `422` Validation / OCR Unavailable, `429` Rate Limited, `500` Internal Error, `503` Database / Sandbox Unavailable.
 
 ---
 
-## 4. Chấm bài C++ & Trợ lý AI Socratic
+## 2. Health & Metadata (`api/modules/api/__main__.py`)
 
-| Method | Endpoint | Yêu cầu Auth / Role | Payload đầu vào | Response chính | File xử lý |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `POST` | `/api/code/run` | Public | `{ taskId, code, language? }` | `{ status, passedCount, totalCount, metrics, testCases (public), stdout, errorType?, errorTitle?, errorMessage? }` *(giả lập)* | `api/modules/judge/evaluate.py` |
-| `POST` | `/api/evaluate` | Public *(alias của `/api/code/run`)* | `{ taskId, code, language? }` | Giống `/api/code/run` | `api/modules/judge/evaluate.py` |
-| `POST` | `/api/code/submit` | Optional JWT (`get_optional_current_user`) | `{ taskId, code, language? }` | Giống `/api/code/run` (chạy cả hidden tests; ghi vào `code_submissions` nếu là user đã đăng nhập có UUID hợp lệ) | `api/modules/judge/evaluate.py` |
-| `POST` | `/api/tutor/chat` | Public | `{ nodeId?, taskId, studentCode?, studentMessage, errorLog? }` | `{ reply, source: "gemini" \| "socratic_engine" }` | `api/modules/tutor.py` |
+| Method | Endpoint | Auth | Response chính |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/` | Public | `{ status: "online", service, version, docs_url }` |
+| `GET` | `/health` | Public | `{ status: "healthy", databaseConfigured, judgeConfigured }` |
 
 ---
 
-## 5. Quản trị Hệ thống (`/api/admin/*`)
+## 3. Authentication (`/authenticate/*` & alias `/api/auth/*`)
 
-> Mọi endpoint dưới đây đều bắt buộc JWT hợp lệ và kiểm tra quyền qua `Depends(require_role("admin", "tutor"))`.
+> Router chuẩn nằm tại `/authenticate/*`; các alias `/api/auth/*` được giữ song song để tương thích ngược với Frontend.
 
-| Method | Endpoint | Yêu cầu Auth / Role | Payload đầu vào | Response chính | File xử lý |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/api/admin/tables/{table_name}` | `admin` \| `tutor` | Path: `table_name` (`users`, `knowledge_documents`, `roadmap_nodes`, `tasks`, `user_progress`, `code_submissions`) | `{ data: [...], source: "supabase" }` (`users` không bao giờ chứa `password_hash`) | `api/modules/admin.py` |
-| `POST` | `/api/admin/tables/{table_name}` | `admin` \| `tutor` *(riêng `users` chỉ `admin`)* | JSON object bản ghi (được lọc theo allowlist cột và chuẩn hóa UUID) | `{ record, syncedSupabase: true }` | `api/modules/admin.py` |
-| `DELETE` | `/api/admin/tables/{table_name}/{record_id}` | `admin` \| `tutor` *(riêng `users` chỉ `admin`)* | Path: `table_name`, `record_id` | `{ deleted: true, id }` | `api/modules/admin.py` |
-| `GET` | `/api/admin/inspect` | `admin` \| `tutor` | — | `{ connected, endpoint, error, tables (ẩn password_hash), counts, audit: { orphanNodes, orphanTasks, incompleteNodes }, exportedAt }` | `api/modules/admin.py` |
-| `DELETE` | `/api/admin/progress/cleanup-admin` | `admin` \| `tutor` | — | `{ cleaned: true }` (dọn bản ghi `user_progress` thừa của tài khoản admin) | `api/modules/admin.py` |
+| Method | Endpoint chuẩn | Alias tương thích | Auth | Payload / Ghi chú |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/authenticate/sessions` | `POST /api/auth/login` | Public (Rate-limited) | `{ email, password }` → `{ user, accessToken }` + set HttpOnly cookies |
+| `PATCH` | `/authenticate/sessions/current` | `POST /api/auth/refresh` | Refresh cookie / body | `{ refreshToken? }` → `{ accessToken, user }` + cập nhật access cookie |
+| `GET` | `/authenticate/users/me` | `GET /api/auth/me` | `get_current_user` | Trả `{ user: PublicUserDTO }` (không bao giờ trả `password_hash`) |
+| `POST` | `/authenticate/users` | `POST /api/auth/register`, `POST /api/auth/signup` | Public | `201` `{ fullName, email, password, confirmPassword?, acceptedPolicy? }` + tạo `user_progress` |
+| `POST` | `/authenticate/guests` | `POST /api/auth/guest` | Public | Tạo phiên khách (`role: "student"`, `accountType: "guest"`) + set access cookie |
+| `DELETE` | `/authenticate/sessions/current` | `POST /api/auth/logout` | Public | Xóa các auth cookies (`accessToken`, `refreshToken`, `access_token`, `refresh_token`) |
+
+*File xử lý:* `api/modules/authenticate/{login,signup,logout}.py`.
+
+---
+
+## 4. Course Groups, RAG Documents & Roadmap Pipeline (`/api/groups/*`)
+
+> Toàn bộ route quản lý Course Group (tối đa 5 group/user), upload/pin/retry PDF RAG và sinh/sync Roadmap.
+
+| Method | Endpoint | Auth | Mục đích / Payload chính |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/groups` | `get_current_user` | Liệt kê các Course Group của user hiện tại |
+| `POST` | `/api/groups` | `get_current_user` | `201` Tạo Course Group mới (`{ name, description? }`, tối đa 5/user) |
+| `DELETE` | `/api/groups/{group_id}` | `get_current_user` | Xóa Course Group và dữ liệu liên quan |
+| `POST` | `/api/groups/{group_id}/documents` | `get_current_user` | `201` Upload PDF (`multipart/form-data`: `file`, `role`: `syllabus`\|`lecture`, `pinned_node_ids?`) → trích xuất, chunk, embed `1024d` |
+| `POST` | `/api/groups/{group_id}/documents/{doc_id}/retry` | `get_current_user` | Thử lập chỉ mục lại tài liệu bị lỗi |
+| `GET` | `/api/groups/{group_id}/documents/{doc_id}/status` | `get_current_user` | Theo dõi tiến độ indexing theo thời gian thực |
+| `PATCH` | `/api/groups/{group_id}/documents/{doc_id}` | `get_current_user` | Cập nhật metadata tài liệu (VD: đổi `role` `syllabus`/`lecture`) |
+| `PATCH` | `/api/groups/{group_id}/documents/{doc_id}/pin` | `get_current_user` | Cập nhật phạm vi `pinned_node_ids` (gắn vào node cụ thể hoặc toàn group) |
+| `DELETE` | `/api/groups/{group_id}/documents/{doc_id}` | `get_current_user` | Xóa tài liệu khỏi group |
+| `GET` | `/api/groups/{group_id}/roadmap` | `get_current_user` | Lấy danh sách node DAG, trạng thái grounding, `updateAvailableNodeIds` và tài liệu của group |
+| `POST` | `/api/groups/{group_id}/roadmap/generate` | `get_current_user` | Sinh khung Roadmap Tier 1 (đồng bộ JSON) |
+| `POST` | `/api/groups/{group_id}/roadmap/generate/stream` | `get_current_user` | Sinh khung Roadmap Tier 1 kèm tiến độ **SSE stream** |
+| `POST` | `/api/groups/{group_id}/roadmap/sync` | `get_current_user` | **Incremental DAG Merge:** đồng bộ PDF mới vào roadmap hiện có mà không mất tiến độ |
+| `POST` | `/api/groups/{group_id}/roadmap/reset` | `get_current_user` | Xóa và đặt lại roadmap của group |
+| `POST` | `/api/groups/{group_id}/roadmap/reground` | `get_current_user` | Tính lại trạng thái grounding cho các node của group |
+| `POST` | `/api/groups/{group_id}/nodes/{node_id}/generate` | `get_current_user` | Sinh chi tiết Tier 2 (`theory`, `quiz`, `coding`) cho 1 node (JSON) |
+| `POST` | `/api/groups/{group_id}/nodes/{node_id}/generate/stream` | `get_current_user` | Sinh chi tiết Tier 2 cho 1 node kèm tiến độ **SSE stream** |
+
+*File xử lý:* `api/modules/lecture/groups.py`.  
+*Route upload OCR riêng cho admin/tutor:* `POST /lecture/documents` (`require_role("admin", "tutor")`, `api/modules/lecture/ocr.py`).
+
+---
+
+## 5. Roadmap, Tasks, Quiz & Progress (`/lecture/*` & alias `/api/*`)
+
+| Method | Endpoint chuẩn | Alias tương thích | Auth | Mục đích |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/lecture/roadmaps` | `GET /lecture/roadmap`, `GET /api/roadmap`, `GET /api/roadmaps` | Public | Lấy roadmap theo `document_id?` hoặc mặc định |
+| `GET` | `/lecture/roadmap/nodes/{node_id}` | `GET /api/roadmap/nodes/{node_id}` | Public | Lấy chi tiết node + danh sách task đã sanitize |
+| `GET` | `/lecture/tasks/{task_id}` | `GET /api/tasks/{task_id}` | Public | Lấy `TaskDetailDTO` (đã ẩn `isCorrect`/`explanation` của quiz và lọc hidden tests của coding) |
+| `POST` | `/lecture/tasks/{task_id}/quiz-attempts` | `POST /api/quiz/evaluate` | Public | Chấm đáp án trắc nghiệm server-side → `{ isCorrect, selectedOption, correctOption, explanation }` |
+| `GET` | `/lecture/users/{user_id}/progress` | `GET /api/progress/{user_id}` | `require_self_or_admin` | Lấy `UserProgressDTO` (`completedTasks`, `quizAnswers`, `codeDrafts`, `hintsRemaining`, `roadmapFlowState`) |
+| `PATCH` | `/lecture/users/{user_id}/progress` | `PUT /api/progress/{user_id}` | `require_self_or_admin` | Đồng bộ tiến độ học tập lên Supabase |
+| `POST` | `/lecture/roadmap/generate` | `POST /api/roadmap/generate` | Public | *(Legacy)* Sinh skeleton roadmap độc lập |
+| `POST` | `/lecture/roadmap/modules/{module_id}/generate` | `POST /api/roadmap/modules/{module_id}/generate` | Public | *(Legacy)* Sinh tasks cho 1 module độc lập |
+
+*File xử lý:* `api/modules/lecture/roadmap.py`.
+
+---
+
+## 6. Socratic AI Tutor (`Zero`)
+
+| Method | Endpoint | Auth | Payload / Response | File xử lý |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/api/tutor/chat` | `get_current_user` | **SSE stream.** Payload: `{ node_id, task_type ("theory"\|"quiz"\|"coding"), mode ("hint"\|"chat"), message, history[], user_code?, stderr?, test_results?, quizContext?, theory_context? }`. Tự động chặn spoiler & anti-guessing cho Quiz khi chưa làm đúng. | `api/modules/tutor.py` |
+| `GET` | `/api/tutor/history` | `get_current_user` | Query `node_id`: lấy lịch sử hội thoại Zero của user tại node | `api/modules/tutor.py` |
+| `DELETE` | `/api/tutor/history` | `get_current_user` | Query `node_id`: xóa lịch sử hội thoại Zero tại node | `api/modules/tutor.py` |
+| `POST` | `/api/progress/draft` | Public | `{ taskId, code, language? }` → lưu nháp nhanh | `api/modules/tutor.py` |
+| `POST` | `/lecture/tasks/{task_id}/guidance` | Public | *(Legacy)* `{ nodeId?, studentCode, studentMessage, errorLog? }` → Gemini/fallback Socratic JSON | `api/modules/lecture/tutor.py` |
+
+---
+
+## 7. Code Judge & GDB Visualizer
+
+| Method | Endpoint | Auth | Mục đích / Payload | File xử lý |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/exercise/runs` | Public | `{ taskId, code, language? }` → chạy **sample/public tests** trên Judge Sandbox thật (`bubblewrap`/`process`), không lưu DB | `api/modules/exercise/evaluate.py` |
+| `POST` | `/exercise/submissions` | `get_current_user` | `{ taskId, code, language? }` → chạy **public + hidden tests** (ẩn nội dung hidden test), ghi `code_submissions`, đánh dấu hoàn thành task khi `AC` | `api/modules/exercise/evaluate.py` |
+| `POST` | `/api/visualizer/trace` | Public | `{ code, stdin? }` → chạy Docker GDB (`offbyone-cpp-tracer`), trả trace bộ nhớ Stack/Heap từng bước | `api/modules/visualizer/trace.py` |
+| `POST` | `/api/code/run`, `POST /api/evaluate`, `POST /api/code/submit` | Public / Optional JWT | *(Legacy judge routes)* Tương thích ngược cho client cũ | `api/modules/judge/evaluate.py` |
+
+---
+
+## 8. Admin Console (`/api/admin/*` & `/api/documents`)
+
+> Toàn bộ route `/api/admin/*` bắt buộc `Depends(require_role("admin", "tutor"))`; riêng thao tác ghi/xóa trên bảng `users` chỉ cho phép `admin`.
+
+| Method | Endpoint | Auth | Mục đích |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/documents` | Public | Danh sách `knowledge_documents` |
+| `GET` | `/api/admin/ai-status` | `admin` \| `tutor` | Trạng thái cấu hình LLM (Strong / Fast / Ollama / Embedding) |
+| `POST` | `/api/admin/knowledge/upload` | `admin` \| `tutor` | `201` Upload & index tài liệu hệ thống |
+| `GET` | `/api/admin/knowledge/status/{doc_id}` | `admin` \| `tutor` | Trạng thái indexing tài liệu |
+| `DELETE` | `/api/admin/knowledge/{doc_id}` | `admin` \| `tutor` | Xóa tài liệu & chunk liên quan |
+| `GET` | `/api/admin/tables/{table_name}` | `admin` \| `tutor` | Đọc dữ liệu bảng (`users` luôn ẩn `password_hash`) |
+| `POST` | `/api/admin/tables/{table_name}` | `admin` \| `tutor` (`users`: `admin`) | Thêm/cập nhật bản ghi theo allowlist cột |
+| `DELETE` | `/api/admin/tables/{table_name}/{record_id}` | `admin` \| `tutor` (`users`: `admin`) | Xóa bản ghi theo ID |
+| `GET` | `/api/admin/inspect` | `admin` \| `tutor` | Snapshot tổng thể bảng, số lượng và audit orphan nodes/tasks |
+| `DELETE` | `/api/admin/progress/cleanup-admin` | `admin` \| `tutor` | Dọn bản ghi `user_progress` thừa của tài khoản admin |
+
+*File xử lý:* `api/modules/admin.py`.

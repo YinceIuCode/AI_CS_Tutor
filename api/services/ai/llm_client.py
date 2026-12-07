@@ -44,6 +44,36 @@ _LOOP_OLLAMA_LOCKS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asynci
 LLM_NUM_CTX = 4096
 FAST_LLM_MAX_RETRIES = 3
 STRONG_API_CONCURRENCY = max(1, int(os.getenv("STRONG_LLM_CONCURRENCY", "2").strip() or "2"))
+_UNSUPPORTED_THINKING_ENDPOINTS: set[str] = set()
+
+
+def _build_openai_payload(
+    *,
+    endpoint: str,
+    model: str,
+    system_prompt: str,
+    user_prompt: str,
+    temperature: float,
+    use_stream: bool,
+    disable_thinking: bool = False,
+    max_tokens: int | None = None,
+) -> tuple[dict[str, Any], bool]:
+    payload: dict[str, Any] = {
+        "model": model,
+        "stream": use_stream,
+        "temperature": temperature,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+    }
+    if max_tokens is not None and max_tokens > 0:
+        payload["max_tokens"] = int(max_tokens)
+    sent_thinking_flag = False
+    if disable_thinking and endpoint not in _UNSUPPORTED_THINKING_ENDPOINTS:
+        payload["chat_template_kwargs"] = {"enable_thinking": False}
+        sent_thinking_flag = True
+    return payload, sent_thinking_flag
 
 
 def _get_strong_semaphore() -> asyncio.Semaphore:
@@ -422,66 +452,84 @@ def _call_external_chat(
     temperature: float,
     timeout: float,
     on_progress: Callable[[int], None] | None,
+    disable_thinking: bool = False,
+    max_tokens: int | None = None,
 ) -> str:
     print(f"[LLM] provider=external model={model}", flush=True)
     use_stream = on_progress is not None
-    payload: dict[str, Any] = {
-        "model": model,
-        "stream": use_stream,
-        "temperature": temperature,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-    }
+    payload, sent_thinking = _build_openai_payload(
+        endpoint=endpoint,
+        model=model,
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        temperature=temperature,
+        use_stream=use_stream,
+        disable_thinking=disable_thinking,
+        max_tokens=max_tokens,
+    )
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
     http_timeout = httpx.Timeout(connect=15.0, read=timeout, write=30.0, pool=15.0)
 
-    with httpx.Client(timeout=http_timeout) as client:
-        if not use_stream:
-            resp = client.post(endpoint, json=payload, headers=headers)
-            resp.raise_for_status()
-            data = resp.json()
-            choices = data.get("choices") or []
-            if not choices:
-                raise ValueError("External LLM returned empty choices.")
-            return str((choices[0].get("message") or {}).get("content") or "")
-
-        parts: list[str] = []
-        total_chars = 0
-        last_emit = 0.0
-        with client.stream("POST", endpoint, json=payload, headers=headers) as resp:
-            resp.raise_for_status()
-            for raw_line in resp.iter_lines():
-                line = (raw_line or "").strip()
-                if not line or not line.startswith("data:"):
-                    continue
-                data_str = line[5:].strip()
-                if data_str == "[DONE]":
-                    break
-                try:
-                    chunk_obj = json.loads(data_str)
-                except json.JSONDecodeError:
-                    continue
-                choices = chunk_obj.get("choices") or []
+    def _execute(req_payload: dict[str, Any]) -> str:
+        with httpx.Client(timeout=http_timeout) as client:
+            if not use_stream:
+                resp = client.post(endpoint, json=req_payload, headers=headers)
+                resp.raise_for_status()
+                data = resp.json()
+                choices = data.get("choices") or []
                 if not choices:
-                    continue
-                piece = str((choices[0].get("delta") or {}).get("content") or "")
-                if piece:
-                    parts.append(piece)
-                    total_chars += len(piece)
-                    now = time.monotonic()
-                    if now - last_emit >= 0.8:
-                        last_emit = now
-                        if on_progress:
-                            on_progress(total_chars)
+                    raise ValueError("External LLM returned empty choices.")
+                return str((choices[0].get("message") or {}).get("content") or "")
 
-        if on_progress and total_chars > 0:
-            on_progress(total_chars)
-        return "".join(parts)
+            parts: list[str] = []
+            total_chars = 0
+            last_emit = 0.0
+            with client.stream("POST", endpoint, json=req_payload, headers=headers) as resp:
+                resp.raise_for_status()
+                for raw_line in resp.iter_lines():
+                    line = (raw_line or "").strip()
+                    if not line or not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        chunk_obj = json.loads(data_str)
+                    except json.JSONDecodeError:
+                        continue
+                    choices = chunk_obj.get("choices") or []
+                    if not choices:
+                        continue
+                    piece = str((choices[0].get("delta") or {}).get("content") or "")
+                    if piece:
+                        parts.append(piece)
+                        total_chars += len(piece)
+                        now = time.monotonic()
+                        if now - last_emit >= 0.8:
+                            last_emit = now
+                            if on_progress:
+                                on_progress(total_chars)
+
+            if on_progress and total_chars > 0:
+                on_progress(total_chars)
+            return "".join(parts)
+
+    try:
+        return _execute(payload)
+    except httpx.HTTPStatusError as exc:
+        if sent_thinking and exc.response.status_code in (400, 422):
+            _UNSUPPORTED_THINKING_ENDPOINTS.add(endpoint)
+            payload.pop("chat_template_kwargs", None)
+            logger.info(
+                "Endpoint %s rejected chat_template_kwargs (HTTP %s); retrying without it.",
+                endpoint,
+                exc.response.status_code,
+            )
+            return _execute(payload)
+        raise
 
 
 async def _acall_external_chat(
@@ -493,28 +541,31 @@ async def _acall_external_chat(
     temperature: float,
     timeout: float,
     on_progress: Callable[[int], None] | None,
+    disable_thinking: bool = False,
+    max_tokens: int | None = None,
 ) -> str:
     print(f"[LLM] provider=external model={model}", flush=True)
     use_stream = on_progress is not None
-    payload: dict[str, Any] = {
-        "model": model,
-        "stream": use_stream,
-        "temperature": temperature,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-    }
+    payload, sent_thinking = _build_openai_payload(
+        endpoint=endpoint,
+        model=model,
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        temperature=temperature,
+        use_stream=use_stream,
+        disable_thinking=disable_thinking,
+        max_tokens=max_tokens,
+    )
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
     http_timeout = httpx.Timeout(connect=15.0, read=timeout, write=30.0, pool=15.0)
 
-    async with _get_strong_semaphore():
+    async def _execute(req_payload: dict[str, Any]) -> str:
         async with httpx.AsyncClient(timeout=http_timeout) as client:
             if not use_stream:
-                resp = await client.post(endpoint, json=payload, headers=headers)
+                resp = await client.post(endpoint, json=req_payload, headers=headers)
                 resp.raise_for_status()
                 data = resp.json()
                 choices = data.get("choices") or []
@@ -525,7 +576,7 @@ async def _acall_external_chat(
             parts: list[str] = []
             total_chars = 0
             last_emit = 0.0
-            async with client.stream("POST", endpoint, json=payload, headers=headers) as resp:
+            async with client.stream("POST", endpoint, json=req_payload, headers=headers) as resp:
                 resp.raise_for_status()
                 async for raw_line in resp.aiter_lines():
                     line = (raw_line or "").strip()
@@ -554,6 +605,21 @@ async def _acall_external_chat(
             if on_progress and total_chars > 0:
                 on_progress(total_chars)
             return "".join(parts)
+
+    async with _get_strong_semaphore():
+        try:
+            return await _execute(payload)
+        except httpx.HTTPStatusError as exc:
+            if sent_thinking and exc.response.status_code in (400, 422):
+                _UNSUPPORTED_THINKING_ENDPOINTS.add(endpoint)
+                payload.pop("chat_template_kwargs", None)
+                logger.info(
+                    "Endpoint %s rejected chat_template_kwargs (HTTP %s); retrying without it.",
+                    endpoint,
+                    exc.response.status_code,
+                )
+                return await _execute(payload)
+            raise
 
 
 def _call_ollama_chat(
@@ -699,6 +765,8 @@ def _call_fast_openai_chat(
     temperature: float,
     timeout: float,
     on_progress: Callable[[int], None] | None,
+    disable_thinking: bool = False,
+    max_tokens: int | None = None,
 ) -> str:
     print(f"[LLM] provider=fast_openai model={model}", flush=True)
     last_exc: Exception | None = None
@@ -714,6 +782,8 @@ def _call_fast_openai_chat(
                     temperature=temperature,
                     timeout=timeout,
                     on_progress=on_progress,
+                    disable_thinking=disable_thinking,
+                    max_tokens=max_tokens,
                 )
             except httpx.HTTPStatusError as exc:
                 last_exc = exc
@@ -741,18 +811,21 @@ async def _acall_fast_openai_chat(
     temperature: float,
     timeout: float,
     on_progress: Callable[[int], None] | None,
+    disable_thinking: bool = False,
+    max_tokens: int | None = None,
 ) -> str:
     print(f"[LLM] provider=fast_openai model={model}", flush=True)
     use_stream = on_progress is not None
-    payload: dict[str, Any] = {
-        "model": model,
-        "stream": use_stream,
-        "temperature": temperature,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-    }
+    payload, sent_thinking = _build_openai_payload(
+        endpoint=endpoint,
+        model=model,
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        temperature=temperature,
+        use_stream=use_stream,
+        disable_thinking=disable_thinking,
+        max_tokens=max_tokens,
+    )
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
@@ -766,6 +839,11 @@ async def _acall_fast_openai_chat(
                 try:
                     if not use_stream:
                         resp = await client.post(endpoint, json=payload, headers=headers)
+                        if sent_thinking and resp.status_code in (400, 422):
+                            _UNSUPPORTED_THINKING_ENDPOINTS.add(endpoint)
+                            payload.pop("chat_template_kwargs", None)
+                            sent_thinking = False
+                            resp = await client.post(endpoint, json=payload, headers=headers)
                         if _is_retryable_llm_status(resp.status_code) and attempt < FAST_LLM_MAX_RETRIES - 1:
                             await asyncio.sleep(min(2**attempt, 8))
                             continue
@@ -779,39 +857,77 @@ async def _acall_fast_openai_chat(
                     parts: list[str] = []
                     total_chars = 0
                     last_emit = 0.0
+                    retry_without_thinking = False
                     async with client.stream("POST", endpoint, json=payload, headers=headers) as resp:
-                        if _is_retryable_llm_status(resp.status_code) and attempt < FAST_LLM_MAX_RETRIES - 1:
+                        if sent_thinking and resp.status_code in (400, 422):
+                            _UNSUPPORTED_THINKING_ENDPOINTS.add(endpoint)
+                            payload.pop("chat_template_kwargs", None)
+                            sent_thinking = False
+                            retry_without_thinking = True
+                        elif _is_retryable_llm_status(resp.status_code) and attempt < FAST_LLM_MAX_RETRIES - 1:
                             await asyncio.sleep(min(2**attempt, 8))
                             continue
-                        resp.raise_for_status()
-                        async for raw_line in resp.aiter_lines():
-                            line = (raw_line or "").strip()
-                            if not line or not line.startswith("data:"):
-                                continue
-                            data_str = line[5:].strip()
-                            if data_str == "[DONE]":
-                                break
-                            try:
-                                chunk_obj = json.loads(data_str)
-                            except json.JSONDecodeError:
-                                continue
-                            choices = chunk_obj.get("choices") or []
-                            if not choices:
-                                continue
-                            piece = str((choices[0].get("delta") or {}).get("content") or "")
-                            if piece:
-                                parts.append(piece)
-                                total_chars += len(piece)
-                                now = time.monotonic()
-                                if now - last_emit >= 0.8:
-                                    last_emit = now
-                                    if on_progress:
-                                        on_progress(total_chars)
+                        else:
+                            resp.raise_for_status()
+                            async for raw_line in resp.aiter_lines():
+                                line = (raw_line or "").strip()
+                                if not line or not line.startswith("data:"):
+                                    continue
+                                data_str = line[5:].strip()
+                                if data_str == "[DONE]":
+                                    break
+                                try:
+                                    chunk_obj = json.loads(data_str)
+                                except json.JSONDecodeError:
+                                    continue
+                                choices = chunk_obj.get("choices") or []
+                                if not choices:
+                                    continue
+                                piece = str((choices[0].get("delta") or {}).get("content") or "")
+                                if piece:
+                                    parts.append(piece)
+                                    total_chars += len(piece)
+                                    now = time.monotonic()
+                                    if now - last_emit >= 0.8:
+                                        last_emit = now
+                                        if on_progress:
+                                            on_progress(total_chars)
+                    if retry_without_thinking:
+                        async with client.stream("POST", endpoint, json=payload, headers=headers) as resp:
+                            resp.raise_for_status()
+                            async for raw_line in resp.aiter_lines():
+                                line = (raw_line or "").strip()
+                                if not line or not line.startswith("data:"):
+                                    continue
+                                data_str = line[5:].strip()
+                                if data_str == "[DONE]":
+                                    break
+                                try:
+                                    chunk_obj = json.loads(data_str)
+                                except json.JSONDecodeError:
+                                    continue
+                                choices = chunk_obj.get("choices") or []
+                                if not choices:
+                                    continue
+                                piece = str((choices[0].get("delta") or {}).get("content") or "")
+                                if piece:
+                                    parts.append(piece)
+                                    total_chars += len(piece)
+                                    now = time.monotonic()
+                                    if now - last_emit >= 0.8:
+                                        last_emit = now
+                                        if on_progress:
+                                            on_progress(total_chars)
                     if on_progress and total_chars > 0:
                         on_progress(total_chars)
                     return "".join(parts)
                 except httpx.HTTPStatusError as exc:
                     last_exc = exc
+                    if sent_thinking and exc.response.status_code in (400, 422):
+                        _UNSUPPORTED_THINKING_ENDPOINTS.add(endpoint)
+                        payload.pop("chat_template_kwargs", None)
+                        sent_thinking = False
+                        continue
                     if _is_retryable_llm_status(exc.response.status_code) and attempt < FAST_LLM_MAX_RETRIES - 1:
                         await asyncio.sleep(min(2**attempt, 8))
                         continue
@@ -835,6 +951,8 @@ def call_llm_text(
     on_progress: Callable[[int], None] | None = None,
     response_format_json: bool = False,
     route: ModelRoute = "auto",
+    disable_thinking: bool = False,
+    max_tokens: int | None = None,
 ) -> tuple[str, str]:
     cfg = _get_runtime_settings()
     external_timeout = max(timeout or 0.0, cfg["external_timeout"])
@@ -859,6 +977,8 @@ def call_llm_text(
                 temperature=temperature,
                 timeout=external_timeout,
                 on_progress=on_progress,
+                disable_thinking=disable_thinking,
+                max_tokens=max_tokens,
             )
             return strip_thinking_and_fences(raw), "external"
         except Exception as exc:
@@ -881,6 +1001,8 @@ def call_llm_text(
             temperature=temperature,
             timeout=max(timeout or 0.0, 120.0),
             on_progress=on_progress,
+            disable_thinking=disable_thinking,
+            max_tokens=max_tokens,
         )
         return strip_thinking_and_fences(raw), "fast_openai"
 
@@ -904,6 +1026,8 @@ async def acall_llm_text(
     on_progress: Callable[[int], None] | None = None,
     response_format_json: bool = False,
     route: ModelRoute = "auto",
+    disable_thinking: bool = False,
+    max_tokens: int | None = None,
 ) -> tuple[str, str]:
     cfg = _get_runtime_settings()
     external_timeout = max(timeout or 0.0, cfg["external_timeout"])
@@ -928,6 +1052,8 @@ async def acall_llm_text(
                 temperature=temperature,
                 timeout=external_timeout,
                 on_progress=on_progress,
+                disable_thinking=disable_thinking,
+                max_tokens=max_tokens,
             )
             return strip_thinking_and_fences(raw), "external"
         except Exception as exc:
@@ -950,6 +1076,8 @@ async def acall_llm_text(
             temperature=temperature,
             timeout=max(timeout or 0.0, 120.0),
             on_progress=on_progress,
+            disable_thinking=disable_thinking,
+            max_tokens=max_tokens,
         )
         return strip_thinking_and_fences(raw), "fast_openai"
 
@@ -972,6 +1100,8 @@ def call_llm_json(
     timeout: float | None = None,
     on_progress: Callable[[int], None] | None = None,
     route: ModelRoute = "auto",
+    disable_thinking: bool = False,
+    max_tokens: int | None = None,
 ) -> dict[str, Any]:
     cfg = _get_runtime_settings()
     text, provider = call_llm_text(
@@ -982,6 +1112,8 @@ def call_llm_json(
         on_progress=on_progress,
         response_format_json=True,
         route=route,
+        disable_thinking=disable_thinking,
+        max_tokens=max_tokens,
     )
     try:
         return parse_llm_json(text)
@@ -1011,6 +1143,8 @@ async def acall_llm_json(
     timeout: float | None = None,
     on_progress: Callable[[int], None] | None = None,
     route: ModelRoute = "auto",
+    disable_thinking: bool = False,
+    max_tokens: int | None = None,
 ) -> dict[str, Any]:
     cfg = _get_runtime_settings()
     text, provider = await acall_llm_text(
@@ -1021,6 +1155,8 @@ async def acall_llm_json(
         on_progress=on_progress,
         response_format_json=True,
         route=route,
+        disable_thinking=disable_thinking,
+        max_tokens=max_tokens,
     )
     try:
         return parse_llm_json(text)

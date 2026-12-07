@@ -198,3 +198,78 @@ def test_parse_llm_json_logs_diagnostic_head_and_tail_on_failure(caplog):
         f"len={len(broken)}" in rec.message and "Head=" in rec.message and "Tail=" in rec.message
         for rec in caplog.records
     )
+
+
+def test_external_chat_disables_thinking_and_caches_400_fallback():
+    from services.ai import llm_client
+
+    endpoint = "https://no-thinking-kwarg.example.com/v1/chat/completions"
+    llm_client._UNSUPPORTED_THINKING_ENDPOINTS.discard(endpoint)
+
+    seen_payloads: list[dict] = []
+
+    class _FakeResp:
+        def __init__(self, status_code: int, body: dict):
+            self.status_code = status_code
+            self._body = body
+            self.request = httpx.Request("POST", endpoint)
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise httpx.HTTPStatusError("bad request", request=self.request, response=self)
+
+        def json(self):
+            return self._body
+
+    class _FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, json=None, headers=None):
+            seen_payloads.append(dict(json or {}))
+            if "chat_template_kwargs" in (json or {}):
+                return _FakeResp(400, {"error": "unknown field chat_template_kwargs"})
+            return _FakeResp(200, {"choices": [{"message": {"content": '{"ok": true}'}}]})
+
+    with patch("services.ai.llm_client.httpx.Client", _FakeClient):
+        out1 = llm_client._call_external_chat(
+            endpoint=endpoint,
+            api_key="k",
+            model="m",
+            system_prompt="s",
+            user_prompt="u",
+            temperature=0.2,
+            timeout=10.0,
+            on_progress=None,
+            disable_thinking=True,
+            max_tokens=2048,
+        )
+        out2 = llm_client._call_external_chat(
+            endpoint=endpoint,
+            api_key="k",
+            model="m",
+            system_prompt="s",
+            user_prompt="u",
+            temperature=0.2,
+            timeout=10.0,
+            on_progress=None,
+            disable_thinking=True,
+            max_tokens=2048,
+        )
+
+    assert out1 == '{"ok": true}'
+    assert out2 == '{"ok": true}'
+    assert len(seen_payloads) == 3
+    assert seen_payloads[0]["chat_template_kwargs"] == {"enable_thinking": False}
+    assert seen_payloads[0]["max_tokens"] == 2048
+    assert "chat_template_kwargs" not in seen_payloads[1]
+    assert "chat_template_kwargs" not in seen_payloads[2]
+    assert endpoint in llm_client._UNSUPPORTED_THINKING_ENDPOINTS
+    llm_client._UNSUPPORTED_THINKING_ENDPOINTS.discard(endpoint)
+

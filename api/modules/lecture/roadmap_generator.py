@@ -3,6 +3,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.llm_client import generate_json
+from services.ai.language_policy import LANGUAGE_POLICY_CONTENT
 
 VLA_PATTERN = re.compile(
     r"\b(?:(?:unsigned|signed|long|short)\s+)*"
@@ -10,109 +11,112 @@ VLA_PATTERN = re.compile(
     r"[A-Za-z_]\w*\s*\[\s*[A-Za-z_]\w*\s*\]"
 )
 
-SKELETON_SYSTEM_PROMPT = """Bạn là kiến trúc sư giáo trình Khoa học Máy tính cho nền tảng OffByOne.
-Chỉ trả về duy nhất một JSON object hợp lệ bằng tiếng Việt (không bọc markdown ```json).
-TUYỆT ĐỐI KHÔNG sinh trường `tasks` ở bước này — chỉ sinh khung lộ trình học tập.
+SKELETON_SYSTEM_PROMPT = f"""You are a Computer Science curriculum architect for OffByOne.
+Return ONLY a single valid JSON object (do not wrap in markdown ```json).
+NEVER generate a `tasks` field at this stage — only generate the roadmap skeleton.
+{LANGUAGE_POLICY_CONTENT}
 
-Cấu trúc JSON bắt buộc:
-{
+Required JSON schema:
+{{
   "courseTitle": "string",
   "language": "C++",
   "modules": [
-    {
+    {{
       "id": "slug-id",
       "shortCode": "01",
-      "label": "Tên module",
+      "label": "Module title",
       "difficulty": "Easy | Medium | Hard",
       "target_complexity": "O(N)",
       "prerequisites": [],
-      "description": "Mô tả ngắn gọn 1-2 câu về mục tiêu module",
-      "socratic_profile": {
-        "primarySlideReference": "Slide tham chiếu ngắn",
-        "keyInvariants": ["Bất biến cốt lõi 1", "Bất biến cốt lõi 2"]
-      }
-    }
+      "description": "Concise 1-2 sentence module objective",
+      "socratic_profile": {{
+        "primarySlideReference": "Short slide reference",
+        "keyInvariants": ["Core invariant 1", "Core invariant 2"]
+      }}
+    }}
   ]
-}"""
+}}"""
 
-MODULE_DETAIL_SYSTEM_PROMPT = """Bạn là giảng viên Cấu trúc dữ liệu & Giải thuật C++17 của nền tảng OffByOne.
-Chỉ trả về duy nhất một JSON object hợp lệ chứa khóa `"tasks"` (không bọc markdown ```json), viết nội dung giảng dạy bằng tiếng Việt học thuật rõ ràng, chuẩn xác.
+MODULE_DETAIL_SYSTEM_PROMPT = f"""You are a Computer Science & C++17 instructor for OffByOne.
+Return ONLY a single valid JSON object containing the `"tasks"` key (do not wrap in markdown ```json).
+{LANGUAGE_POLICY_CONTENT}
 
-QUY TẮC BẮT BUỘC:
-1. Nếu `label` gồm 2 chủ đề (ví dụ `Arrays & Strings`, `Stacks & Queues`), cả `theory` (trong `cards`) lẫn `quiz` (trong `questions`) BẮT BUỘC phải bao phủ đầy đủ cả 2 chủ đề đó.
-2. Mọi câu hỏi `quiz` phải tự đủ ngữ cảnh ngay trong `questionPrompt` (cấm hỏi mơ hồ thiếu dữ kiện hoặc tham chiếu đoạn code không xuất hiện trong câu hỏi). Mỗi câu có đúng 4 phương án A, B, C, D với ĐÚNG 1 phương án `isCorrect: true`. Các phương án nhiễu phải khác nghĩa nhau rõ rệt (cấm các phương án đồng nghĩa như LIFO và FILO).
-3. `starterCode` C++17 phải `#include` đủ mọi thư viện cần dùng (`<iostream>`, `<vector>`, `<string>`, ...), CẤM TUYỆT ĐỐI mảng độ dài biến VLA (`int arr[n];` — bắt buộc dùng `std::vector`), và CHỈ viết khung hàm/`main` kèm chú thích `// TODO: ...`, tuyệt đối không viết sẵn lời giải hoàn chỉnh.
-4. Các `examples` và `testCases` phải hoàn toàn độc lập nhau (chạy từ trạng thái rỗng) và khớp 100% với `inputFormat`, `outputFormat` và `starterCode`.
-5. `difficulty` trong `coding.problem` phải tương xứng với mức độ thực tế của bài toán.
+MANDATORY RULES:
+1. If `label` spans two topics (e.g. `Arrays & Strings`, `Stacks & Queues`), both `theory` (`cards`) and `quiz` (`questions`) MUST cover both topics thoroughly.
+2. Every `quiz` question must be self-contained inside `questionPrompt` (never ask vague questions or reference code not shown in the prompt). Each question has 4 options A, B, C, D with EXACTLY 1 `isCorrect: true`, and distinct distractors (no synonyms like LIFO vs FILO).
+3. C++17 `starterCode` MUST include all required headers (`<iostream>`, `<vector>`, `<string>`, ...), NEVER use VLAs (`int arr[n];` — always use `std::vector`), use `std::getline` for inputs with spaces, and ONLY provide empty target function signature(s) with `// TODO: Your code here` + 1 default `return` (if non-`void`) plus I/O in `main()` — NEVER pre-solve with solution `if`/`else`, loops, or recursive calls. FORBID trivial string-classification or echo-input problems; require a real algorithmic/data-structure problem matching the module topic.
+4. All `examples` and `testCases` must be self-contained and match `inputFormat`, `outputFormat`, and `starterCode` 100%.
+5. `difficulty` in `coding.problem` MUST be a standard English value (`Easy`, `Medium`, or `Hard`) matching actual problem difficulty.
+6. Wrap EVERY mathematical formula or LaTeX expression in questions, options, and explanations inside `$ ... $` (inline) or `$$ ... $$` (block) — NEVER output bare LaTeX without `$` delimiters; inside JSON strings, ALWAYS escape backslashes as `\\\\`.
 
-Cấu trúc JSON bắt buộc:
-{
-  "tasks": {
-    "theory": {
+Required JSON schema:
+{{
+  "tasks": {{
+    "theory": {{
       "id": "<module-id>-task-1",
       "type": "theory",
-      "title": "Tiêu đề bài lý thuyết",
-      "summaryLead": "Đoạn tóm tắt cốt lõi",
+      "title": "Theory lesson title",
+      "summaryLead": "Core summary paragraph",
       "cards": [
-        {
+        {{
           "badge": "01",
-          "title": "Khái niệm chính",
-          "detail": "Giải thích chi tiết, rõ cơ chế bộ nhớ và độ phức tạp",
-          "tag": "Nhãn ngắn"
-        }
+          "title": "Key concept",
+          "detail": "Clear explanation covering memory behavior and complexity",
+          "tag": "Short tag"
+        }}
       ],
-      "socraticCheck": "Câu hỏi gợi mở tư duy"
-    },
-    "quiz": {
+      "socraticCheck": "Thought-provoking Socratic check question"
+    }},
+    "quiz": {{
       "id": "<module-id>-task-2",
       "type": "quiz",
-      "title": "Tiêu đề bài trắc nghiệm",
+      "title": "Quiz title",
       "questions": [
-        {
-          "questionPrompt": "Câu hỏi đầy đủ dữ kiện",
+        {{
+          "questionPrompt": "Self-contained question prompt",
           "options": [
-            { "id": "A", "text": "Phương án A", "isCorrect": true },
-            { "id": "B", "text": "Phương án B", "isCorrect": false },
-            { "id": "C", "text": "Phương án C", "isCorrect": false },
-            { "id": "D", "text": "Phương án D", "isCorrect": false }
+            {{ "id": "A", "text": "Option A", "isCorrect": true }},
+            {{ "id": "B", "text": "Option B", "isCorrect": false }},
+            {{ "id": "C", "text": "Option C", "isCorrect": false }},
+            {{ "id": "D", "text": "Option D", "isCorrect": false }}
           ],
-          "explanation": "Giải thích ngắn gọn vì sao đáp án đúng"
-        }
+          "explanation": "Concise explanation of why the correct option is right"
+        }}
       ]
-    },
-    "coding": {
+    }},
+    "coding": {{
       "id": "<module-id>-task-3",
       "type": "coding",
-      "title": "Tiêu đề bài tập lập trình C++",
+      "title": "C++ coding challenge title",
       "language": "C++",
       "fileName": "solution.cpp",
-      "problem": {
-        "title": "Tên bài toán",
+      "problem": {{
+        "title": "Problem title",
         "difficulty": "Easy | Medium | Hard",
-        "description": "Mô tả chi tiết đề bài",
-        "inputFormat": "Định dạng dữ liệu vào",
-        "outputFormat": "Định dạng dữ liệu ra",
+        "description": "Detailed problem statement",
+        "inputFormat": "Input format specification",
+        "outputFormat": "Output format specification",
         "examples": [
-          {
-            "input": "Input độc lập 1",
-            "output": "Output 1",
-            "explanation": "Giải thích ngắn"
-          }
+          {{
+            "input": "Sample input 1",
+            "output": "Sample output 1",
+            "explanation": "Brief explanation"
+          }}
         ],
-        "constraints": ["Ràng buộc 1", "Ràng buộc 2"]
-      },
-      "starterCode": "#include <iostream>\\n#include <vector>\\nusing namespace std;\\n\\nint main() {\\n    // TODO: Viết lời giải tại đây\\n    return 0;\\n}",
+        "constraints": ["Constraint 1", "Constraint 2"]
+      }},
+      "starterCode": "#include <iostream>\\n#include <vector>\\nusing namespace std;\\n\\nint main() {{\\n    // TODO: Write your solution here\\n    return 0;\\n}}",
       "testCases": [
-        {
+        {{
           "label": "Test Case #1",
-          "input": "Input độc lập",
-          "expectedOutput": "Output tương ứng",
+          "input": "Sample input",
+          "expectedOutput": "Expected output",
           "isPublic": true
-        }
+        }}
       ]
-    }
-  }
-}"""
+    }}
+  }}
+}}"""
 
 
 def generate_roadmap_skeleton(
@@ -126,17 +130,17 @@ def generate_roadmap_skeleton(
             f"{idx + 1}) {name}" for idx, name in enumerate(target_modules)
         )
         user_prompt = (
-            f"Tạo khung Roadmap cho khóa học '{topic}' dùng ngôn ngữ {language} gồm đúng "
-            f"{len(target_modules)} module theo thứ tự: {modules_spec}. "
-            "Thiết lập `prerequisites` nối tiếp hợp lý, `shortCode` dạng '01', '02', ... "
-            "Không sinh trường `tasks`."
+            f"Generate a Roadmap skeleton for the course '{topic}' using {language} with exactly "
+            f"{len(target_modules)} modules in order: {modules_spec}. "
+            "Set logical sequential `prerequisites`, `shortCode` as '01', '02', ... "
+            "Do NOT generate a `tasks` field."
         )
     else:
         user_prompt = (
-            f"Tạo khung Roadmap cho khóa học '{topic}' dùng ngôn ngữ {language} gồm đúng "
-            f"{module_count} module theo trình tự từ cơ bản đến nâng cao. "
-            "Thiết lập `prerequisites` hợp lý, `shortCode` dạng '01', '02', ... "
-            "Không sinh trường `tasks`."
+            f"Generate a Roadmap skeleton for the course '{topic}' using {language} with exactly "
+            f"{module_count} modules progressing from beginner to advanced. "
+            "Set logical `prerequisites`, `shortCode` as '01', '02', ... "
+            "Do NOT generate a `tasks` field."
         )
 
     data = generate_json(SKELETON_SYSTEM_PROMPT, user_prompt, temperature=0.25)

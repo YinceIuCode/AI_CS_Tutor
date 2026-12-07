@@ -15,6 +15,7 @@ from modules.authenticate.dependencies import get_current_user
 from modules.common.config import FAST_LLM_MODEL, LLM_MODEL, TUTOR_LLM_TARGET
 from modules.common.request import SaveDraftRequest
 from modules.common.response import success_response
+from services.ai.language_policy import LANGUAGE_POLICY_CHAT
 from services.ai.llm_client import (
     _get_fast_semaphore,
     _get_ollama_async_lock,
@@ -38,6 +39,28 @@ class ChatHistoryTurn(BaseModel):
     content: str
 
 
+class QuizContextPayload(BaseModel):
+    questionIndex: Optional[int] = None
+    questionText: Optional[str] = None
+    options: Optional[list[Any]] = None
+    selectedOption: Optional[str] = None
+    isAnswered: bool = False
+    isCorrect: bool = False
+    quizCompleted: bool = False
+
+
+class CodingContextPayload(BaseModel):
+    verdict: Optional[str] = None
+    status: Optional[str] = None
+    passedAll: bool = False
+    passedCount: Optional[int] = None
+    totalCount: Optional[int] = None
+    stderr: Optional[str] = None
+    testResults: Optional[list[Any]] = None
+    runtimeMs: Optional[int] = None
+    memoryMb: Optional[str] = None
+
+
 class ZeroTutorChatRequest(BaseModel):
     node_id: str = Field(..., min_length=1)
     task_type: Literal["theory", "quiz", "coding"]
@@ -48,7 +71,9 @@ class ZeroTutorChatRequest(BaseModel):
     user_code: Optional[str] = None
     stderr: Optional[str] = None
     test_results: Optional[Any] = None
+    codingContext: Optional[CodingContextPayload] = None
     quiz_question: Optional[Any] = None
+    quizContext: Optional[QuizContextPayload] = None
     theory_context: Optional[str] = None
 
 
@@ -162,28 +187,142 @@ def _fetch_node_and_rag_chunks_sync(
     return matched_node, chunks[:MAX_RAG_CHUNKS], sibling_nodes
 
 
+_QUIZ_SPOILER_KEYS = frozenset(
+    {
+        "correctanswer",
+        "correct_answer",
+        "correctindex",
+        "correct_index",
+        "correctoption",
+        "correct_option",
+        "correctoptionid",
+        "correct_option_id",
+        "answer",
+        "answerkey",
+        "answer_key",
+        "explanation",
+        "rationale",
+        "iscorrect",
+        "is_correct",
+    }
+)
+
+
+def _strip_quiz_spoilers(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {
+            k: _strip_quiz_spoilers(v)
+            for k, v in value.items()
+            if str(k).lower() not in _QUIZ_SPOILER_KEYS
+        }
+    if isinstance(value, list):
+        return [_strip_quiz_spoilers(item) for item in value]
+    return value
+
+
+def _sanitize_quiz_question(raw: Any) -> str:
+    if isinstance(raw, str):
+        stripped = raw.strip()
+        if stripped.startswith(("{", "[")):
+            try:
+                parsed = json.loads(stripped)
+                return json.dumps(_strip_quiz_spoilers(parsed), ensure_ascii=False)[:1200]
+            except json.JSONDecodeError:
+                pass
+        return raw[:1200]
+    return json.dumps(_strip_quiz_spoilers(raw), ensure_ascii=False)[:1200]
+
+
+def _is_coding_accepted(request: ZeroTutorChatRequest) -> bool:
+    cc = request.codingContext
+    if cc is None:
+        return False
+    if cc.passedAll:
+        return True
+    verdict = (cc.verdict or "").strip().upper()
+    status = (cc.status or "").strip().upper()
+    return verdict == "AC" or status == "AC"
+
+
+def _sanitize_coding_test_results(raw: Any) -> Any:
+    if not isinstance(raw, list):
+        return raw
+    sanitized: list[Any] = []
+    for item in raw:
+        if isinstance(item, dict) and item.get("hidden"):
+            sanitized.append(
+                {
+                    "label": item.get("label") or f"Hidden Test #{item.get('index', item.get('id', '?'))}",
+                    "passed": bool(item.get("passed")),
+                    "hidden": True,
+                    **({"error": item.get("error")} if item.get("error") else {}),
+                }
+            )
+        else:
+            sanitized.append(item)
+    return sanitized
+
+
 def _format_live_context(request: ZeroTutorChatRequest) -> str:
     sections: list[str] = []
 
     if request.task_type == "coding":
+        cc = request.codingContext
         if request.user_code and request.user_code.strip():
             sections.append(f"Student's current code:\n```cpp\n{request.user_code[:3500]}\n```")
-        if request.stderr and request.stderr.strip():
-            sections.append(f"Compiler / Runtime stderr:\n```\n{request.stderr[:1200]}\n```")
-        if request.test_results:
+        effective_stderr = (request.stderr or "").strip() or (
+            (cc.stderr or "").strip() if cc is not None else ""
+        )
+        if effective_stderr:
+            sections.append(f"Compiler / Runtime stderr:\n```\n{effective_stderr[:1200]}\n```")
+        if cc is not None:
+            summary: dict[str, Any] = {
+                "verdict": cc.verdict,
+                "status": cc.status,
+                "passedAll": cc.passedAll,
+                "passedCount": cc.passedCount,
+                "totalCount": cc.totalCount,
+                "runtimeMs": cc.runtimeMs,
+                "memoryMb": cc.memoryMb,
+            }
+            header = (
+                "Latest Judge Summary (Student ALREADY achieved AC — Post-AC Code Review mode):"
+                if _is_coding_accepted(request)
+                else "Latest Judge Summary (Not yet AC — STRICT ZERO-SPOILER mode):"
+            )
+            sections.append(f"{header}\n{json.dumps(summary, ensure_ascii=False)}")
+        effective_tests = request.test_results if request.test_results is not None else (
+            cc.testResults if cc is not None else None
+        )
+        if effective_tests:
+            sanitized_tests = _sanitize_coding_test_results(effective_tests)
             formatted_tests = (
-                request.test_results
-                if isinstance(request.test_results, str)
-                else json.dumps(request.test_results, ensure_ascii=False)[:1200]
+                sanitized_tests
+                if isinstance(sanitized_tests, str)
+                else json.dumps(sanitized_tests, ensure_ascii=False)[:1200]
             )
             sections.append(f"Latest test results:\n{formatted_tests}")
     elif request.task_type == "quiz":
-        if request.quiz_question:
-            formatted_q = (
-                request.quiz_question
-                if isinstance(request.quiz_question, str)
-                else json.dumps(request.quiz_question, ensure_ascii=False)[:1200]
+        qc = request.quizContext
+        quiz_unlocked = bool(qc and (qc.isCorrect or qc.quizCompleted))
+        if qc is not None:
+            ctx_payload = {
+                "questionIndex": qc.questionIndex,
+                "questionText": qc.questionText,
+                "options": qc.options if quiz_unlocked else _strip_quiz_spoilers(qc.options),
+                "selectedOption": qc.selectedOption,
+                "isAnswered": qc.isAnswered,
+                "isCorrect": qc.isCorrect,
+                "quizCompleted": qc.quizCompleted,
+            }
+            header = (
+                "Current Quiz Context (Student ALREADY answered correctly or completed the quiz — explain clearly):"
+                if quiz_unlocked
+                else "Current Quiz Context (DO NOT reveal the correct option):"
             )
+            sections.append(f"{header}\n{json.dumps(ctx_payload, ensure_ascii=False)[:1500]}")
+        elif request.quiz_question:
+            formatted_q = _sanitize_quiz_question(request.quiz_question)
             sections.append(f"Current Quiz Question (DO NOT reveal the correct option):\n{formatted_q}")
     elif request.task_type == "theory":
         if request.theory_context and request.theory_context.strip():
@@ -203,22 +342,14 @@ def build_tutor_messages(
     complexity = str(node.get("target_complexity") or "").strip() if node else ""
 
     if request.mode == "hint":
-        tier = request.tier or 1
-        if tier == 1:
-            mode_rule = (
-                "MODE: Hint Tier 1 (Conceptual Probe). "
-                "Guide the student toward the core concept or invariant behind this task and end with 1 concise Socratic question."
-            )
-        elif tier == 2:
-            mode_rule = (
-                "MODE: Hint Tier 2 (Targeted Logic / Bug Pinpoint). "
-                "Use the student's code, stderr, and test results (if provided) to pinpoint the suspicious logic region, boundary condition, or edge case without writing the fix."
-            )
-        else:
-            mode_rule = (
-                "MODE: Hint Tier 3 (Structured Approach / Pseudo-code). "
-                "Provide a concise step-by-step plan or brief high-level pseudo-code, still WITHOUT giving a complete compilable C++/Python solution."
-            )
+        mode_rule = (
+            "MODE: Socratic Hint (Natural Progressive Hinting). "
+            "Adapt hint depth naturally from the conversation history: "
+            "if this is the student's first hint request on the current issue, give a conceptual/directional clue "
+            "referencing the relevant concept or lecture slide and end with 1 concise Socratic question; "
+            "if the chat history shows the student already received a hint and is still stuck, progressively narrow the scope "
+            "by pointing to the specific next step, boundary condition, or suspicious logic region — still WITHOUT giving a complete working solution."
+        )
     else:
         mode_rule = (
             "MODE: Socratic Chat. "
@@ -231,15 +362,42 @@ def build_tutor_messages(
             "If the student says they do not know or are unsure about X, NEVER bounce X back with 'think about X' — directly explain how X works in 2-3 concrete sentences first, then close with 1 brief follow-up question."
         )
     elif request.task_type == "quiz":
-        task_policy = (
-            "TASK POLICY (QUIZ — STRICT ZERO-SPOILER): Never reveal or confirm the correct option (A/B/C/D). "
-            "Only hint at the underlying concept or help the student eliminate incorrect options."
-        )
+        qc = request.quizContext
+        if qc and (qc.isCorrect or qc.quizCompleted):
+            task_policy = (
+                "TASK POLICY (QUIZ — POST-ANSWER EXPLANATION): The student has ALREADY answered this question correctly "
+                "or completed the quiz. Zero-Spoiler mode is OFF for this question. NEVER say the student is wrong or confused. "
+                "Confirm the correct option directly, explain clearly WHY that option is correct based on the lecture slides, "
+                "and briefly note why the distractor options are incorrect."
+            )
+        else:
+            task_policy = (
+                "TASK POLICY (QUIZ — STRICT ZERO-SPOILER): Never reveal or confirm the correct option (A/B/C/D). "
+                "ANTI-GUESSING PROBE: If the student asks whether a specific option is right or wrong "
+                "(e.g., 'Đáp án C đúng không?', 'Tại sao chọn B?', 'A hay B đúng?', 'Is C correct?'), "
+                "NEVER confirm OR deny any option letter — NEVER say 'Đúng rồi', 'Sai rồi', 'Chính xác', "
+                "'Correct', 'Incorrect', or name the answer letter. "
+                "Always respond Socratically: ask the student to explain their reasoning or verify the relevant "
+                "formula/definition in the lecture slides, and prompt them to submit their choice directly in the Quiz UI. "
+                "Only hint at the underlying concept or help the student reason through the problem. "
+                "ONLY state that the student's submitted answer is incorrect if isAnswered=true and isCorrect=false "
+                "(referring strictly to selectedOption, never confirming another option); if the student is simply "
+                "asking for a hint or probing options before answering, NEVER falsely claim they answered wrong."
+            )
     else:
-        task_policy = (
-            "TASK POLICY (CODING — STRICT ZERO-SPOILER): Never output a complete working code solution or rewrite the student's full function. "
-            "When the student is stuck, give a concrete clue (suspicious line, potentially null pointer/variable, or the next logical step) instead of restating the prompt."
-        )
+        if _is_coding_accepted(request):
+            task_policy = (
+                "TASK POLICY (CODING — POST-AC CODE REVIEW): The student has ALREADY passed all test cases (AC). "
+                "Zero-Spoiler mode is OFF for this submission. Congratulate the student briefly, review their code quality "
+                "(readability, edge cases, C++17 idioms), analyze its time and space complexity (Big-O), and suggest "
+                "concise optimization or refactoring ideas if applicable."
+            )
+        else:
+            task_policy = (
+                "TASK POLICY (CODING — STRICT ZERO-SPOILER): Never output a complete working code solution or rewrite the student's full function. "
+                "Use the student's stderr and public test results from the live context to give a concrete Socratic clue "
+                "(suspicious line, potentially null pointer/variable, boundary condition, or next logical step) instead of restating the prompt."
+            )
 
     rag_block = ""
     if rag_chunks:
@@ -273,7 +431,7 @@ def build_tutor_messages(
         "You are Zero, a Socratic CS tutor for OffByOne.\n"
         "Core Rules:\n"
         "- Keep responses concise (max 4-6 sentences).\n"
-        "- LANGUAGE SYNC: Always respond in the same language as the student's latest message; if generating a hint with no student message yet, match the language of the node title and lecture chunks (Vietnamese for Vietnamese slides, English for English slides).\n"
+        f"- {LANGUAGE_POLICY_CHAT}\n"
         "- ANTI-PARROTING: Never simply repeat or rephrase the student's question back to them. Every response must add at least one concrete clue, concept term from the lecture slides, or analogy before asking a follow-up question.\n"
         "- ANTI-SYCOPHANCY: Never start with praise or agreement (e.g. 'Đúng rồi!', 'Chính xác!', 'Correct!', 'That's right!') if the student's statement contains a factual error or confuses two components/concepts. Explicitly and gently correct the misconception first (e.g. 'Chưa chính xác lắm, bạn đang nhầm giữa A và B...'), then explain briefly and ask a follow-up question.\n"
         "- SCOPE GUARDRAIL (always respond in the student's language):\n"
@@ -299,10 +457,9 @@ def build_tutor_messages(
             messages.append({"role": turn.role, "content": content[:1500]})
 
     if request.mode == "hint":
-        tier = request.tier or 1
         user_turn = (
             request.message.strip()
-            or f"Please give me a Tier {tier} Socratic hint for this {request.task_type} task."
+            or f"Please give me a Socratic hint for this {request.task_type} task."
         )
     else:
         user_turn = request.message.strip() or "Can you guide me on how to approach the next step?"

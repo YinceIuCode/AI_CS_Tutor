@@ -54,16 +54,9 @@ def test_tutor_chat_requires_authentication(client):
     assert resp.status_code == 401
 
 
-@pytest.mark.parametrize(
-    "tier,expected_marker",
-    [
-        (1, "Tier 1 (Conceptual Probe)"),
-        (2, "Tier 2 (Targeted Logic / Bug Pinpoint)"),
-        (3, "Tier 3 (Structured Approach / Pseudo-code)"),
-    ],
-)
-def test_tutor_chat_streams_zero_spoiler_prompts_for_each_tier_with_live_coding_context(
-    client, monkeypatch, tier, expected_marker
+@pytest.mark.parametrize("tier", [None, 1, 2, 3])
+def test_tutor_chat_streams_natural_progressive_hint_with_live_coding_context(
+    client, monkeypatch, tier
 ):
     headers = _student_headers(monkeypatch)
     captured_messages: list[dict[str, str]] = []
@@ -94,19 +87,22 @@ def test_tutor_chat_streams_zero_spoiler_prompts_for_each_tier_with_live_coding_
         for i in range(12)
     ]
 
+    payload = {
+        "node_id": "avl-tree",
+        "task_type": "coding",
+        "mode": "hint",
+        "history": history,
+        "user_code": "Node* rotateRight(Node* y) { return y->left; }",
+        "stderr": "Segmentation fault (core dumped) at line 1",
+        "test_results": [{"index": 1, "passed": False, "expected": "20", "actual": ""}],
+    }
+    if tier is not None:
+        payload["tier"] = tier
+
     resp = client.post(
         "/api/tutor/chat",
         headers=headers,
-        json={
-            "node_id": "avl-tree",
-            "task_type": "coding",
-            "mode": "hint",
-            "tier": tier,
-            "history": history,
-            "user_code": "Node* rotateRight(Node* y) { return y->left; }",
-            "stderr": "Segmentation fault (core dumped) at line 1",
-            "test_results": [{"index": 1, "passed": False, "expected": "20", "actual": ""}],
-        },
+        json=payload,
     )
 
     assert resp.status_code == 200
@@ -124,7 +120,7 @@ def test_tutor_chat_streams_zero_spoiler_prompts_for_each_tier_with_live_coding_
     assert "ANTI-PARROTING" in system_prompt
     assert "ANTI-SYCOPHANCY" in system_prompt
     assert "LANGUAGE SYNC" in system_prompt
-    assert expected_marker in system_prompt
+    assert "Natural Progressive Hinting" in system_prompt
     assert "Node* rotateRight(Node* y)" in system_prompt
     assert "Segmentation fault (core dumped)" in system_prompt
     assert "Balance Factor = height(left) - height(right)" in system_prompt
@@ -460,6 +456,251 @@ def test_tutor_chat_handles_node_without_group_id_gracefully(client, monkeypatch
     prompt = captured_system[0]
     assert "OTHER NODES IN THIS ROADMAP:" not in prompt
     assert "SCOPE GUARDRAIL" in prompt
+
+
+def test_tutor_chat_switches_to_post_answer_explanation_when_quiz_correct_or_completed(client, monkeypatch):
+    headers = _student_headers(monkeypatch)
+    monkeypatch.setattr(DatabaseService, "get_roadmap_nodes", staticmethod(lambda: []))
+
+    captured_prompts: list[str] = []
+
+    async def _fake_strong(messages):
+        captured_prompts.append(messages[0]["content"])
+        yield "Option B is correct because..."
+
+    monkeypatch.setattr(tutor_module, "stream_strong_llm_tokens", _fake_strong)
+
+    for ctx in (
+        {
+            "questionIndex": 1,
+            "questionText": "Which operation has O(1) time complexity on a stack?",
+            "options": [{"id": "A", "text": "Search"}, {"id": "B", "text": "Push"}],
+            "selectedOption": "B",
+            "isAnswered": True,
+            "isCorrect": True,
+            "quizCompleted": False,
+        },
+        {
+            "questionIndex": 1,
+            "questionText": "Which operation has O(1) time complexity on a stack?",
+            "options": [{"id": "A", "text": "Search"}, {"id": "B", "text": "Push"}],
+            "selectedOption": "B",
+            "isAnswered": True,
+            "isCorrect": False,
+            "quizCompleted": True,
+        },
+    ):
+        resp = client.post(
+            "/api/tutor/chat",
+            headers=headers,
+            json={
+                "node_id": "stack-node",
+                "task_type": "quiz",
+                "mode": "chat",
+                "message": "Tại sao câu 2 chọn B vậy?",
+                "quizContext": ctx,
+            },
+        )
+        assert resp.status_code == 200
+
+    assert len(captured_prompts) == 2
+    for prompt in captured_prompts:
+        assert "POST-ANSWER EXPLANATION" in prompt
+        assert "Zero-Spoiler mode is OFF" in prompt
+        assert "STRICT ZERO-SPOILER" not in prompt
+        assert "DO NOT reveal the correct option" not in prompt
+
+
+def test_tutor_chat_quiz_without_quiz_context_stays_backwards_compatible(client, monkeypatch):
+    headers = _student_headers(monkeypatch)
+    monkeypatch.setattr(DatabaseService, "get_roadmap_nodes", staticmethod(lambda: []))
+
+    captured_prompts: list[str] = []
+
+    async def _fake_strong(messages):
+        captured_prompts.append(messages[0]["content"])
+        yield "Think about LIFO order."
+
+    monkeypatch.setattr(tutor_module, "stream_strong_llm_tokens", _fake_strong)
+
+    resp = client.post(
+        "/api/tutor/chat",
+        headers=headers,
+        json={
+            "node_id": "stack-node",
+            "task_type": "quiz",
+            "mode": "chat",
+            "message": "Cho mình gợi ý câu này với",
+            "quiz_question": {"prompt": "Stack order?", "options": [{"id": "A", "text": "LIFO"}]},
+        },
+    )
+    assert resp.status_code == 200
+    assert len(captured_prompts) == 1
+    assert "STRICT ZERO-SPOILER" in captured_prompts[0]
+    assert "DO NOT reveal the correct option" in captured_prompts[0]
+    assert "NEVER falsely claim they answered wrong" in captured_prompts[0]
+
+
+def test_tutor_chat_quiz_strips_answer_spoilers_and_enforces_anti_guessing_probe(client, monkeypatch):
+    headers = _student_headers(monkeypatch)
+    monkeypatch.setattr(DatabaseService, "get_roadmap_nodes", staticmethod(lambda: []))
+
+    captured_prompts: list[str] = []
+
+    async def _fake_strong(messages):
+        captured_prompts.append(messages[0]["content"])
+        yield "Hãy kiểm tra lại công thức trong slide và thử chọn trực tiếp trên giao diện Quiz nhé."
+
+    monkeypatch.setattr(tutor_module, "stream_strong_llm_tokens", _fake_strong)
+
+    resp_ctx = client.post(
+        "/api/tutor/chat",
+        headers=headers,
+        json={
+            "node_id": "stack-node",
+            "task_type": "quiz",
+            "mode": "chat",
+            "message": "Đáp án C đúng không?",
+            "quizContext": {
+                "questionIndex": 2,
+                "questionText": "What is the time complexity of stack push?",
+                "options": [
+                    {"id": "A", "text": "O(n)", "isCorrect": False, "explanation": "SECRET_EXPL_A"},
+                    {"id": "B", "text": "O(log n)", "is_correct": False},
+                    {"id": "C", "text": "O(1)", "isCorrect": True, "explanation": "SECRET_EXPL_C"},
+                ],
+                "selectedOption": None,
+                "isAnswered": False,
+                "isCorrect": False,
+                "quizCompleted": False,
+            },
+        },
+    )
+    assert resp_ctx.status_code == 200
+
+    resp_legacy = client.post(
+        "/api/tutor/chat",
+        headers=headers,
+        json={
+            "node_id": "stack-node",
+            "task_type": "quiz",
+            "mode": "chat",
+            "message": "A hay B đúng?",
+            "quiz_question": {
+                "prompt": "Which data structure is LIFO?",
+                "options": [
+                    {"id": "A", "text": "Queue", "isCorrect": False},
+                    {"id": "B", "text": "Stack", "isCorrect": True},
+                ],
+                "correctAnswer": "B",
+                "correctIndex": 1,
+                "correctOption": "B",
+                "explanation": "SECRET_LEGACY_EXPLANATION",
+            },
+        },
+    )
+    assert resp_legacy.status_code == 200
+
+    assert len(captured_prompts) == 2
+
+    ctx_prompt = captured_prompts[0]
+    assert "STRICT ZERO-SPOILER" in ctx_prompt
+    assert "ANTI-GUESSING PROBE" in ctx_prompt
+    assert "NEVER confirm OR deny any option letter" in ctx_prompt
+    assert "What is the time complexity of stack push?" in ctx_prompt
+    assert "O(1)" in ctx_prompt
+    assert "SECRET_EXPL_A" not in ctx_prompt
+    assert "SECRET_EXPL_C" not in ctx_prompt
+    assert '"isCorrect": true' not in ctx_prompt.lower()
+    assert '"is_correct"' not in ctx_prompt.lower()
+
+    legacy_prompt = captured_prompts[1]
+    assert "ANTI-GUESSING PROBE" in legacy_prompt
+    assert "Which data structure is LIFO?" in legacy_prompt
+    assert "Stack" in legacy_prompt
+    assert "correctAnswer" not in legacy_prompt
+    assert "correctIndex" not in legacy_prompt
+    assert "correctOption" not in legacy_prompt
+    assert "SECRET_LEGACY_EXPLANATION" not in legacy_prompt
+    assert '"isCorrect"' not in legacy_prompt
+
+
+def test_tutor_chat_coding_post_ac_review_and_zero_spoiler_modes(client, monkeypatch):
+    headers = _student_headers(monkeypatch)
+    monkeypatch.setattr(DatabaseService, "get_roadmap_nodes", staticmethod(lambda: []))
+
+    captured_prompts: list[str] = []
+
+    async def _fake_strong(messages):
+        captured_prompts.append(messages[0]["content"])
+        yield "Great job! Time complexity is O(N)."
+
+    monkeypatch.setattr(tutor_module, "stream_strong_llm_tokens", _fake_strong)
+
+    ac_resp = client.post(
+        "/api/tutor/chat",
+        headers=headers,
+        json={
+            "node_id": "arrays-node",
+            "task_type": "coding",
+            "mode": "chat",
+            "message": "Code mình có tối ưu hơn được không?",
+            "user_code": "#include <iostream>\nint main(){return 0;}",
+            "codingContext": {
+                "verdict": "AC",
+                "status": "success",
+                "passedAll": True,
+                "passedCount": 4,
+                "totalCount": 4,
+                "runtimeMs": 12,
+                "memoryMb": "3.4 MB",
+            },
+        },
+    )
+    assert ac_resp.status_code == 200
+
+    wa_resp = client.post(
+        "/api/tutor/chat",
+        headers=headers,
+        json={
+            "node_id": "arrays-node",
+            "task_type": "coding",
+            "mode": "chat",
+            "message": "Sao bài mình bị WA vậy?",
+            "user_code": "#include <iostream>\nint main(){std::cout << 0;}",
+            "codingContext": {
+                "verdict": "WA",
+                "status": "failed",
+                "passedAll": False,
+                "passedCount": 1,
+                "totalCount": 3,
+                "stderr": "runtime warning: off-by-one",
+                "testResults": [
+                    {"index": 1, "label": "Sample 1", "passed": False, "input": "5", "expected": "10", "actual": "0"},
+                    {"index": 2, "label": "Hidden 1", "passed": False, "hidden": True, "input": "SECRET_HIDDEN", "expected": "SECRET_EXP"},
+                ],
+            },
+        },
+    )
+    assert wa_resp.status_code == 200
+
+    assert len(captured_prompts) == 2
+
+    ac_prompt = captured_prompts[0]
+    assert "POST-AC CODE REVIEW" in ac_prompt
+    assert "Zero-Spoiler mode is OFF" in ac_prompt
+    assert "Big-O" in ac_prompt
+    assert "STRICT ZERO-SPOILER" not in ac_prompt
+
+    wa_prompt = captured_prompts[1]
+    assert "CODING — STRICT ZERO-SPOILER" in wa_prompt
+    assert "POST-AC CODE REVIEW" not in wa_prompt
+    assert "runtime warning: off-by-one" in wa_prompt
+    assert "Sample 1" in wa_prompt
+    assert "SECRET_HIDDEN" not in wa_prompt
+    assert "SECRET_EXP" not in wa_prompt
+
+
 
 
 
