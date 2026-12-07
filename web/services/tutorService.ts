@@ -13,6 +13,28 @@ export interface TutorMessage {
   createdAt?: string
 }
 
+export interface ZeroQuizContext {
+  questionIndex: number
+  questionText: string
+  options: Array<{ id: string; text: string }>
+  selectedOption: string | null
+  isAnswered: boolean
+  isCorrect: boolean
+  quizCompleted: boolean
+}
+
+export interface ZeroCodingContext {
+  verdict?: string | null
+  status?: string | null
+  passedAll: boolean
+  passedCount?: number
+  totalCount?: number
+  stderr?: string
+  testResults?: unknown[]
+  runtimeMs?: number
+  memoryMb?: string
+}
+
 export interface ZeroTutorChatPayload {
   node_id: string
   task_type: ZeroTaskType
@@ -23,7 +45,9 @@ export interface ZeroTutorChatPayload {
   user_code?: string
   stderr?: string
   test_results?: unknown
+  codingContext?: ZeroCodingContext
   quiz_question?: unknown
+  quizContext?: ZeroQuizContext
   theory_context?: string
 }
 

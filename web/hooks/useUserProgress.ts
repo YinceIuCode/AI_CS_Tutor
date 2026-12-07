@@ -28,7 +28,8 @@ export function useUserProgress() {
   const { currentUser } = useAuth()
   const queryClient = useQueryClient()
 
-  const queryKey = USER_PROGRESS_QUERY_KEY(currentUser?.id)
+  const userId = currentUser?.id
+  const queryKey = React.useMemo(() => USER_PROGRESS_QUERY_KEY(userId), [userId])
   const {
     data: userProgress = createDefaultProgress(
       currentUser?.id || "anonymous",

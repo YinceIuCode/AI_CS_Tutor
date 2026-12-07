@@ -11,15 +11,60 @@ interface TheoryMarkdownViewProps {
 
 const CITATION_REGEX = /\[([^\[\]]+?\.pdf)\s*[-–—]\s*(?:Trang|Page)\s*(\d+)\]/gi
 
+const BARE_LATEX_CMD_REGEX =
+  /\\(?:sqrt|frac|sum|int|prod|lim|mathbb|mathbf|mathrm|mathcal|text|alpha|beta|gamma|delta|theta|lambda|sigma|omega|pi|infty|cdot|times|pm|leq|geq|le|ge|neq|ne|approx|equiv|in|notin|subset|subseteq|cup|cap|to|rightarrow|Rightarrow|partial|nabla|vec|hat|bar|left|right|log|ln|sin|cos|tan|det|binom|forall|exists|dots|ldots|cdots)\b/
+
+const VN_DIACRITIC_REGEX = /[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/i
+
+function wrapBareLatex(segment: string): string {
+  if (!segment || segment.includes("$") || !BARE_LATEX_CMD_REGEX.test(segment)) {
+    return segment
+  }
+  const trimmed = segment.trim()
+  const hasProseWords =
+    VN_DIACRITIC_REGEX.test(trimmed) ||
+    /\b(?:the|and|for|with|from|that|this|which|where|when|then|into|over|under|using|between|because|since|therefore|choose|select|option|answer|function|value|matrix|vector|space|distance|formula|equation)\b/i.test(
+      trimmed
+    )
+  if (!hasProseWords) {
+    return `$${trimmed}$`
+  }
+
+  return segment.replace(
+    /(?:[A-Za-z0-9_|^]+\s*[=<>≤≥]\s*)?(?:\\[A-Za-z]+(?:\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\})*|[A-Za-z0-9_|()^+\-*/=.,\s\[\]{}])*\\[A-Za-z]+(?:\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\})*(?:[\s^_0-9A-Za-z()+\-*/=.,{}\[\]|])*/g,
+    (match) => {
+      const m = match.trim()
+      if (!m || !BARE_LATEX_CMD_REGEX.test(m)) return match
+      const lead = match.slice(0, match.indexOf(m))
+      const trail = match.slice(match.indexOf(m) + m.length)
+      return `${lead}$${m}$${trail}`
+    }
+  )
+}
+
+const ESCAPED_CRLF_REGEX = /\\+r\\+n/g
+const ESCAPED_LF_REGEX =
+  /\\+n(?!(?:abla|eq|e|otin|u|atural|eg|i|ewline|oindent|olimits|ormalsize|ot|parallel|leq|geq|subseteq|supseteq|less|gtr|mid|vdash|Vdash)\b)/g
+
+export function normalizeEscapedMarkdown(raw: string): string {
+  if (!raw) return ""
+  return raw
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .replace(ESCAPED_CRLF_REGEX, "\n")
+    .replace(ESCAPED_LF_REGEX, "\n")
+}
+
 export function normalizeMathDelimiters(raw: string): string {
   if (!raw) return ""
   const segments = raw.split(/(```[\s\S]*?```|`[^`\n]+`)/g)
   return segments
     .map((segment, idx) => {
       if (idx % 2 === 1) return segment
-      return segment
+      const delimited = segment
         .replace(/\\\[([\s\S]+?)\\\]/g, (_m, inner) => `$$${inner}$$`)
         .replace(/\\\((.+?)\\\)/g, (_m, inner) => `$${inner}$`)
+      return wrapBareLatex(delimited)
     })
     .join("")
 }
@@ -204,7 +249,8 @@ export function TheoryMarkdownView({
   onOpenPdfSlides,
 }: TheoryMarkdownViewProps) {
   const renderedBlocks = React.useMemo(() => {
-    const normalizedContent = normalizeMathDelimiters((content || "").replace(/\r\n/g, "\n"))
+    const unescaped = normalizeEscapedMarkdown(content || "")
+    const normalizedContent = normalizeMathDelimiters(unescaped)
     const lines = normalizedContent.split("\n")
     const blocks: React.ReactNode[] = []
     let i = 0
@@ -398,7 +444,7 @@ export function TheoryMarkdownView({
         blocks.push(
           <blockquote
             key={`bq-${i}`}
-            className="my-4 rounded-xl border-l-3 border-[#4F46E5] bg-[#EEF2FF]/65 px-4 py-3 text-[13.5px] leading-7 text-[#1E293B] dark:border-[#7aa2f7] dark:bg-[#7aa2f7]/10 dark:text-slate-200"
+            className="my-4 rounded-xl border-l-3 border-[#4F46E5] bg-[#EEF2FF]/65 px-4 py-3 text-[13.5px] font-normal leading-7 text-[#1E293B] dark:border-[#7aa2f7] dark:bg-[#7aa2f7]/10 dark:text-slate-200"
           >
             {quoteLines.map((ql, qIdx) => (
               <p key={qIdx} className={qIdx > 0 ? "mt-1.5" : ""}>
@@ -425,7 +471,7 @@ export function TheoryMarkdownView({
               <li
                 key={liIdx}
                 style={{ paddingLeft: `${item.indent * 18}px` }}
-                className="flex items-start gap-2.5 text-[14px] leading-7 text-[#374151] dark:text-slate-300"
+                className="flex items-start gap-2.5 text-[14px] font-normal leading-7 text-[#374151] dark:text-slate-300"
               >
                 <span
                   className={`mt-2.5 shrink-0 rounded-full ${
@@ -463,7 +509,7 @@ export function TheoryMarkdownView({
               <li
                 key={liIdx}
                 style={{ paddingLeft: `${item.indent * 18}px` }}
-                className="flex items-start gap-2.5 text-[14px] leading-7 text-[#374151] dark:text-slate-300"
+                className="flex items-start gap-2.5 text-[14px] font-normal leading-7 text-[#374151] dark:text-slate-300"
               >
                 <span className="mt-1 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md border border-[#C7D2FE] bg-[#EEF2FF] px-1.5 font-mono text-[10.5px] font-bold text-[#4F46E5] dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-300">
                   {item.num}
@@ -503,7 +549,7 @@ export function TheoryMarkdownView({
       blocks.push(
         <p
           key={`p-${i}`}
-          className="my-3 text-[14px] leading-7 text-[#374151] dark:text-slate-300"
+          className="my-3 text-[14px] font-normal leading-7 text-[#374151] dark:text-slate-300"
         >
           {renderInlineMarkdown(paraLines.join(" "), onOpenPdfSlides, `p-${i}`)}
         </p>
@@ -513,5 +559,5 @@ export function TheoryMarkdownView({
     return blocks
   }, [content, onOpenPdfSlides])
 
-  return <div className="theory-markdown">{renderedBlocks}</div>
+  return <div className="theory-markdown font-normal">{renderedBlocks}</div>
 }

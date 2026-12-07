@@ -18,6 +18,7 @@ import {
 } from "lucide-react"
 import { buildWorkspaceUrl } from "@/lib/workspaceUrl"
 import type { NodeTaskStreamStage } from "@/services"
+import { formatNodeDifficultyBadge } from "./ragTypes"
 
 export interface InspectorPrerequisite {
   id: string
@@ -96,13 +97,24 @@ export function NodeInspectorPanel({
   const hasUpdateAvailable =
     node.groundingStatus === "update_available" && !isLocked && hasGeneratedContent
 
+  const taskTypeBadgeClass = (taskType?: string) => {
+    const t = String(taskType || "").toLowerCase()
+    if (t === "quiz") {
+      return "bg-violet-500/12 text-violet-700 dark:bg-violet-400/15 dark:text-violet-300"
+    }
+    if (t === "coding") {
+      return "bg-emerald-500/12 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300"
+    }
+    return "bg-sky-500/12 text-[#1D6FA5] dark:bg-[#7aa2f7]/15 dark:text-[#7dcfff]"
+  }
+
   return (
     <div className="flex flex-1 min-h-0 flex-col overflow-hidden bg-[#F8FBFE] dark:bg-transparent">
-      <div className="flex shrink-0 items-center justify-between border-b border-[#C5DCEF] dark:border-[#292e42] bg-[#F5FAFE]/90 dark:bg-[#16161e]/80 px-3.5 py-2.5">
+      <div className="flex shrink-0 items-center justify-between border-b border-[#C5DCEF]/80 dark:border-[#292e42]/80 bg-[#F5FAFE]/90 dark:bg-[#16161e]/80 px-3 py-1.5">
         <button
           type="button"
           onClick={onClose}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold text-[#1D6FA5] hover:bg-[#D8EEFA] dark:text-[#7aa2f7] dark:hover:bg-[#24283b] transition-colors"
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-semibold text-[#1D6FA5] hover:bg-[#D8EEFA] dark:text-[#7aa2f7] dark:hover:bg-[#24283b] transition-colors"
         >
           <ArrowLeft className="size-3.5" />
           <span>Overview</span>
@@ -111,17 +123,17 @@ export function NodeInspectorPanel({
           type="button"
           onClick={onClose}
           aria-label="Close Inspector"
-          className="flex size-7 cursor-pointer items-center justify-center rounded-md border border-[#C5DCEF] bg-[#FFFFFF] text-[#4B6B88] hover:text-[#0F2942] dark:border-[#292e42] dark:bg-[#16161e] dark:text-[#565f89] dark:hover:text-[#c0caf5] transition-colors"
+          className="flex size-6 cursor-pointer items-center justify-center rounded-md border border-[#C5DCEF]/80 bg-[#FFFFFF] text-[#4B6B88] hover:text-[#0F2942] dark:border-[#292e42] dark:bg-[#16161e] dark:text-slate-400 dark:hover:text-[#c0caf5] transition-colors"
         >
           <X className="size-3.5" />
         </button>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3.5 space-y-4 custom-description-scrollbar">
+      <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-3.5 custom-description-scrollbar">
         <div className="space-y-2.5">
-          <div className="flex items-start gap-3">
+          <div className="flex items-start gap-2.5">
             <div
-              className={`flex size-10 shrink-0 items-center justify-center rounded-xl border-2 font-mono text-xs font-extrabold ${
+              className={`flex size-9 shrink-0 items-center justify-center rounded-xl border-2 font-mono text-xs font-extrabold ${
                 isCompleted
                   ? "border-[#15803D] bg-[#DCFCE7] text-[#15803D] dark:border-emerald-500/50 dark:bg-emerald-500/15 dark:text-emerald-400"
                   : !isLocked
@@ -130,9 +142,9 @@ export function NodeInspectorPanel({
               }`}
             >
               {isCompleted ? (
-                <Check className="size-4.5 stroke-[2.75]" />
+                <Check className="size-4 stroke-[2.75]" />
               ) : isLocked ? (
-                <Lock className="size-4" />
+                <Lock className="size-3.5" />
               ) : (
                 node.shortCode || "01"
               )}
@@ -142,7 +154,7 @@ export function NodeInspectorPanel({
               <h3 className="text-sm font-bold leading-snug text-[#0F2942] dark:text-white">
                 {node.label}
               </h3>
-              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              <div className="mt-1 flex flex-wrap items-center gap-1.5">
                 <span
                   className={`inline-flex items-center rounded-full px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${
                     isCompleted
@@ -156,7 +168,7 @@ export function NodeInspectorPanel({
                 </span>
                 {(node.target_complexity || node.complexity) && (
                   <span className="rounded-md border border-[#C5DCEF] bg-[#FFFFFF] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#1D6FA5] dark:border-[#292e42] dark:bg-[#16161e] dark:text-[#7dcfff]">
-                    {node.target_complexity || node.complexity}
+                    {formatNodeDifficultyBadge(node.target_complexity || node.complexity)}
                   </span>
                 )}
               </div>
@@ -164,7 +176,7 @@ export function NodeInspectorPanel({
           </div>
 
           {node.description && (
-            <p className="text-xs leading-relaxed text-[#4B6B88] dark:text-[#a9b1d6]">
+            <p className="text-xs leading-relaxed text-[#4B6B88] dark:text-slate-400">
               {node.description}
             </p>
           )}
@@ -175,10 +187,10 @@ export function NodeInspectorPanel({
                 <span
                   key={fileName}
                   title={fileName}
-                  className="inline-flex max-w-full items-center gap-1 rounded-md border border-[#7aa2f7]/35 bg-[#7aa2f7]/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#1d4ed8] dark:text-[#7aa2f7]"
+                  className="inline-flex items-center gap-1 rounded-md border border-[#7aa2f7]/30 bg-[#7aa2f7]/10 px-2 py-0.5 text-xs font-medium text-[#1d4ed8] dark:text-[#7aa2f7]"
                 >
-                  <FileText className="size-2.5 shrink-0" />
-                  <span className="truncate">{fileName}</span>
+                  <FileText className="size-3 shrink-0 opacity-80" />
+                  <span className="truncate max-w-[220px]">{fileName}</span>
                 </span>
               ))}
             </div>
@@ -248,51 +260,40 @@ export function NodeInspectorPanel({
           </div>
         )}
 
-        <div className="rounded-xl border border-[#C5DCEF] bg-[#FFFFFF] dark:border-[#292e42] dark:bg-[#16161e]/70 p-3 space-y-2">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#4B6B88] dark:text-[#787c99]">
-            <GitBranch className="size-3.5 text-[#1D6FA5] dark:text-[#7aa2f7]" />
-            <span>Prerequisites</span>
-          </div>
+        <div className="rounded-lg bg-[#F1F5F9]/80 dark:bg-[#16161e]/55 px-2.5 py-2">
           {prerequisiteNodes.length > 0 ? (
-            <div className="flex flex-wrap gap-1.5">
-              {prerequisiteNodes.map((prereq) => (
-                <button
-                  key={prereq.id}
-                  type="button"
-                  onClick={() => onSelectNode(prereq.id)}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#C5DCEF] bg-[#F5FAFE] px-2.5 py-1 font-mono text-[10.5px] font-semibold text-[#0F4C75] hover:border-[#1D6FA5] hover:bg-[#D8EEFA] dark:border-[#3b4261] dark:bg-[#1a1b26] dark:text-[#7aa2f7] dark:hover:border-[#7aa2f7] dark:hover:bg-[#24283b] transition-colors"
-                >
-                  {prereq.shortCode && (
-                    <span className="opacity-70">{prereq.shortCode}</span>
-                  )}
-                  <span className="truncate max-w-[180px]">{prereq.label}</span>
-                </button>
-              ))}
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#475569] dark:text-slate-400">
+                <GitBranch className="size-3.5 shrink-0 text-[#1D6FA5] dark:text-[#7aa2f7]" />
+                <span>Prerequisites:</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {prerequisiteNodes.map((prereq) => (
+                  <button
+                    key={prereq.id}
+                    type="button"
+                    onClick={() => onSelectNode(prereq.id)}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#C5DCEF]/90 bg-[#FFFFFF] px-2 py-0.5 font-mono text-[10.5px] font-medium text-[#0F4C75] hover:border-[#1D6FA5] hover:bg-[#D8EEFA] dark:border-[#3b4261]/80 dark:bg-[#1a1b26] dark:text-[#7aa2f7] dark:hover:border-[#7aa2f7] dark:hover:bg-[#24283b] transition-colors"
+                  >
+                    {prereq.shortCode && (
+                      <span className="opacity-70">{prereq.shortCode}</span>
+                    )}
+                    <span className="truncate max-w-[180px]">{prereq.label}</span>
+                  </button>
+                ))}
+              </div>
             </div>
           ) : (
-            <span className="block font-mono text-[11px] font-medium text-[#15803D] dark:text-emerald-400">
-              None (Foundation Topic)
-            </span>
+            <div className="flex items-center gap-1.5 text-[11px]">
+              <GitBranch className="size-3.5 shrink-0 text-[#64748B] dark:text-slate-500" />
+              <span className="font-medium text-[#475569] dark:text-slate-400">
+                Prerequisites:
+              </span>
+              <span className="text-[#64748B] dark:text-slate-400">
+                None · Foundation topic
+              </span>
+            </div>
           )}
-        </div>
-
-        <div className="rounded-xl border border-[#C5DCEF] bg-[#FFFFFF] dark:border-[#292e42] dark:bg-[#16161e]/70 p-3 space-y-2">
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="font-semibold text-[#4B6B88] dark:text-[#a9b1d6]">
-              {totalTasks > 0 ? `${completedTasks}/${totalTasks} Tasks` : isPrefetching ? "Preparing..." : "Ready"}
-            </span>
-            <span className="font-mono font-bold text-[#1D6FA5] dark:text-[#7aa2f7] tabular-nums">
-              {progress}%
-            </span>
-          </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E3F0FA] dark:bg-[#24283b]">
-            <div
-              className={`h-full rounded-full transition-all duration-300 ${
-                isCompleted ? "bg-emerald-500" : "bg-[#1D6FA5] dark:bg-[#7aa2f7]"
-              }`}
-              style={{ width: `${progress}%` }}
-            />
-          </div>
         </div>
 
         {isGenerating ? (
@@ -380,7 +381,7 @@ export function NodeInspectorPanel({
             </div>
           </div>
         ) : isLocked ? (
-          <div className="rounded-xl border border-[#C5DCEF] dark:border-[#292e42] bg-[#FFFFFF] dark:bg-[#16161e]/60 p-3.5 text-xs text-[#4B6B88] dark:text-[#787c99] space-y-1.5">
+          <div className="rounded-xl border border-[#C5DCEF] dark:border-[#292e42] bg-[#FFFFFF] dark:bg-[#16161e]/60 p-3.5 text-xs text-[#4B6B88] dark:text-slate-400 space-y-1.5">
             <div className="flex items-center gap-1.5 font-semibold text-[#0F2942] dark:text-[#c0caf5]">
               <Lock className="size-3.5 text-[#6B8DAA] dark:text-[#565f89]" />
               <span>Node Locked</span>
@@ -400,71 +401,95 @@ export function NodeInspectorPanel({
             <Loader2 className="size-4 shrink-0 animate-spin" />
             <span>Preparing lesson tasks in background...</span>
           </div>
-        ) : tasks.length > 0 ? (
-          <div className="space-y-2">
-            <span className="block font-mono text-[10px] font-bold uppercase tracking-wider text-[#4B6B88] dark:text-[#565f89]">
-              Tasks ({completedTasks}/{tasks.length})
-            </span>
-            {tasks.map((task: any, idx: number) => {
-              const taskLocked = task.status === "locked"
-              const taskDone = task.status === "completed"
-              const taskHref = buildWorkspaceUrl(node.id, task)
-              const rowClass = `flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 transition-colors ${
-                taskLocked
-                  ? "border-[#C5DCEF]/70 bg-[#F1F5F9]/70 opacity-65 dark:border-[#292e42] dark:bg-[#16161e]/40 cursor-not-allowed"
-                  : "border-[#C5DCEF] bg-[#FFFFFF] hover:border-[#1D6FA5] hover:bg-[#F5FAFE] dark:border-[#292e42] dark:bg-[#16161e]/80 dark:hover:border-[#7aa2f7]/60 dark:hover:bg-[#24283b] cursor-pointer"
-              }`
+        ) : (
+          <div className="space-y-2.5">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#4B6B88] dark:text-slate-400">
+                  Tasks
+                </span>
+                <span className="font-mono text-[11px] font-semibold text-[#1D6FA5] dark:text-[#7aa2f7] tabular-nums">
+                  {totalTasks > 0 ? `${completedTasks}/${totalTasks} · ${progress}%` : "Ready"}
+                </span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E3F0FA] dark:bg-[#24283b]">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    isCompleted ? "bg-emerald-500" : "bg-[#1D6FA5] dark:bg-[#7aa2f7]"
+                  }`}
+                  style={{ width: `${progress}%` }}
+                />
+              </div>
+            </div>
 
-              const inner = (
-                <>
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <span
-                      className={`flex size-6 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-bold ${
-                        taskDone
-                          ? "bg-emerald-500 text-white dark:text-[#0b0d14]"
-                          : !taskLocked
-                          ? "bg-[#1D6FA5] text-white dark:bg-[#7aa2f7] dark:text-[#16161e]"
-                          : "border border-[#C5DCEF] bg-[#FFFFFF] text-[#6B8DAA] dark:border-[#3b4261] dark:bg-[#1a1b26] dark:text-[#565f89]"
-                      }`}
-                    >
-                      {taskDone ? (
-                        <Check className="size-3.5 stroke-[3]" />
-                      ) : taskLocked ? (
-                        <Lock className="size-3" />
-                      ) : (
-                        idx + 1
-                      )}
-                    </span>
-                    <div className="min-w-0">
-                      <div className="truncate text-xs font-bold text-[#0F2942] dark:text-[#c0caf5]">
-                        {task.title}
+            {tasks.length > 0 && (
+              <div className="space-y-2">
+                {tasks.map((task: any, idx: number) => {
+                  const taskLocked = task.status === "locked"
+                  const taskDone = task.status === "completed"
+                  const taskHref = buildWorkspaceUrl(node.id, task)
+                  const rowClass = `group flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 transition-colors ${
+                    taskLocked
+                      ? "border-[#C5DCEF]/70 bg-[#F1F5F9]/70 opacity-65 dark:border-[#292e42] dark:bg-[#16161e]/40 cursor-not-allowed"
+                      : "border-[#C5DCEF] bg-[#FFFFFF] hover:border-[#1D6FA5] hover:bg-[#F5FAFE] dark:border-[#292e42] dark:bg-[#16161e]/80 dark:hover:border-[#7aa2f7]/60 dark:hover:bg-[#24283b] cursor-pointer"
+                  }`
+
+                  const inner = (
+                    <>
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <span
+                          className={`flex size-6 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-bold ${
+                            taskDone
+                              ? "bg-emerald-500 text-white dark:text-[#0b0d14]"
+                              : !taskLocked
+                              ? "bg-[#1D6FA5] text-white dark:bg-[#7aa2f7] dark:text-[#16161e]"
+                              : "border border-[#C5DCEF] bg-[#FFFFFF] text-[#6B8DAA] dark:border-[#3b4261] dark:bg-[#1a1b26] dark:text-[#565f89]"
+                          }`}
+                        >
+                          {taskDone ? (
+                            <Check className="size-3.5 stroke-[3]" />
+                          ) : taskLocked ? (
+                            <Lock className="size-3" />
+                          ) : (
+                            idx + 1
+                          )}
+                        </span>
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="truncate text-xs font-semibold leading-snug text-[#0F2942] dark:text-[#c0caf5]">
+                            {task.title}
+                          </div>
+                          <span
+                            className={`inline-flex items-center rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider ${taskTypeBadgeClass(
+                              task.type
+                            )}`}
+                          >
+                            {task.type}
+                          </span>
+                        </div>
                       </div>
-                      <span className="font-mono text-[10px] uppercase text-[#1D6FA5] dark:text-[#7dcfff]">
-                        {task.type}
-                      </span>
-                    </div>
-                  </div>
-                  {!taskLocked && (
-                    <ArrowRight className="size-3.5 shrink-0 text-[#6B8DAA] dark:text-[#565f89]" />
-                  )}
-                </>
-              )
+                      {!taskLocked && (
+                        <ArrowRight className="size-3.5 shrink-0 text-[#6B8DAA] group-hover:translate-x-0.5 group-hover:text-[#1D6FA5] dark:text-slate-500 dark:group-hover:text-[#7aa2f7] transition-all" />
+                      )}
+                    </>
+                  )
 
-              return taskLocked ? (
-                <div key={task.id} className={rowClass}>
-                  {inner}
-                </div>
-              ) : (
-                <Link key={task.id} href={taskHref} className={rowClass}>
-                  {inner}
-                </Link>
-              )
-            })}
+                  return taskLocked ? (
+                    <div key={task.id} className={rowClass}>
+                      {inner}
+                    </div>
+                  ) : (
+                    <Link key={task.id} href={taskHref} className={rowClass}>
+                      {inner}
+                    </Link>
+                  )
+                })}
+              </div>
+            )}
           </div>
-        ) : null}
+        )}
       </div>
 
-      <div className="shrink-0 p-3.5 border-t border-[#D1D8E3] bg-[#F8FAFC] dark:border-[#292e42] dark:bg-[#16161e]/90">
+      <div className="shrink-0 p-3 border-t border-[#D1D8E3]/80 bg-[#F8FAFC] dark:border-[#292e42]/80 dark:bg-[#16161e]/95">
         {isLocked ? (
           <button
             type="button"

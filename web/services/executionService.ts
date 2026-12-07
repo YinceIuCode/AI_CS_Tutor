@@ -1,6 +1,8 @@
 import { ApiError, apiClient } from "./apiClient"
 import { simulateRunCode, simulateSubmitCode } from "@/mocks/mockExecution"
 
+export type JudgeVerdict = "AC" | "WA" | "TLE" | "MLE" | "CE" | "RE"
+
 export interface TestCaseResult {
   id: number
   label: string
@@ -8,6 +10,7 @@ export interface TestCaseResult {
   input: string
   expected: string
   actual: string
+  hidden?: boolean
   error?: string
 }
 
@@ -32,6 +35,7 @@ export interface FaultyLineInfo {
 export interface ExecutionResult {
   action: "run" | "submit"
   status: "success" | "failed"
+  verdict?: JudgeVerdict
   errorType?:
     | "Compilation Error"
     | "Runtime Error"
@@ -48,7 +52,10 @@ export interface ExecutionResult {
   passedCount: number
   totalCount: number
   stdout?: string
+  stderr?: string
   complexity?: ComplexityAnalysis
+  submissionId?: string | null
+  recorded?: boolean
 }
 
 function isNetworkError(err: unknown): boolean {
@@ -85,22 +92,67 @@ function buildErrorResult(action: "run" | "submit", err: unknown): ExecutionResu
   }
 }
 
+function normalizeVerdict(data: any): JudgeVerdict | undefined {
+  const raw = typeof data?.verdict === "string" ? data.verdict.trim().toUpperCase() : ""
+  if (raw === "AC" || raw === "WA" || raw === "TLE" || raw === "MLE" || raw === "CE" || raw === "RE") {
+    return raw
+  }
+  if (data?.status === "success") return "AC"
+  const errorType = String(data?.errorType || "")
+  if (errorType === "Compilation Error") return "CE"
+  if (errorType === "Wrong Answer") return "WA"
+  if (errorType === "Time Limit Exceeded") return "TLE"
+  if (errorType === "Memory Limit Exceeded") return "MLE"
+  if (errorType === "Runtime Error") return "RE"
+  return undefined
+}
+
+function normalizeTestCase(tc: any, idx: number): TestCaseResult {
+  const hidden = Boolean(tc?.hidden)
+  return {
+    id: typeof tc?.id === "number" ? tc.id : idx + 1,
+    label: String(tc?.label || (hidden ? `Hidden Test #${idx + 1}` : `Test Case #${idx + 1}`)),
+    passed: Boolean(tc?.passed),
+    input: hidden ? "" : String(tc?.input ?? ""),
+    expected: hidden ? "" : String(tc?.expected ?? tc?.expectedOutput ?? ""),
+    actual: hidden ? "" : String(tc?.actual ?? tc?.actualOutput ?? ""),
+    ...(hidden ? { hidden: true } : {}),
+    ...(tc?.error ? { error: String(tc.error) } : {}),
+  }
+}
+
 function mapBackendResponse(action: "run" | "submit", data: any): ExecutionResult {
+  const verdict = normalizeVerdict(data)
+  const status: "success" | "failed" =
+    verdict === "AC" || data?.status === "success" ? "success" : "failed"
+  const rawCases = Array.isArray(data?.testCases) ? data.testCases : []
+  const testCases = rawCases.map(normalizeTestCase)
+  const stderr =
+    typeof data?.stderr === "string" && data.stderr.trim()
+      ? data.stderr
+      : verdict === "CE" || verdict === "RE" || data?.errorType === "Compilation Error"
+      ? String(data?.errorMessage || "")
+      : ""
+
   return {
     action,
-    status: data.status || "failed",
-    metrics: data.metrics || { runtimeMs: 0, memoryMb: "0 MB" },
-    passedCount: data.passedCount ?? 0,
-    totalCount: data.totalCount ?? 0,
-    testCases: data.testCases || [],
-    stdout: data.stdout || "",
-    errorType: data.errorType,
-    errorTitle: data.errorTitle,
-    errorMessage: data.errorMessage,
-    errorAction: data.errorAction,
-    failedTestLabel: data.failedTestLabel,
-    faultyLine: data.faultyLine,
-    ...(data.complexity ? { complexity: data.complexity } : {}),
+    status,
+    ...(verdict ? { verdict } : {}),
+    metrics: data?.metrics || { runtimeMs: 0, memoryMb: "0 MB" },
+    passedCount: data?.passedCount ?? testCases.filter((tc: TestCaseResult) => tc.passed).length,
+    totalCount: data?.totalCount ?? testCases.length,
+    testCases,
+    stdout: String(data?.stdout || ""),
+    ...(stderr ? { stderr } : {}),
+    errorType: data?.errorType,
+    errorTitle: data?.errorTitle,
+    errorMessage: data?.errorMessage,
+    errorAction: data?.errorAction,
+    failedTestLabel: data?.failedTestLabel,
+    faultyLine: data?.faultyLine,
+    ...(data?.complexity ? { complexity: data.complexity } : {}),
+    ...(data?.submissionId !== undefined ? { submissionId: data.submissionId } : {}),
+    ...(typeof data?.recorded === "boolean" ? { recorded: data.recorded } : {}),
   }
 }
 
@@ -111,7 +163,7 @@ export async function runCode(
   taskDetail?: any
 ): Promise<ExecutionResult> {
   try {
-    const data = await apiClient.post<any>("/api/code/run", { taskId, code, language })
+    const data = await apiClient.post<any>("/exercise/runs", { taskId, code, language })
     if (data) {
       return mapBackendResponse("run", data)
     }
@@ -131,7 +183,7 @@ export async function submitCode(
   taskDetail?: any
 ): Promise<ExecutionResult> {
   try {
-    const data = await apiClient.post<any>("/api/code/submit", { taskId, code, language })
+    const data = await apiClient.post<any>("/exercise/submissions", { taskId, code, language })
     if (data) {
       return mapBackendResponse("submit", data)
     }

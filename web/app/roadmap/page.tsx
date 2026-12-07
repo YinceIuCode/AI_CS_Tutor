@@ -3,9 +3,9 @@
 import * as React from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams, usePathname } from "next/navigation"
+import { useQueryClient } from "@tanstack/react-query"
 import {
   ArrowRight,
-  BarChart2,
   CheckCircle2,
   Clock,
   CloudUpload,
@@ -14,6 +14,7 @@ import {
   Loader2,
   Lock,
   Plus,
+  RefreshCw,
   RotateCcw,
   Sparkles,
   Terminal,
@@ -23,7 +24,8 @@ import {
 import RoadmapCanvas from "@/components/roadmap/RoadmapCanvas"
 import { NodeInspectorPanel } from "@/components/roadmap/NodeInspectorPanel"
 import { CourseGroupSwitcher } from "@/components/roadmap/CourseGroupSwitcher"
-import { FileProgressBar, RagGroupsSidebar } from "@/components/roadmap/RagGroupsSidebar"
+import { FileProgressBar } from "@/components/roadmap/RagGroupsSidebar"
+import { RagSourcesModal } from "@/components/roadmap/RagSourcesModal"
 import {
   MAX_COURSE_GROUPS,
   buildTemplateRoadmapForCourse,
@@ -115,6 +117,7 @@ function getPipelineDisplay(
 
 function RoadmapContent() {
   const router = useRouter()
+  const queryClient = useQueryClient()
   const searchParams = useSearchParams()
   const pathname = usePathname()
   const { currentUser, isAuthenticated, isInitializing } = useAuth()
@@ -174,13 +177,13 @@ function RoadmapContent() {
   const [updatedNodesByGroup, setUpdatedNodesByGroup] = React.useState<Record<string, string[]>>({})
   const [selectedNodeId, setSelectedNodeId] = React.useState<string | null>(null)
   const [selectedResumeNodeId, setSelectedResumeNodeId] = React.useState<string | null>(null)
-  const [rightSidebarTab, setRightSidebarTab] = React.useState<"progress" | "rag">(() => {
-    const cachedActiveId = initialCache?.activeGroupId || initialCache?.groups?.[0]?.id || null
-    const hasCachedNodes = Boolean(
-      cachedActiveId && initialCache?.roadmapByGroupId?.[cachedActiveId]?.nodes?.length
-    )
-    return hasCachedNodes ? "progress" : "rag"
-  })
+  const [isRagSourcesModalOpen, setIsRagSourcesModalOpen] = React.useState(false)
+  const [uploadProgress, setUploadProgress] = React.useState<{
+    completed: number
+    total: number
+    currentFile?: string
+  } | null>(null)
+  const isUploadingBatch = uploadProgress !== null
   const [nodeFilter, setNodeFilter] = React.useState<"in_progress" | "completed" | "all">(
     () => urlFilter || "all"
   )
@@ -218,7 +221,6 @@ function RoadmapContent() {
       setActiveGroupId((prev) =>
         prev && cached.groups.some((g) => g.id === prev) ? prev : cachedActiveId
       )
-      setRightSidebarTab(hasCachedActiveNodes ? "progress" : "rag")
       setIsLoadingGroups(false)
       setIsLoadingRoadmap(Boolean(cachedActiveId && isUuid(cachedActiveId) && !hasCachedActiveNodes))
     } else {
@@ -284,11 +286,6 @@ function RoadmapContent() {
             !(activeGroupObj?.roadmap?.nodes?.length)
         )
         setIsLoadingRoadmap(activeNeedsRoadmapFetch)
-        if (activeGroupObj?.roadmap?.nodes?.length) {
-          setRightSidebarTab("progress")
-        } else if (!activeNeedsRoadmapFetch) {
-          setRightSidebarTab("rag")
-        }
         setIsLoadingGroups(false)
       })
       .catch(() => {
@@ -300,11 +297,9 @@ function RoadmapContent() {
             const samples = createSampleCourseGroups()
             setCourseGroups(samples)
             setActiveGroupId(samples[0].id)
-            setRightSidebarTab("progress")
           } else {
             setCourseGroups([])
             setActiveGroupId(null)
-            setRightSidebarTab("rag")
           }
         }
         setIsLoadingGroups(false)
@@ -433,9 +428,6 @@ function RoadmapContent() {
           )
         )
         setCachedRoadmap(userId, activeGroupId, nextRoadmap)
-        if (res.nodes.length > 0) {
-          setRightSidebarTab("progress")
-        }
         setIsLoadingRoadmap(false)
       })
       .catch(() => {
@@ -534,6 +526,11 @@ function RoadmapContent() {
       )
     }, 1550)
   }, [])
+
+  const [batchSyncProgress, setBatchSyncProgress] = React.useState<{
+    done: number
+    total: number
+  } | null>(null)
 
   const handleRefreshNodeWithNewDoc = React.useCallback(
     async (nodeId: string) => {
@@ -634,10 +631,93 @@ function RoadmapContent() {
         groundingStatus,
         matchedGroupCount: groundingStatus === "grounded" ? Math.max(1, matchedLectureFiles.length) : 0,
         matchedFileCount: matchedLectureFiles.length,
-        onRefreshNode: handleRefreshNodeWithNewDoc,
       }
     })
-  }, [roadmapData, activeGroup, updatedNodesByGroup, handleRefreshNodeWithNewDoc])
+  }, [roadmapData, activeGroup, updatedNodesByGroup])
+
+  const outdatedNodes = React.useMemo(
+    () =>
+      groundedNodes.filter((n: any) => {
+        const totalTasks = Array.isArray(n.tasks) ? n.tasks.length : (n.totalTasks ?? 0)
+        const hasGenerated = totalTasks > 0 || Boolean(n.hasGeneratedTasks)
+        return (
+          n.groundingStatus === "update_available" &&
+          n.status !== "locked" &&
+          hasGenerated
+        )
+      }),
+    [groundedNodes]
+  )
+
+  const handleSyncAllOutdatedNodes = React.useCallback(async () => {
+    if (!activeGroupId || batchSyncProgress || outdatedNodes.length === 0) return
+    const targets = [...outdatedNodes]
+    const total = targets.length
+    let done = 0
+    const failedLabels: string[] = []
+
+    setBatchSyncProgress({ done: 0, total })
+
+    for (const target of targets) {
+      const nodeId = target.id
+      if (isUuid(activeGroupId)) {
+        setGeneratingNodeId(nodeId)
+        try {
+          const res = await generateNodeTasks(activeGroupId, nodeId, true)
+          setCourseGroups((prev) =>
+            prev.map((g) =>
+              g.id === activeGroupId && g.roadmap
+                ? {
+                    ...g,
+                    roadmap: {
+                      ...g.roadmap,
+                      nodes: g.roadmap.nodes.map((n: any) =>
+                        n.id === nodeId
+                          ? {
+                              ...n,
+                              tasks: res.tasks,
+                              totalTasks: res.tasks.length || 3,
+                              groundingStatus: res.groundingStatus,
+                              hasGeneratedTasks: true,
+                            }
+                          : n
+                      ),
+                    },
+                  }
+                : g
+            )
+          )
+          setUpdatedNodesByGroup((prev) => ({
+            ...prev,
+            [activeGroupId]: (prev[activeGroupId] || []).filter((id) => id !== nodeId),
+          }))
+        } catch {
+          failedLabels.push(target.label || nodeId)
+        } finally {
+          setGeneratingNodeId(null)
+        }
+      } else {
+        setUpdatedNodesByGroup((prev) => ({
+          ...prev,
+          [activeGroupId]: (prev[activeGroupId] || []).filter((id) => id !== nodeId),
+        }))
+      }
+      done += 1
+      setBatchSyncProgress({ done, total })
+    }
+
+    setBatchSyncProgress(null)
+    if (failedLabels.length === 0) {
+      showToastNotice(
+        `Synced updates for ${total} ${total === 1 ? "node" : "nodes"} with latest slides.`
+      )
+    } else {
+      const okCount = total - failedLabels.length
+      showToastNotice(
+        `Synced ${okCount}/${total} nodes. Failed: ${failedLabels.slice(0, 2).join(", ")}.`
+      )
+    }
+  }, [activeGroupId, batchSyncProgress, outdatedNodes, showToastNotice])
 
   const nodeOptions = React.useMemo(
     () =>
@@ -648,6 +728,15 @@ function RoadmapContent() {
       })),
     [roadmapData]
   )
+
+  const unsyncedDocsCount = React.useMemo(() => {
+    if (!activeGroup?.roadmap || nodeOptions.length === 0) return 0
+    return activeGroup.files.filter(
+      (f) =>
+        (f.status === "indexed" || f.status === "cached") &&
+        (!Array.isArray(f.pinnedNodeIds) || f.pinnedNodeIds.length === 0)
+    ).length
+  }, [activeGroup, nodeOptions.length])
 
   const difficultyCounts = React.useMemo(() => {
     const counts = {
@@ -823,7 +912,6 @@ function RoadmapContent() {
         setCourseGroups((prev) => [...prev, created])
         setActiveGroupId(created.id)
         setSelectedNodeId(null)
-        setRightSidebarTab("rag")
         showToastNotice(`Created course group "${created.name}".`)
       } catch (err: any) {
         setUploadError(err?.message || "Failed to create course group.")
@@ -905,6 +993,9 @@ function RoadmapContent() {
         })
       )
       setCachedRoadmap(currentUser?.id, activeGroup.id, nextRoadmap)
+      queryClient.invalidateQueries({ queryKey: ["documents"] })
+      queryClient.invalidateQueries({ queryKey: ["courseGroups"] })
+      queryClient.invalidateQueries({ queryKey: ["roadmap"] })
 
       if (res.updated_nodes && res.updated_nodes.length > 0) {
         setUpdatedNodesByGroup((prev) => ({
@@ -935,7 +1026,7 @@ function RoadmapContent() {
     } finally {
       setIsSyncingRoadmap(false)
     }
-  }, [activeGroup, isSyncingRoadmap, isGenerating, currentUser?.id])
+  }, [activeGroup, isSyncingRoadmap, isGenerating, currentUser?.id, queryClient])
 
   const handleGenerateFromActiveGroup = React.useCallback(async () => {
     if (!activeGroup || activeGroup.files.length === 0 || isGenerating) return
@@ -1042,6 +1133,8 @@ function RoadmapContent() {
       await new Promise((resolve) => window.setTimeout(resolve, 320))
       if (controller.signal.aborted) return
 
+      const latestGroups = await listGroups().catch(() => null)
+      const refreshedGroup = latestGroups?.find((g) => g.id === targetGroupId)
       loadedRoadmapsRef.current.add(targetGroupId)
       const nextRoadmap = {
         courseTitle: finalResult.courseTitle || courseName,
@@ -1049,12 +1142,20 @@ function RoadmapContent() {
       }
       setCourseGroups((prev) =>
         prev.map((g) =>
-          g.id === targetGroupId ? { ...g, roadmap: nextRoadmap } : g
+          g.id === targetGroupId
+            ? {
+                ...g,
+                files: refreshedGroup?.files || g.files,
+                roadmap: nextRoadmap,
+              }
+            : g
         )
       )
       setCachedRoadmap(currentUser?.id, targetGroupId, nextRoadmap)
+      queryClient.invalidateQueries({ queryKey: ["documents"] })
+      queryClient.invalidateQueries({ queryKey: ["courseGroups"] })
+      queryClient.invalidateQueries({ queryKey: ["roadmap"] })
       setSelectedNodeId(null)
-      setRightSidebarTab("progress")
       saveRoadmapState({
         roadmapFlowState: "ready",
         fileName: filesSnapshot[0]?.name || courseName,
@@ -1076,7 +1177,7 @@ function RoadmapContent() {
       }
       setIsGenerating(false)
     }
-  }, [activeGroup, currentUser?.id, isGenerating, saveRoadmapState, showToastNotice])
+  }, [activeGroup, currentUser?.id, isGenerating, saveRoadmapState, showToastNotice, queryClient])
 
   React.useEffect(() => {
     if (!generatingNodeId) return
@@ -1328,22 +1429,72 @@ function RoadmapContent() {
       }
 
       const uploadedDocs: RagFile[] = []
-      for (const file of files) {
-        try {
-          const role = explicitRole || inferRoleFromFileName(file.name)
-          const uploaded = await uploadGroupPdf(targetGroup.id, file, { role })
-          uploadedFileCacheRef.current.set(uploaded.id, file)
-          uploadedDocs.push(uploaded)
-          setCourseGroups((prev) =>
-            prev.map((g) =>
-              g.id === targetGroup!.id ? { ...g, files: [...g.files, uploaded] } : g
+      const total = files.length
+      const isBatch = total > 1
+      let completedCount = 0
+      let cacheHitCount = 0
+      const failedFiles: string[] = []
+
+      setUploadProgress({ completed: 0, total, currentFile: files[0]?.name })
+
+      try {
+        for (let i = 0; i < files.length; i += 1) {
+          const file = files[i]
+          setUploadProgress({ completed: completedCount, total, currentFile: file.name })
+          try {
+            const role = explicitRole || inferRoleFromFileName(file.name)
+            const uploaded = await uploadGroupPdf(targetGroup.id, file, { role })
+            uploadedFileCacheRef.current.set(uploaded.id, file)
+            uploadedDocs.push(uploaded)
+            setCourseGroups((prev) =>
+              prev.map((g) =>
+                g.id === targetGroup!.id ? { ...g, files: [...g.files, uploaded] } : g
+              )
             )
-          )
-          if (uploaded.status === "cached") {
-            showToastNotice(`Cache hit: "${uploaded.name}" (${uploaded.chunks} chunks).`)
+            if (uploaded.status === "cached") {
+              cacheHitCount += 1
+              if (!isBatch) {
+                showToastNotice(`Cache hit: "${uploaded.name}" (${uploaded.chunks} chunks).`)
+              }
+            }
+          } catch (err: any) {
+            failedFiles.push(file.name)
+            if (!isBatch) {
+              setUploadError(err?.message || `Failed to upload "${file.name}".`)
+            }
+          } finally {
+            completedCount += 1
+            setUploadProgress({
+              completed: completedCount,
+              total,
+              currentFile: files[i + 1]?.name,
+            })
           }
-        } catch (err: any) {
-          setUploadError(err?.message || `Failed to upload "${file.name}".`)
+        }
+      } finally {
+        setUploadProgress(null)
+      }
+
+      if (isBatch) {
+        const succeededCount = uploadedDocs.length
+        if (failedFiles.length > 0) {
+          const preview = failedFiles.slice(0, 2).join(", ")
+          setUploadError(
+            `Failed to upload ${failedFiles.length}/${total} file(s): ${preview}${
+              failedFiles.length > 2 ? "..." : ""
+            }`
+          )
+          showToastNotice(
+            `Loaded ${succeededCount}/${total} files (${failedFiles.length} failed)`
+          )
+        } else if (cacheHitCount > 0) {
+          showToastNotice(
+            `Loaded ${succeededCount}/${total} files (${cacheHitCount} instant cache ${
+              cacheHitCount === 1 ? "hit" : "hits"
+            })`
+          )
+        } else {
+          showToastNotice(`Loaded ${succeededCount}/${total} files`)
         }
       }
 
@@ -1706,7 +1857,6 @@ function RoadmapContent() {
     )
     setSelectedNodeId(null)
     setUpdatedNodesByGroup((prev) => ({ ...prev, [targetGroupId]: [] }))
-    setRightSidebarTab("rag")
   }
 
   const completionPercent = isGeneratedReady ? (roadmapData?.completionPercent ?? 0) : 0
@@ -1861,6 +2011,27 @@ function RoadmapContent() {
           </div>
 
           <div className="relative min-h-0 flex-1 overflow-hidden bg-[#EEF1F6] dark:bg-[#0E1320] select-none">
+            {isGeneratedReady && (outdatedNodes.length > 0 || batchSyncProgress !== null) && (
+              <div className="pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2">
+                <button
+                  type="button"
+                  disabled={batchSyncProgress !== null || isGenerating}
+                  onClick={handleSyncAllOutdatedNodes}
+                  className="pointer-events-auto inline-flex cursor-pointer items-center gap-2 rounded-full border border-[#bb9af7]/55 bg-[#FFFFFF]/95 px-3.5 py-1.5 font-mono text-xs font-semibold text-[#7c3aed] shadow-lg backdrop-blur-md transition-all hover:border-[#bb9af7] hover:bg-[#F5F3FF] disabled:cursor-not-allowed disabled:opacity-75 dark:bg-[#1a1b26]/95 dark:text-[#bb9af7] dark:hover:bg-[#24283b]"
+                  title="Refresh all nodes with new slides sequentially"
+                >
+                  <RefreshCw
+                    className={`size-3.5 shrink-0 ${batchSyncProgress ? "animate-spin" : ""}`}
+                  />
+                  <span>
+                    {batchSyncProgress
+                      ? `Syncing (${batchSyncProgress.done}/${batchSyncProgress.total})...`
+                      : `Sync Updates (${outdatedNodes.length})`}
+                  </span>
+                </button>
+              </div>
+            )}
+
             {isGeneratedReady && groundedNodes.length > 0 ? (
               <RoadmapCanvas
                 roadmapNodes={groundedNodes}
@@ -2041,8 +2212,8 @@ function RoadmapContent() {
                           : "border-[#D1D8E3] dark:border-[#292e42] bg-[#F8FAFC] dark:bg-[#1a1b26]"
                       }`}
                     >
-                      <div className="mb-3 flex items-center justify-between">
-                        <div>
+                      <div className="mb-3 flex items-start justify-between gap-2">
+                        <div className="min-w-0">
                           <h2 className="text-sm font-bold text-[#111827] dark:text-[#c0caf5]">
                             Course Documents ({activeGroup?.files.length || 0})
                           </h2>
@@ -2050,7 +2221,47 @@ function RoadmapContent() {
                             Click role badge to switch between Syllabus and Lecture before generating.
                           </p>
                         </div>
+                        {uploadProgress && (
+                          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#4F46E5]/30 bg-[#EEF2FF] px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-[#4F46E5] dark:border-[#7aa2f7]/35 dark:bg-[#7aa2f7]/15 dark:text-[#7aa2f7]">
+                            <Loader2 className="size-3 animate-spin shrink-0" />
+                            <span>
+                              Loading {uploadProgress.completed}/{uploadProgress.total} files...
+                            </span>
+                          </span>
+                        )}
                       </div>
+
+                      {uploadProgress && (
+                        <div className="mb-3 space-y-1.5 rounded-lg border border-[#4F46E5]/25 bg-[#EEF2FF]/60 px-3 py-2 dark:border-[#7aa2f7]/25 dark:bg-[#7aa2f7]/10">
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="min-w-0 truncate font-mono text-[#374151] dark:text-[#c0caf5]">
+                              {uploadProgress.currentFile
+                                ? `Uploading: ${uploadProgress.currentFile}`
+                                : `Loading ${uploadProgress.completed}/${uploadProgress.total} files...`}
+                            </span>
+                            <span className="shrink-0 font-mono text-[10.5px] font-bold text-[#4F46E5] dark:text-[#7aa2f7] tabular-nums">
+                              {Math.round(
+                                (uploadProgress.completed / Math.max(1, uploadProgress.total)) * 100
+                              )}
+                              %
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#CBD5E1]/70 dark:bg-[#24283b]">
+                            <div
+                              className="h-full rounded-full bg-[#4F46E5] dark:bg-[#7aa2f7] transition-all duration-300"
+                              style={{
+                                width: `${Math.max(
+                                  6,
+                                  Math.round(
+                                    (uploadProgress.completed / Math.max(1, uploadProgress.total)) *
+                                      100
+                                  )
+                                )}%`,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      )}
 
                       {(() => {
                         const stageIngestionEta = getIngestionEtaSummary(activeGroup?.files || [])
@@ -2212,8 +2423,9 @@ function RoadmapContent() {
                       <div className="mt-4 flex items-center justify-between gap-2">
                         <button
                           type="button"
+                          disabled={isUploadingBatch || isGenerating}
                           onClick={() => stageFileInputRef.current?.click()}
-                          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-[#D1D8E3] dark:border-[#3b4261] bg-[#FFFFFF] dark:bg-[#24283b] px-3 text-xs font-semibold text-[#111827] dark:text-[#c0caf5] hover:border-[#7aa2f7] transition-colors"
+                          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-[#D1D8E3] dark:border-[#3b4261] bg-[#FFFFFF] dark:bg-[#24283b] px-3 text-xs font-semibold text-[#111827] dark:text-[#c0caf5] hover:border-[#7aa2f7] transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           <Plus className="size-3.5" />
                           <span>Add more PDFs</span>
@@ -2221,11 +2433,18 @@ function RoadmapContent() {
 
                         <button
                           type="button"
-                          disabled={isGenerating}
+                          disabled={isGenerating || isUploadingBatch}
                           onClick={handleGenerateFromActiveGroup}
-                          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] dark:bg-[#7aa2f7] dark:hover:bg-[#89b4fa] px-4 text-xs font-bold text-white dark:text-[#16161e] shadow-sm transition-colors disabled:opacity-50"
+                          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] dark:bg-[#7aa2f7] dark:hover:bg-[#89b4fa] px-4 text-xs font-bold text-white dark:text-[#16161e] shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                          {isGenerating ? (
+                          {isUploadingBatch && uploadProgress ? (
+                            <>
+                              <Loader2 className="size-3.5 animate-spin" />
+                              <span>
+                                Loading {uploadProgress.completed}/{uploadProgress.total}...
+                              </span>
+                            </>
+                          ) : isGenerating ? (
                             <>
                               <Loader2 className="size-3.5 animate-spin" />
                               <span>Generating...</span>
@@ -2372,11 +2591,9 @@ function RoadmapContent() {
           <div className="shrink-0 border-b border-[#C5DCEF] bg-[#F5FAFE]/90 dark:border-[#292e42] dark:bg-[#16161e]/70 p-3.5 transition-colors">
             <div className="flex items-center justify-between gap-2.5">
               <div
-                onClick={() =>
-                  setRightSidebarTab((prev) => (prev === "rag" ? "progress" : "rag"))
-                }
+                onClick={() => setIsRagSourcesModalOpen(true)}
                 className="flex items-center gap-2.5 min-w-0 cursor-pointer group"
-                title="Toggle Learning Progress / RAG Sources"
+                title="Open Knowledge Sources"
               >
                 <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[#D8EEFA] text-[#0F4C75] border border-[#8EC5E8] dark:bg-[#7aa2f7]/15 dark:text-[#7aa2f7] dark:border-[#7aa2f7]/30">
                   <FileText className="size-4 text-[#1D6FA5] dark:text-[#7aa2f7]" />
@@ -2406,51 +2623,65 @@ function RoadmapContent() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setRightSidebarTab((prev) => (prev === "rag" ? "progress" : "rag"))
-                  }
-                  className={`size-7 rounded-md border flex items-center justify-center transition-colors cursor-pointer ${
-                    rightSidebarTab === "rag"
-                      ? "border-[#1D6FA5] bg-[#D8EEFA] text-[#0F4C75] dark:border-[#7aa2f7] dark:bg-[#7aa2f7]/20 dark:text-[#7aa2f7]"
-                      : "border-[#C5DCEF] bg-[#FFFFFF] text-[#4B6B88] hover:text-[#0F2942] dark:border-[#292e42] dark:bg-[#16161e] dark:text-[#565f89] dark:hover:text-[#c0caf5]"
-                  }`}
-                  title={rightSidebarTab === "rag" ? "Back to Learning Progress" : "Manage RAG Sources"}
-                >
-                  <CloudUpload className="size-3.5" />
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => setIsRagSourcesModalOpen(true)}
+                className="relative inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[#C5DCEF] bg-[#FFFFFF] px-2.5 font-mono text-[11px] font-semibold text-[#1D6FA5] hover:border-[#1D6FA5] hover:bg-[#E3F0FA] dark:border-[#292e42] dark:bg-[#1a1b26] dark:text-[#c0caf5] dark:hover:border-[#7aa2f7]/60 dark:hover:bg-[#24283b] transition-colors"
+                title="Manage Knowledge Sources"
+              >
+                {uploadProgress ? (
+                  <>
+                    <Loader2 className="size-3.5 animate-spin text-[#1D6FA5] dark:text-[#7aa2f7]" />
+                    <span>
+                      Loading {uploadProgress.completed}/{uploadProgress.total}...
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Database className="size-3.5 text-[#1D6FA5] dark:text-[#7aa2f7]" />
+                    <span>Sources ({activeGroup?.files.length || 0})</span>
+                  </>
+                )}
+                {(unsyncedDocsCount > 0 || isSyncingRoadmap) && (
+                  <span
+                    aria-hidden="true"
+                    className={`absolute -top-1 -right-1 size-2.5 rounded-full bg-[#bb9af7] ring-2 ring-[#F5FAFE] dark:ring-[#16161e] ${
+                      isSyncingRoadmap ? "animate-pulse" : ""
+                    }`}
+                  />
+                )}
+              </button>
             </div>
 
-            {!(isGeneratedReady && inspectedNode) && (
-              <div className="mt-3 grid grid-cols-2 rounded-lg border border-[#C5DCEF] bg-[#E3F0FA] dark:border-[#292e42] dark:bg-[#131622] p-1 gap-1">
-                <button
-                  type="button"
-                  onClick={() => setRightSidebarTab("progress")}
-                  className={`flex items-center justify-center gap-1.5 rounded-md border py-1.5 text-xs font-semibold transition-all cursor-pointer ${
-                    rightSidebarTab === "progress"
-                      ? "bg-[#FFFFFF] text-[#1D6FA5] border-[#8EC5E8] shadow-xs dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/30"
-                      : "border-transparent text-[#4B6B88] hover:text-[#0F2942] dark:text-[#787c99] dark:hover:text-[#c0caf5]"
-                  }`}
-                >
-                  <BarChart2 className="size-3.5" />
-                  <span>Learning Progress</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setRightSidebarTab("rag")}
-                  className={`flex items-center justify-center gap-1.5 rounded-md border py-1.5 text-xs font-semibold transition-all cursor-pointer ${
-                    rightSidebarTab === "rag"
-                      ? "bg-[#FFFFFF] text-[#6D28D9] border-[#C4B5FD] shadow-xs dark:bg-purple-500/15 dark:text-purple-300 dark:border-purple-500/30"
-                      : "border-transparent text-[#4B6B88] hover:text-[#0F2942] dark:text-[#787c99] dark:hover:text-[#c0caf5]"
-                  }`}
-                >
-                  <Database className="size-3.5" />
-                  <span>RAG Sources ({activeGroup?.files.length || 0})</span>
-                </button>
+            {(unsyncedDocsCount > 0 || isSyncingRoadmap) && (
+              <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-purple-500/30 bg-purple-500/10 px-2.5 py-1.5 text-[11px]">
+                <span className="truncate font-medium text-purple-800 dark:text-purple-200">
+                  {isSyncingRoadmap
+                    ? "Syncing with Roadmap..."
+                    : `${unsyncedDocsCount} unsynced ${unsyncedDocsCount === 1 ? "doc" : "docs"}`}
+                </span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={isSyncingRoadmap || isGenerating}
+                    onClick={handleSyncRoadmap}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-purple-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-purple-800 hover:bg-purple-500/30 disabled:opacity-50 dark:text-purple-100 transition-colors"
+                  >
+                    {isSyncingRoadmap ? (
+                      <Loader2 className="size-2.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="size-2.5" />
+                    )}
+                    <span>Sync</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsRagSourcesModalOpen(true)}
+                    className="cursor-pointer font-mono text-[10px] font-semibold text-[#1D6FA5] hover:underline dark:text-[#7aa2f7]"
+                  >
+                    Manage
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -2480,7 +2711,6 @@ function RoadmapContent() {
             />
           ) : (
             <>
-              {rightSidebarTab === "progress" && (
             <div className="flex flex-1 flex-col min-h-0 px-4 py-3.5 overflow-hidden bg-[#F8FBFE] dark:bg-transparent">
               <div className="shrink-0 mb-3.5 rounded-xl border border-[#C5DCEF] bg-[#FFFFFF] dark:border-[#292e42] dark:bg-[#141724] p-3.5">
                 <div className="flex items-center justify-between">
@@ -2638,26 +2868,6 @@ function RoadmapContent() {
                 )}
               </div>
             </div>
-          )}
-
-          {rightSidebarTab === "rag" && (
-            <RagGroupsSidebar
-              activeGroup={activeGroup}
-              nodeOptions={nodeOptions}
-              isProcessing={isGenerating}
-              isLoadingGroups={isLoadingGroups}
-              uploadError={uploadError}
-              onUploadFilesToActiveGroup={handleUploadFilesToActiveGroup}
-              onAddSampleCourses={handleAddSampleCourses}
-              onToggleFileRole={handleToggleFileRole}
-              onUpdateFilePins={handleUpdateFilePins}
-              onDeleteFile={handleDeleteFile}
-              onRetryFile={handleRetryFile}
-              retryingFileIds={retryingFileIds}
-              onSyncRoadmap={handleSyncRoadmap}
-              isSyncingRoadmap={isSyncingRoadmap}
-            />
-          )}
 
           <div className="shrink-0 p-3.5 border-t border-[#D1D8E3] bg-[#F8FAFC] dark:border-[#292e42] dark:bg-[#16161e]/90">
             {isGeneratedReady && targetResumeNode ? (
@@ -2699,6 +2909,27 @@ function RoadmapContent() {
           e.target.value = ""
         }}
         className="hidden"
+      />
+
+      <RagSourcesModal
+        open={isRagSourcesModalOpen}
+        onClose={() => setIsRagSourcesModalOpen(false)}
+        activeGroup={activeGroup}
+        activeGroupChunks={activeGroupChunks}
+        nodeOptions={nodeOptions}
+        isProcessing={isGenerating || isUploadingBatch}
+        uploadProgress={uploadProgress}
+        isLoadingGroups={isLoadingGroups}
+        uploadError={uploadError}
+        onUploadFilesToActiveGroup={handleUploadFilesToActiveGroup}
+        onAddSampleCourses={handleAddSampleCourses}
+        onToggleFileRole={handleToggleFileRole}
+        onUpdateFilePins={handleUpdateFilePins}
+        onDeleteFile={handleDeleteFile}
+        onRetryFile={handleRetryFile}
+        retryingFileIds={retryingFileIds}
+        onSyncRoadmap={handleSyncRoadmap}
+        isSyncingRoadmap={isSyncingRoadmap}
       />
 
       {refreshToast && (

@@ -1,6 +1,17 @@
 import type { NextConfig } from "next"
 
+const apiOrigin = (() => {
+  const raw = (process.env.NEXT_PUBLIC_API_URL || "").trim()
+  if (!raw) return ""
+  try {
+    return new URL(raw).origin
+  } catch {
+    return ""
+  }
+})()
+
 const nextConfig: NextConfig = {
+  output: "standalone",
   poweredByHeader: false,
   devIndicators: false,
   experimental: {
@@ -15,7 +26,7 @@ const nextConfig: NextConfig = {
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "font-src 'self' https://fonts.gstatic.com data:",
       "img-src 'self' blob: data: https:",
-      "connect-src 'self' http://localhost:8000 https://kcpgwxsibuqgkudgbjgd.supabase.co wss://kcpgwxsibuqgkudgbjgd.supabase.co https://*.supabase.co",
+      `connect-src 'self' http://localhost:8000 http://127.0.0.1:8000 ${apiOrigin} https://kcpgwxsibuqgkudgbjgd.supabase.co wss://kcpgwxsibuqgkudgbjgd.supabase.co https://*.supabase.co`.replace(/\s+/g, " "),
       "frame-ancestors 'none'",
       "object-src 'none'",
       "base-uri 'self'",

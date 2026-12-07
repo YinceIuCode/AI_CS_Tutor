@@ -35,10 +35,12 @@ export function normalizeNodeDifficulty(
   if (!val) return null
   if (
     val.includes("co ban") ||
+    val.includes("nen tang") ||
     val.includes("beginner") ||
     val.includes("easy") ||
     val.includes("basic") ||
-    val.includes("foundational")
+    val.includes("foundation") ||
+    val === "core"
   ) {
     return "beginner"
   }
@@ -57,6 +59,14 @@ export function normalizeNodeDifficulty(
     return "advanced"
   }
   return null
+}
+
+export function formatNodeDifficultyBadge(raw: unknown): string {
+  const normalized = normalizeNodeDifficulty(raw)
+  if (normalized === "beginner") return "Beginner"
+  if (normalized === "intermediate") return "Intermediate"
+  if (normalized === "advanced") return "Advanced"
+  return String(raw || "").trim()
 }
 
 export function resolveNodeDifficulty(

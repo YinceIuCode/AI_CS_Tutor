@@ -68,6 +68,7 @@ import {
   syncTaskProgressToSupabase,
   type ExecutionResult,
 } from "@/services"
+import type { ZeroCodingContext, ZeroQuizContext } from "@/services/tutorService"
 import { useAuth, useUserProgress, useCodeRunner } from "@/hooks"
 import { cn } from "@/lib"
 import {
@@ -271,7 +272,7 @@ function WorkspaceViewInner({
           setNodeLoadError(null)
         } else if (!cached) {
           setDynamicNode(null)
-          setNodeLoadError("Không tìm thấy bài học này trên hệ thống.")
+          setNodeLoadError("This lesson could not be found.")
         }
         setIsLoadingNode(false)
       })
@@ -280,7 +281,7 @@ function WorkspaceViewInner({
         if (!cached) {
           setDynamicNode(null)
           setNodeLoadError(
-            err?.message || "Không thể tải dữ liệu bài học từ máy chủ. Vui lòng thử lại."
+            err?.message || "Failed to load lesson data from the server. Please try again."
           )
         }
         setIsLoadingNode(false)
@@ -484,10 +485,49 @@ function WorkspaceViewInner({
   >({})
   const [isEvaluatingQuiz, setIsEvaluatingQuiz] = React.useState<boolean>(false)
   const [quizQuestionIndex, setQuizQuestionIndex] = React.useState<number>(0)
+  const [quizShuffleNonce, setQuizShuffleNonce] = React.useState<number>(0)
+  const [isQuizSubmitted, setIsQuizSubmitted] = React.useState<boolean>(false)
+  const [showUnansweredConfirm, setShowUnansweredConfirm] = React.useState<boolean>(false)
   const [copiedTheoryCode, setCopiedTheoryCode] = React.useState<boolean>(false)
 
   // Ref theo dÃµi Task ID hiá»‡n táº¡i Ä‘á»ƒ chá»‘ng reset káº¿t quáº£ executionResult khi Alt-Tab / focus láº¡i
   const activeTaskIdRef = React.useRef(activeTask.id)
+  const activeTaskVersionRef = React.useRef<string>("")
+
+  const taskContentVersion = React.useMemo(() => {
+    const updatedTag = String(
+      taskDetail?.updatedAt || taskDetail?.updated_at || taskDetail?.createdAt || ""
+    )
+    let signature = `${activeTask.id}|${updatedTag}|`
+    if (activeMode === "quiz") {
+      const qs = Array.isArray(taskDetail?.questions) ? taskDetail.questions : []
+      signature += qs
+        .map(
+          (q: any) =>
+            `${q?.question || q?.questionPrompt || q?.prompt || ""}:${
+              Array.isArray(q?.options)
+                ? q.options.map((o: any) => `${o?.id || ""}=${o?.text || ""}`).join(",")
+                : ""
+            }`
+        )
+        .join("||")
+    } else if (activeMode === "coding") {
+      signature += [
+        taskDetail?.problemStatement || "",
+        taskDetail?.problem?.description || "",
+        typeof taskDetail?.description === "string" ? taskDetail.description : "",
+        taskDetail?.starterCode || taskDetail?.initialCode || "",
+      ].join("|")
+    } else {
+      signature += String(taskDetail?.markdownContent || taskDetail?.title || "")
+    }
+    let hash = 2166136261
+    for (let i = 0; i < signature.length; i += 1) {
+      hash ^= signature.charCodeAt(i)
+      hash = Math.imul(hash, 16777619)
+    }
+    return (hash >>> 0).toString(36)
+  }, [activeTask.id, activeMode, taskDetail])
 
   // Helper kiá»ƒm tra má»™t task Ä‘Ã£ hoÃ n thÃ nh chÆ°a (bá»n vá»¯ng qua completedTasks hoáº·c initial status)
   const isTaskCompleted = React.useCallback(
@@ -603,6 +643,8 @@ function WorkspaceViewInner({
 
   React.useEffect(() => {
     setQuizQuestionIndex(0)
+    setQuizShuffleNonce(0)
+    setShowUnansweredConfirm(false)
   }, [resolvedNodeId, activeTask?.id])
 
   const quizQuestions = React.useMemo(() => {
@@ -626,6 +668,14 @@ function WorkspaceViewInner({
                     text: String(o.text ?? o.label ?? ""),
                   }
             )
+          if (quizShuffleNonce > 0 && normalizedOpts.length > 1) {
+            for (let i = normalizedOpts.length - 1; i > 0; i -= 1) {
+              const j = Math.floor(Math.random() * (i + 1))
+              const tmp = normalizedOpts[i]
+              normalizedOpts[i] = normalizedOpts[j]
+              normalizedOpts[j] = tmp
+            }
+          }
           return {
             prompt:
               q?.question ||
@@ -633,18 +683,18 @@ function WorkspaceViewInner({
               q?.questionPrompt ||
               `Question ${idx + 1} for ${node.label}`,
             options: normalizedOpts,
-            explanation: q?.explanation || q?.hints?.correct || "Đáp án chính xác!",
+            explanation: q?.explanation || q?.hints?.correct || "Correct answer!",
             clue:
               q?.hint ||
               q?.clue ||
               q?.hints?.incorrect ||
-              "Hãy xem lại phần lý thuyết và trích dẫn từ slide bài giảng.",
+              "Please review the theory notes and lecture slide references.",
           }
         })
         .filter((q: any) => Array.isArray(q.options) && q.options.length >= 2)
     }
     return []
-  }, [activeMode, taskDetail, node.label])
+  }, [activeMode, taskDetail, node.label, quizShuffleNonce])
 
   const currentQ = quizQuestions[quizQuestionIndex] || quizQuestions[0]
   const currentQKey = `Q${quizQuestionIndex + 1}`
@@ -661,8 +711,27 @@ function WorkspaceViewInner({
     return quizQuestions.filter((_: any, idx: number) => quizQuestionsMap[`Q${idx + 1}`]?.isCorrect === true).length
   }, [quizQuestions, quizQuestionsMap])
 
+  const answeredQuizQuestionsCount = React.useMemo(() => {
+    return quizQuestions.filter((_: any, idx: number) => Boolean(quizQuestionsMap[`Q${idx + 1}`]?.selected)).length
+  }, [quizQuestions, quizQuestionsMap])
+
+  const unansweredQuizIndices = React.useMemo(() => {
+    return quizQuestions
+      .map((_: any, idx: number) => idx)
+      .filter((idx: number) => !quizQuestionsMap[`Q${idx + 1}`]?.selected)
+  }, [quizQuestions, quizQuestionsMap])
+
+  const allQuizQuestionsSelected =
+    quizQuestions.length > 0 && unansweredQuizIndices.length === 0
+  const quizRequiredCorrectCount = Math.ceil(quizQuestions.length * 0.75)
   const isQuizFullyCompleted =
-    quizQuestions.length > 0 && correctQuizQuestionsCount === quizQuestions.length
+    isQuizSubmitted &&
+    quizQuestions.length > 0 &&
+    correctQuizQuestionsCount >= quizRequiredCorrectCount
+  const isQuizFailed =
+    isQuizSubmitted &&
+    quizQuestions.length > 0 &&
+    correctQuizQuestionsCount < quizRequiredCorrectCount
 
   const resolvedStarterCode = taskDetail?.starterCode || taskDetail?.initialCode || ""
   const [code, setCode] = React.useState<string>(resolvedStarterCode)
@@ -689,14 +758,13 @@ function WorkspaceViewInner({
     line: 18,
     col: 1,
   })
-  const [hintsRemaining, setHintsRemaining] = React.useState<number>(2)
+  const [hintRequestNonce, setHintRequestNonce] = React.useState<number>(0)
 
   // State dÃ¹ng chung quáº£n lÃ½ cÃ´ng cá»¥ (táº¡i 1 thá»i Ä‘iá»ƒm chá»‰ má»Ÿ "tutor" hoáº·c "visualization")
   const [activeTool, setActiveTool] = React.useState<
     "tutor" | "visualization" | null
   >(null)
   const [codingMode, setCodingMode] = React.useState<"code" | "visualize">("code")
-  const [codeLeftTab, setCodeLeftTab] = React.useState<"problem" | "zero">("problem")
   const [vizRightTab, setVizRightTab] = React.useState<
     "inspector" | "problem" | "zero"
   >("inspector")
@@ -726,17 +794,55 @@ function WorkspaceViewInner({
 
   const zeroLiveTestResults = React.useMemo(() => {
     const execAny = executionResult as any
-    const rawTests = execAny?.testResults || execAny?.tests || execAny?.cases
+    const rawTests =
+      execAny?.testCases || execAny?.testResults || execAny?.tests || execAny?.cases
     if (!Array.isArray(rawTests) || rawTests.length === 0) return undefined
-    return rawTests.slice(0, 6).map((tc: any, idx: number) => ({
-      index: idx + 1,
-      passed: Boolean(tc?.passed ?? tc?.status === "passed"),
-      input: tc?.input,
-      expected: tc?.expected ?? tc?.expectedOutput,
-      actual: tc?.actual ?? tc?.actualOutput ?? tc?.stdout,
-      error: tc?.error ?? tc?.stderr,
-    }))
+    return rawTests.slice(0, 6).map((tc: any, idx: number) => {
+      const hidden = Boolean(tc?.hidden)
+      if (hidden) {
+        return {
+          index: idx + 1,
+          label: tc?.label || `Hidden Test #${idx + 1}`,
+          passed: Boolean(tc?.passed ?? tc?.status === "passed"),
+          hidden: true,
+          ...(tc?.error ? { error: tc.error } : {}),
+        }
+      }
+      return {
+        index: idx + 1,
+        label: tc?.label || `Test Case #${idx + 1}`,
+        passed: Boolean(tc?.passed ?? tc?.status === "passed"),
+        input: tc?.input,
+        expected: tc?.expected ?? tc?.expectedOutput,
+        actual: tc?.actual ?? tc?.actualOutput ?? tc?.stdout,
+        error: tc?.error ?? tc?.stderr,
+      }
+    })
   }, [executionResult])
+
+  const zeroCodingContext = React.useMemo<ZeroCodingContext | null>(() => {
+    if (activeMode !== "coding") return null
+    if (!executionResult && !zeroLiveStderr) return null
+    const verdict =
+      executionResult?.verdict ??
+      (executionResult?.status === "success" ? "AC" : null)
+    const passedAll =
+      verdict === "AC" ||
+      (executionResult?.status === "success" &&
+        (executionResult.totalCount === 0 ||
+          executionResult.passedCount >= executionResult.totalCount))
+    return {
+      verdict,
+      status: executionResult?.status ?? null,
+      passedAll,
+      passedCount: executionResult?.passedCount,
+      totalCount: executionResult?.totalCount,
+      stderr: zeroLiveStderr || undefined,
+      testResults: zeroLiveTestResults,
+      runtimeMs: executionResult?.metrics?.runtimeMs,
+      memoryMb: executionResult?.metrics?.memoryMb,
+    }
+  }, [activeMode, executionResult, zeroLiveStderr, zeroLiveTestResults])
 
   const zeroSafeQuizQuestion = React.useMemo(() => {
     if (activeMode !== "quiz" || !currentQ) return null
@@ -749,6 +855,30 @@ function WorkspaceViewInner({
       selectedOption: currentQSelectedOption,
     }
   }, [activeMode, currentQ, currentQSelectedOption])
+
+  const zeroQuizContext = React.useMemo<ZeroQuizContext | null>(() => {
+    if (activeMode !== "quiz" || !currentQ) return null
+    return {
+      questionIndex: quizQuestionIndex,
+      questionText: String(currentQ.prompt || ""),
+      options: (currentQ.options || []).map((o: any) => ({
+        id: String(o.id || ""),
+        text: String(o.text || ""),
+      })),
+      selectedOption: currentQSelectedOption,
+      isAnswered: Boolean(isQuizSubmitted && currentQSelectedOption),
+      isCorrect: Boolean(isQuizSubmitted && isCurrentQCorrect),
+      quizCompleted: Boolean(isQuizFullyCompleted),
+    }
+  }, [
+    activeMode,
+    currentQ,
+    quizQuestionIndex,
+    currentQSelectedOption,
+    isQuizSubmitted,
+    isCurrentQCorrect,
+    isQuizFullyCompleted,
+  ])
 
   const zeroTheoryContext = React.useMemo(() => {
     if (activeMode !== "theory") return ""
@@ -766,15 +896,114 @@ function WorkspaceViewInner({
   const [hasNewHintAlert, setHasNewHintAlert] = React.useState<boolean>(false)
   const [isPdfModalOpen, setIsPdfModalOpen] = React.useState<boolean>(false)
 
-  const [codeLeftPercent, setCodeLeftPercent] = React.useState<number>(38)
+  const PROBLEM_MIN_PX = 260
+  const PROBLEM_DEFAULT_PX = 380
+  const PROBLEM_MAX_RATIO = 0.45
+  const ZERO_MIN_PX = 300
+  const ZERO_DEFAULT_PX = 360
+  const ZERO_MAX_PX = 480
+  const EDITOR_MIN_PX = 380
+  const SPLITTER_W = 8
+  const STORAGE_KEY_PROBLEM_W = "offbyone_coding_problem_width_px"
+  const STORAGE_KEY_ZERO_W = "offbyone_coding_zero_width_px"
+
+  const [problemWidthPx, setProblemWidthPx] = React.useState<number>(PROBLEM_DEFAULT_PX)
+  const [zeroWidthPx, setZeroWidthPx] = React.useState<number>(ZERO_DEFAULT_PX)
+  const [isXlViewport, setIsXlViewport] = React.useState<boolean>(true)
   const [vizCol1Percent, setVizCol1Percent] = React.useState<number>(32)
   const [vizCol2Percent, setVizCol2Percent] = React.useState<number>(42)
   const [vizCanvasHeightPercent, setVizCanvasHeightPercent] = React.useState<number>(56)
   const [editorHeightPercent, setEditorHeightPercent] = React.useState<number>(68)
   const [isDraggingCol, setIsDraggingCol] = React.useState<boolean>(false)
   const [isDraggingCol2, setIsDraggingCol2] = React.useState<boolean>(false)
+  const [isDraggingZeroCol, setIsDraggingZeroCol] = React.useState<boolean>(false)
   const [isDraggingRow, setIsDraggingRow] = React.useState<boolean>(false)
   const [isDraggingMidRow, setIsDraggingMidRow] = React.useState<boolean>(false)
+
+  const isAnyDragging =
+    isDraggingCol ||
+    isDraggingCol2 ||
+    isDraggingZeroCol ||
+    isDraggingRow ||
+    isDraggingMidRow
+
+  const clampCodingWidths = React.useCallback(
+    (rawProblemPx: number, rawZeroPx: number, containerW: number, zeroInlineOpen: boolean) => {
+      const safeW = Math.max(containerW, PROBLEM_MIN_PX + EDITOR_MIN_PX + SPLITTER_W)
+      let nextZero = Math.min(ZERO_MAX_PX, Math.max(ZERO_MIN_PX, Math.round(rawZeroPx)))
+      const reservedRight = zeroInlineOpen ? nextZero + SPLITTER_W : 0
+      const maxProblem = Math.max(
+        PROBLEM_MIN_PX,
+        Math.min(
+          Math.floor(safeW * PROBLEM_MAX_RATIO),
+          safeW - EDITOR_MIN_PX - SPLITTER_W - reservedRight
+        )
+      )
+      const nextProblem = Math.min(maxProblem, Math.max(PROBLEM_MIN_PX, Math.round(rawProblemPx)))
+      if (zeroInlineOpen) {
+        const maxZero = Math.max(
+          ZERO_MIN_PX,
+          Math.min(ZERO_MAX_PX, safeW - nextProblem - EDITOR_MIN_PX - SPLITTER_W * 2)
+        )
+        nextZero = Math.min(maxZero, Math.max(ZERO_MIN_PX, nextZero))
+      }
+      return { problemPx: nextProblem, zeroPx: nextZero }
+    },
+    []
+  )
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return
+    const savedProblem = Number(window.localStorage.getItem(STORAGE_KEY_PROBLEM_W))
+    const savedZero = Number(window.localStorage.getItem(STORAGE_KEY_ZERO_W))
+    const initialProblem = Number.isFinite(savedProblem) && savedProblem >= PROBLEM_MIN_PX
+      ? savedProblem
+      : PROBLEM_DEFAULT_PX
+    const initialZero = Number.isFinite(savedZero) && savedZero >= ZERO_MIN_PX
+      ? savedZero
+      : ZERO_DEFAULT_PX
+    const xl = window.innerWidth >= 1280
+    setIsXlViewport(xl)
+    const containerW = window.innerWidth - 20
+    const clamped = clampCodingWidths(initialProblem, initialZero, containerW, xl && activeTool === "tutor")
+    setProblemWidthPx(clamped.problemPx)
+    setZeroWidthPx(clamped.zeroPx)
+  }, [clampCodingWidths])
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return
+    const handleWindowResize = () => {
+      const xl = window.innerWidth >= 1280
+      setIsXlViewport(xl)
+      const containerW = window.innerWidth - 20
+      setProblemWidthPx((prevP) => {
+        const { problemPx } = clampCodingWidths(prevP, zeroWidthPx, containerW, xl && activeTool === "tutor")
+        return problemPx
+      })
+      setZeroWidthPx((prevZ) => {
+        const { zeroPx } = clampCodingWidths(problemWidthPx, prevZ, containerW, xl && activeTool === "tutor")
+        return zeroPx
+      })
+      requestAnimationFrame(() => editorRef.current?.layout())
+    }
+    window.addEventListener("resize", handleWindowResize)
+    return () => window.removeEventListener("resize", handleWindowResize)
+  }, [clampCodingWidths, problemWidthPx, zeroWidthPx, activeTool])
+
+  React.useEffect(() => {
+    if (activeMode !== "coding" || codingMode !== "code" || typeof window === "undefined") return
+    const containerW = window.innerWidth - 20
+    const { problemPx, zeroPx } = clampCodingWidths(
+      problemWidthPx,
+      zeroWidthPx,
+      containerW,
+      isXlViewport && activeTool === "tutor"
+    )
+    if (problemPx !== problemWidthPx) setProblemWidthPx(problemPx)
+    if (zeroPx !== zeroWidthPx) setZeroWidthPx(zeroPx)
+    const raf = requestAnimationFrame(() => editorRef.current?.layout())
+    return () => cancelAnimationFrame(raf)
+  }, [activeMode, codingMode, activeTool, isXlViewport, clampCodingWidths, problemWidthPx, zeroWidthPx])
 
   const ideContainerRef = React.useRef<HTMLDivElement>(null)
   const middleClusterRef = React.useRef<HTMLDivElement>(null)
@@ -871,16 +1100,26 @@ function WorkspaceViewInner({
     (e: React.MouseEvent) => {
       e.preventDefault()
       setIsDraggingCol(true)
+      let latestProblemPx = problemWidthPx
 
       const handleMouseMove = (moveEvent: MouseEvent) => {
         if (!ideContainerRef.current) return
         const rect = ideContainerRef.current.getBoundingClientRect()
-        const percent = ((moveEvent.clientX - rect.left) / rect.width) * 100
         if (codingMode === "visualize") {
+          const percent = ((moveEvent.clientX - rect.left) / rect.width) * 100
           const maxCol1 = Math.min(48, 80 - vizCol2Percent)
           setVizCol1Percent(Math.min(Math.max(percent, 20), maxCol1))
         } else {
-          setCodeLeftPercent(Math.min(Math.max(percent, 22), 55))
+          const rawPx = moveEvent.clientX - rect.left
+          const { problemPx } = clampCodingWidths(
+            rawPx,
+            zeroWidthPx,
+            window.innerWidth - 20,
+            isXlViewport && activeTool === "tutor"
+          )
+          latestProblemPx = problemPx
+          setProblemWidthPx(problemPx)
+          requestAnimationFrame(() => editorRef.current?.layout())
         }
       }
 
@@ -888,14 +1127,81 @@ function WorkspaceViewInner({
         setIsDraggingCol(false)
         window.removeEventListener("mousemove", handleMouseMove)
         window.removeEventListener("mouseup", handleMouseUp)
+        if (codingMode === "code" && typeof window !== "undefined") {
+          try {
+            window.localStorage.setItem(STORAGE_KEY_PROBLEM_W, String(latestProblemPx))
+          } catch {}
+        }
         setTimeout(() => editorRef.current?.layout(), 50)
       }
 
       window.addEventListener("mousemove", handleMouseMove)
       window.addEventListener("mouseup", handleMouseUp)
     },
-    [codingMode, vizCol2Percent]
+    [codingMode, vizCol2Percent, problemWidthPx, zeroWidthPx, isXlViewport, activeTool, clampCodingWidths]
   )
+
+  const handleResetProblemWidth = React.useCallback(() => {
+    const containerW = ideContainerRef.current?.getBoundingClientRect().width || window.innerWidth - 20
+    const { problemPx } = clampCodingWidths(
+      PROBLEM_DEFAULT_PX,
+      zeroWidthPx,
+      containerW,
+      isXlViewport && activeTool === "tutor"
+    )
+    setProblemWidthPx(problemPx)
+    try {
+      window.localStorage.setItem(STORAGE_KEY_PROBLEM_W, String(problemPx))
+    } catch {}
+    requestAnimationFrame(() => editorRef.current?.layout())
+  }, [clampCodingWidths, zeroWidthPx, isXlViewport, activeTool])
+
+  const handleStartResizeZeroCol = React.useCallback(
+    (e: React.MouseEvent) => {
+      e.preventDefault()
+      setIsDraggingZeroCol(true)
+      let latestZeroPx = zeroWidthPx
+
+      const handleMouseMove = (moveEvent: MouseEvent) => {
+        const rawZeroPx = window.innerWidth - moveEvent.clientX
+        const { zeroPx } = clampCodingWidths(
+          problemWidthPx,
+          rawZeroPx,
+          window.innerWidth - 20,
+          true
+        )
+        latestZeroPx = zeroPx
+        setZeroWidthPx(zeroPx)
+        requestAnimationFrame(() => editorRef.current?.layout())
+      }
+
+      const handleMouseUp = () => {
+        setIsDraggingZeroCol(false)
+        window.removeEventListener("mousemove", handleMouseMove)
+        window.removeEventListener("mouseup", handleMouseUp)
+        if (typeof window !== "undefined") {
+          try {
+            window.localStorage.setItem(STORAGE_KEY_ZERO_W, String(latestZeroPx))
+          } catch {}
+        }
+        setTimeout(() => editorRef.current?.layout(), 50)
+      }
+
+      window.addEventListener("mousemove", handleMouseMove)
+      window.addEventListener("mouseup", handleMouseUp)
+    },
+    [problemWidthPx, zeroWidthPx, clampCodingWidths]
+  )
+
+  const handleResetZeroWidth = React.useCallback(() => {
+    const containerW = ideContainerRef.current?.getBoundingClientRect().width || window.innerWidth - 20
+    const { zeroPx } = clampCodingWidths(problemWidthPx, ZERO_DEFAULT_PX, containerW, true)
+    setZeroWidthPx(zeroPx)
+    try {
+      window.localStorage.setItem(STORAGE_KEY_ZERO_W, String(zeroPx))
+    } catch {}
+    requestAnimationFrame(() => editorRef.current?.layout())
+  }, [clampCodingWidths, problemWidthPx])
 
   const handleStartResizeCol2 = React.useCallback(
     (e: React.MouseEvent) => {
@@ -972,7 +1278,7 @@ function WorkspaceViewInner({
       editorRef.current?.layout()
     }, 60)
     return () => clearTimeout(timer)
-  }, [codingMode, codeLeftPercent, vizCol1Percent, vizCol2Percent, editorHeightPercent])
+  }, [codingMode, problemWidthPx, zeroWidthPx, vizCol1Percent, vizCol2Percent, editorHeightPercent])
 
   // Refs tá»›i Monaco Editor Ä‘á»ƒ Ä‘iá»u khiá»ƒn highlight dÃ²ng lá»—i & dÃ²ng Ä‘ang cháº¡y Visualization
   const editorRef = React.useRef<any>(null)
@@ -990,23 +1296,57 @@ function WorkspaceViewInner({
     [node.id, node.label, node.complexity]
   )
 
-  const handleUpdateHintsRemaining = React.useCallback(
-    (nextHints: number) => {
-      setHintsRemaining(nextHints)
-      saveHints(activeTask.id, nextHints)
-    },
-    [activeTask.id, saveHints]
-  )
+  const handleAskZeroForHint = React.useCallback(() => {
+    setActiveTool("tutor")
+    setHintRequestNonce((prev) => prev + 1)
+  }, [])
+
+  const realEditorError = React.useMemo<{ line: number | null; message: string } | null>(() => {
+    if (traceError) {
+      return {
+        line: traceError.line > 0 ? traceError.line : null,
+        message: traceError.message.split("\n")[0].slice(0, 140),
+      }
+    }
+    if (runtimeError) {
+      return {
+        line: runtimeError.line > 0 ? runtimeError.line : null,
+        message: runtimeError.message.split("\n")[0].slice(0, 140),
+      }
+    }
+    if (executionResult?.faultyLine) {
+      return {
+        line: executionResult.faultyLine.line > 0 ? executionResult.faultyLine.line : null,
+        message:
+          executionResult.faultyLine.shortReason ||
+          executionResult.faultyLine.codeToken ||
+          executionResult.errorTitle ||
+          "Execution error",
+      }
+    }
+    if (codeRunOutcome === "warning" && zeroLiveStderr.trim()) {
+      const firstLine = zeroLiveStderr.trim().split("\n")[0].slice(0, 140)
+      const lineMatch =
+        zeroLiveStderr.match(/(?:main\.cpp|solution\.cpp|\.cpp|\.c):(\d+)/i) ||
+        zeroLiveStderr.match(/\bline\s+(\d+)\b/i)
+      const parsedLine = lineMatch ? Number.parseInt(lineMatch[1], 10) : NaN
+      return {
+        line: Number.isFinite(parsedLine) && parsedLine > 0 ? parsedLine : null,
+        message: firstLine,
+      }
+    }
+    return null
+  }, [traceError, runtimeError, executionResult, codeRunOutcome, zeroLiveStderr])
 
   const handleFocusFaultyLine = React.useCallback(
     (targetLine?: number) => {
-      const lineToFocus = targetLine || socraticProfile.faultyLine.line || 18
-      if (!editorRef.current) return
+      const lineToFocus = targetLine || realEditorError?.line
+      if (!lineToFocus || !editorRef.current) return
       editorRef.current.revealLineInCenter(lineToFocus)
       editorRef.current.setPosition({ lineNumber: lineToFocus, column: 1 })
       editorRef.current.focus()
     },
-    [socraticProfile.faultyLine.line]
+    [realEditorError?.line]
   )
 
   // Äá»“ng bá»™ Monaco line decoration (vá»‡t má» + con trá» trá» tá»›i dÃ²ng lá»—i) khi Run Code bá»‹ warning
@@ -1015,11 +1355,9 @@ function WorkspaceViewInner({
     const monaco = monacoRef.current
     if (!editor || !monaco) return
 
-    if (activeMode === "coding" && (traceError || codeRunOutcome === "warning")) {
-      const targetLine = traceError?.line || socraticProfile.faultyLine.line || 1
-      const reasonText = traceError
-        ? traceError.message.split("\n")[0].slice(0, 80)
-        : socraticProfile.faultyLine.shortReason
+    if (activeMode === "coding" && realEditorError?.line) {
+      const targetLine = realEditorError.line
+      const reasonText = realEditorError.message.slice(0, 80)
       const model = editor.getModel()
       const maxLine = model ? model.getLineCount() : targetLine
       const safeLine = Math.min(Math.max(1, targetLine), maxLine)
@@ -1034,7 +1372,7 @@ function WorkspaceViewInner({
               className: "algopath-faulty-line-bg",
               linesDecorationsClassName: "algopath-faulty-line-gutter",
               after: {
-                content: `  <- [${traceError ? "ERROR" : "FAULT"}] ${reasonText}`,
+                content: `  <- [ERROR] ${reasonText}`,
                 inlineClassName: "algopath-faulty-inline-pointer",
               },
             },
@@ -1101,14 +1439,25 @@ function WorkspaceViewInner({
 
   // Äá»“ng bá»™ Ä‘Ã¡p Ã¡n Quiz, báº£n nhÃ¡p Code vÃ  sá»‘ lÆ°á»£t Hint tá»« bá»™ nhá»› cá»§a User khi Ä‘á»•i Task hoáº·c khi F5
   React.useEffect(() => {
+    const versionKey = `${activeTask.id}:${taskContentVersion}`
     const isNewTask = activeTaskIdRef.current !== activeTask.id
+    const isNewVersion = activeTaskVersionRef.current !== versionKey
     activeTaskIdRef.current = activeTask.id
+    activeTaskVersionRef.current = versionKey
 
     // 1. KhÃ´i phá»¥c tráº¡ng thÃ¡i cÃ¡c cÃ¢u há»i Quiz
     const savedQuiz = userProgress.quizAnswers?.[activeTask.id] as any
-    if (savedQuiz?.questionsMap && typeof savedQuiz.questionsMap === "object") {
+    const savedQuizMatchesVersion =
+      !savedQuiz?.contentVersion || savedQuiz.contentVersion === taskContentVersion
+    if (savedQuizMatchesVersion && savedQuiz?.questionsMap && typeof savedQuiz.questionsMap === "object") {
       setQuizQuestionsMap(savedQuiz.questionsMap)
-    } else if (savedQuiz?.selectedOption) {
+      const mapValues = Object.values(savedQuiz.questionsMap as Record<string, any>)
+      const restoredSubmitted =
+        Boolean(savedQuiz.quizSubmitted) ||
+        Boolean(savedQuiz.isSubmitted) ||
+        (mapValues.length > 0 && mapValues.every((v: any) => Boolean(v?.checked)))
+      setIsQuizSubmitted(restoredSubmitted)
+    } else if (savedQuizMatchesVersion && savedQuiz?.selectedOption) {
       setQuizQuestionsMap({
         Q1: {
           selected: savedQuiz.selectedOption,
@@ -1116,16 +1465,24 @@ function WorkspaceViewInner({
           isCorrect: Boolean(savedQuiz.isSubmitted),
         },
       })
-    } else if (isNewTask) {
+      setIsQuizSubmitted(true)
+    } else if (isNewTask || isNewVersion) {
       setQuizQuestionsMap({})
       setQuizQuestionIndex(0)
+      setIsQuizSubmitted(false)
+      setShowUnansweredConfirm(false)
     }
 
     // 2. Chá»‘ng reset code & executionResult khi Alt-Tab / visibilitychange
-    if (isNewTask) {
-      const savedCodeObj = userProgress.codeDrafts?.[activeTask.id]
-      const savedCode =
-        typeof savedCodeObj === "string" ? savedCodeObj : savedCodeObj?.code
+    if (isNewTask || isNewVersion) {
+      const savedCodeObj = userProgress.codeDrafts?.[activeTask.id] as any
+      const savedCodeMatchesVersion =
+        !savedCodeObj?.contentVersion || savedCodeObj.contentVersion === taskContentVersion
+      const savedCode = savedCodeMatchesVersion
+        ? typeof savedCodeObj === "string"
+          ? savedCodeObj
+          : savedCodeObj?.code
+        : undefined
       if (typeof savedCode === "string") {
         setCode(savedCode)
       } else if (resolvedStarterCode) {
@@ -1135,7 +1492,9 @@ function WorkspaceViewInner({
       // KhÃ´i phá»¥c káº¿t quáº£ cháº¡y code tá»« sessionStorage náº¿u cÃ³
       const cachedRaw =
         typeof window !== "undefined"
-          ? window.sessionStorage.getItem(`offbyone_exec_result_${activeTask.id}`)
+          ? window.sessionStorage.getItem(
+              `offbyone_exec_result_${activeTask.id}_${taskContentVersion}`
+            )
           : null
 
       if (cachedRaw) {
@@ -1154,7 +1513,7 @@ function WorkspaceViewInner({
           setLastRunMetrics(null)
           setActiveAction(null)
         }
-      } else if (savedCodeObj?.isSubmitted) {
+      } else if (savedCodeMatchesVersion && savedCodeObj?.isSubmitted) {
         setCodeRunOutcome("passed")
         setLastRunMetrics({ runtimeMs: 12, memoryMb: "4.1 MB" })
         setExecutionStatus("success")
@@ -1186,27 +1545,24 @@ function WorkspaceViewInner({
       }
     }
 
-    const savedHintCount = userProgress.hintsRemaining?.[activeTask.id]
-    setHintsRemaining(
-      typeof savedHintCount === "number" ? savedHintCount : 2
-    )
     setIsCodeSavedBadge(false)
     setHasNewHintAlert(false)
     setActiveTool((prev) => (activeMode !== "coding" && prev === "visualization" ? null : prev))
   }, [
     activeTask.id,
+    taskContentVersion,
     activeMode,
     resolvedStarterCode,
     isProgressLoaded,
     userProgress.userId,
     userProgress.quizAnswers,
     userProgress.codeDrafts,
-    userProgress.hintsRemaining,
     taskDetail?.analysis,
   ])
 
   const handleSelectQuizOption = React.useCallback(
     (optionId: string) => {
+      if (isQuizSubmitted) return
       setQuizQuestionsMap((prev) => ({
         ...prev,
         [currentQKey]: {
@@ -1216,77 +1572,142 @@ function WorkspaceViewInner({
         },
       }))
     },
-    [currentQKey]
+    [currentQKey, isQuizSubmitted]
   )
 
-  const handleCheckQuizAnswer = React.useCallback(async () => {
-    if (!currentQSelectedOption || !currentQ) return
-    setIsEvaluatingQuiz(true)
-    const currentOptions = Array.isArray(currentQ?.options) ? currentQ.options : []
-    const optObj = currentOptions.find((o: any) => o.id === currentQSelectedOption)
-    let isCorrect = Boolean(optObj?.isCorrect)
-    let correctOption: string | number | null = null
-    let explanation: string | null = null
-
-    try {
-      const evalRes = await evaluateQuizAnswer(
-        activeTask.id,
-        currentQSelectedOption,
-        quizQuestionIndex
-      )
-      if (evalRes && typeof evalRes.isCorrect === "boolean") {
-        isCorrect = evalRes.isCorrect
-      }
-      if (evalRes?.correctOption !== undefined && evalRes?.correctOption !== null) {
-        correctOption = evalRes.correctOption
-      }
-      if (typeof evalRes?.explanation === "string" && evalRes.explanation.trim()) {
-        explanation = evalRes.explanation.trim()
-      }
-    } catch {}
-
-    setIsEvaluatingQuiz(false)
-    const nextMap = {
-      ...quizQuestionsMap,
-      [currentQKey]: {
-        selected: currentQSelectedOption,
-        checked: true,
-        isCorrect,
-        correctOption,
-        explanation,
-      },
+  const handleSaveAndNextQuestion = React.useCallback(() => {
+    if (isQuizSubmitted || !currentQSelectedOption) return
+    saveQuizAnswer(activeTask.id, {
+      questionsMap: quizQuestionsMap,
+      selectedOption: currentQSelectedOption,
+      isSubmitted: false,
+      quizSubmitted: false,
+      contentVersion: taskContentVersion,
+    } as any)
+    if (quizQuestionIndex < quizQuestions.length - 1) {
+      setQuizQuestionIndex((prev) => Math.min(quizQuestions.length - 1, prev + 1))
     }
-    setQuizQuestionsMap(nextMap)
+  }, [
+    isQuizSubmitted,
+    currentQSelectedOption,
+    activeTask.id,
+    quizQuestionsMap,
+    taskContentVersion,
+    quizQuestionIndex,
+    quizQuestions.length,
+    saveQuizAnswer,
+  ])
 
-    const all3Correct = quizQuestions.every(
-      (_: any, idx: number) => nextMap[`Q${idx + 1}`]?.isCorrect === true
+  const handleRetryQuiz = React.useCallback(() => {
+    setQuizQuestionsMap({})
+    setQuizQuestionIndex(0)
+    setIsQuizSubmitted(false)
+    setShowUnansweredConfirm(false)
+    setQuizShuffleNonce((prev) => prev + 1)
+    setHasNewHintAlert(false)
+    saveQuizAnswer(activeTask.id, {
+      questionsMap: {},
+      selectedOption: null,
+      isSubmitted: false,
+      quizSubmitted: false,
+      contentVersion: taskContentVersion,
+    } as any)
+  }, [activeTask.id, saveQuizAnswer, taskContentVersion])
+
+  const executeSubmitQuiz = React.useCallback(async () => {
+    if (isQuizSubmitted || isEvaluatingQuiz || quizQuestions.length === 0) return
+    setShowUnansweredConfirm(false)
+    setIsEvaluatingQuiz(true)
+
+    const evaluatedEntries = await Promise.all(
+      quizQuestions.map(async (q: any, idx: number) => {
+        const qKey = `Q${idx + 1}`
+        const selected = quizQuestionsMap[qKey]?.selected || null
+        if (!selected) {
+          return [
+            qKey,
+            {
+              selected: null,
+              checked: true,
+              isCorrect: false,
+              correctOption: null,
+              explanation: null,
+            },
+          ] as const
+        }
+        const opts = Array.isArray(q?.options) ? q.options : []
+        const optObj = opts.find((o: any) => o.id === selected)
+        let isCorrect = Boolean(optObj?.isCorrect)
+        let explanation: string | null = null
+        try {
+          const evalRes = await evaluateQuizAnswer(activeTask.id, selected, idx)
+          if (evalRes && typeof evalRes.isCorrect === "boolean") {
+            isCorrect = evalRes.isCorrect
+          }
+          if (isCorrect && typeof evalRes?.explanation === "string" && evalRes.explanation.trim()) {
+            explanation = evalRes.explanation.trim()
+          }
+        } catch {}
+
+        return [
+          qKey,
+          {
+            selected,
+            checked: true,
+            isCorrect,
+            correctOption: null,
+            explanation,
+          },
+        ] as const
+      })
     )
+
+    const nextMap = Object.fromEntries(evaluatedEntries)
+    setIsEvaluatingQuiz(false)
+    setQuizQuestionsMap(nextMap)
+    setIsQuizSubmitted(true)
+
+    const correctCount = quizQuestions.filter(
+      (_: any, idx: number) => nextMap[`Q${idx + 1}`]?.isCorrect === true
+    ).length
+    const requiredPass = Math.ceil(quizQuestions.length * 0.75)
+    const passedQuiz = quizQuestions.length > 0 && correctCount >= requiredPass
 
     saveQuizAnswer(activeTask.id, {
       questionsMap: nextMap,
       selectedOption: currentQSelectedOption,
-      isSubmitted: all3Correct,
+      isSubmitted: passedQuiz,
+      quizSubmitted: true,
+      contentVersion: taskContentVersion,
     } as any)
 
-    if (all3Correct) {
+    if (passedQuiz) {
       completeTask(activeTask.id, { questionsMap: nextMap })
       setHasNewHintAlert(false)
     } else {
       setHasNewHintAlert(activeTool !== "tutor")
     }
   }, [
-    currentQSelectedOption,
-    currentQ,
-    activeTask.id,
-    currentQKey,
-    quizQuestionsMap,
+    isQuizSubmitted,
+    isEvaluatingQuiz,
     quizQuestions,
-    quizQuestionIndex,
+    quizQuestionsMap,
+    activeTask.id,
+    currentQSelectedOption,
+    taskContentVersion,
     saveQuizAnswer,
     completeTask,
     activeTool,
-    currentUser?.id,
   ])
+
+  const handleRequestSubmitQuiz = React.useCallback(() => {
+    if (isQuizSubmitted || isEvaluatingQuiz) return
+    if (unansweredQuizIndices.length > 0) {
+      setShowUnansweredConfirm(true)
+      return
+    }
+    void executeSubmitQuiz()
+  }, [isQuizSubmitted, isEvaluatingQuiz, unansweredQuizIndices.length, executeSubmitQuiz])
 
   const handleRegenerateNodeTasks = React.useCallback(async () => {
     const groupId = (dynamicNode?.groupId || (node as any)?.groupId || "") as string
@@ -1315,7 +1736,8 @@ function WorkspaceViewInner({
       saveCodeDraft(activeTask.id, {
         code: nextCode,
         language: taskDetail?.language || "C++",
-      })
+        contentVersion: taskContentVersion,
+      } as any)
       setIsCodeSavedBadge(true)
 
       if (traceError) {
@@ -1355,7 +1777,8 @@ function WorkspaceViewInner({
     saveCodeDraft(activeTask.id, {
       code,
       language: taskDetail?.language || "C++",
-    })
+      contentVersion: taskContentVersion,
+    } as any)
 
     try {
       const result = await runCode(
@@ -1379,7 +1802,7 @@ function WorkspaceViewInner({
       if (typeof window !== "undefined") {
         try {
           window.sessionStorage.setItem(
-            `offbyone_exec_result_${activeTask.id}`,
+            `offbyone_exec_result_${activeTask.id}_${taskContentVersion}`,
             JSON.stringify({
               executionResult: result,
               executionStatus: result.status,
@@ -1423,7 +1846,7 @@ function WorkspaceViewInner({
       setExecutionStatus(result.status)
       setIsRunningCode(false)
 
-      const isPass = result.status === "success"
+      const isPass = result.status === "success" || result.verdict === "AC"
       if (isPass) {
         completeTask(activeTask.id)
         if (currentUser?.id) {
@@ -1433,7 +1856,8 @@ function WorkspaceViewInner({
           code,
           language: taskDetail?.language || "C++",
           isSubmitted: true,
-        })
+          contentVersion: taskContentVersion,
+        } as any)
         setCodeRunOutcome("passed")
         setHasNewHintAlert(false)
       } else {
@@ -1447,7 +1871,7 @@ function WorkspaceViewInner({
       if (typeof window !== "undefined") {
         try {
           window.sessionStorage.setItem(
-            `offbyone_exec_result_${activeTask.id}`,
+            `offbyone_exec_result_${activeTask.id}_${taskContentVersion}`,
             JSON.stringify({
               executionResult: result,
               executionStatus: result.status,
@@ -1584,6 +2008,14 @@ function WorkspaceViewInner({
         descText = "No description provided."
       }
 
+      const fallbackExamples = Array.isArray(taskDetail.testCases)
+        ? taskDetail.testCases.slice(0, 3).map((tc: any, i: number) => ({
+            input: tc.input || "",
+            output: tc.expected ?? tc.expectedOutput ?? tc.output ?? "",
+            explanation: tc.explanation || `Sample test case ${i + 1}`,
+          }))
+        : []
+
       return {
         ...p,
         title: p.title || activeTask.title || "Problem Specification",
@@ -1591,7 +2023,7 @@ function WorkspaceViewInner({
         description: descText,
         inputFormat: p.inputFormat || "Standard input format according to C++ function signature.",
         outputFormat: p.outputFormat || "Standard output format or return value.",
-        examples: Array.isArray(p.examples) ? p.examples : [],
+        examples: Array.isArray(p.examples) && p.examples.length > 0 ? p.examples : fallbackExamples,
         constraints: Array.isArray(p.constraints)
           ? p.constraints
           : ["C++17 / C++20 compliance", "Optimal time and memory bounds"],
@@ -1622,7 +2054,7 @@ function WorkspaceViewInner({
           : Array.isArray(taskDetail.testCases)
           ? taskDetail.testCases.slice(0, 3).map((tc: any, i: number) => ({
               input: tc.input || "",
-              output: tc.expected || tc.output || "",
+              output: tc.expected ?? tc.expectedOutput ?? tc.output ?? "",
               explanation: tc.explanation || `Sample test case ${i + 1}`,
             }))
           : [],
@@ -1633,12 +2065,19 @@ function WorkspaceViewInner({
       }
     }
 
-    if (taskDetail?.description || taskDetail?.markdown || taskDetail?.content) {
+    if (
+      taskDetail?.problemStatement ||
+      taskDetail?.description ||
+      taskDetail?.markdown ||
+      taskDetail?.content
+    ) {
       return {
         title: taskDetail.title || activeTask.title || "Problem Specification",
         difficulty: (taskDetail.difficulty || "Medium") as "Easy" | "Medium" | "Hard",
         description:
-          typeof taskDetail.description === "string"
+          typeof taskDetail.problemStatement === "string" && taskDetail.problemStatement.trim()
+            ? taskDetail.problemStatement
+            : typeof taskDetail.description === "string"
             ? taskDetail.description
             : typeof taskDetail.markdown === "string"
             ? taskDetail.markdown
@@ -1650,7 +2089,7 @@ function WorkspaceViewInner({
         examples: Array.isArray(taskDetail.testCases)
           ? taskDetail.testCases.slice(0, 3).map((tc: any, i: number) => ({
               input: tc.input || "",
-              output: tc.expected || tc.output || "",
+              output: tc.expected ?? tc.expectedOutput ?? tc.output ?? "",
               explanation: tc.explanation || `Sample test case ${i + 1}`,
             }))
           : [],
@@ -1702,10 +2141,10 @@ function WorkspaceViewInner({
           </div>
           <div className="space-y-1.5">
             <h2 className="text-base font-bold text-[#111827] dark:text-slate-100">
-              Không thể tải bài học
+              Unable to load lesson
             </h2>
             <p className="text-xs leading-relaxed text-[#4B5563] dark:text-slate-400">
-              {nodeLoadError || "Dữ liệu bài học chưa sẵn sàng hoặc đã bị xóa."}
+              {nodeLoadError || "Lesson data is not ready or has been removed."}
             </p>
           </div>
           <div className="flex items-center justify-center gap-2.5 pt-1">
@@ -1817,12 +2256,8 @@ function WorkspaceViewInner({
             type="button"
             onClick={() => {
               setHasNewHintAlert(false)
-              if (activeMode === "coding") {
-                if (codingMode === "visualize") {
-                  setVizRightTab((prev) => (prev === "zero" ? "inspector" : "zero"))
-                } else {
-                  setCodeLeftTab((prev) => (prev === "zero" ? "problem" : "zero"))
-                }
+              if (activeMode === "coding" && codingMode === "visualize") {
+                setVizRightTab((prev) => (prev === "zero" ? "inspector" : "zero"))
               } else {
                 setActiveTool((prev) => (prev === "tutor" ? null : "tutor"))
               }
@@ -1830,10 +2265,8 @@ function WorkspaceViewInner({
             className={cn(
               "inline-flex h-8 items-center gap-2 rounded-lg border px-3 text-xs font-bold transition-all shadow-xs cursor-pointer",
               (
-                activeMode === "coding"
-                  ? codingMode === "visualize"
-                    ? vizRightTab === "zero"
-                    : codeLeftTab === "zero"
+                activeMode === "coding" && codingMode === "visualize"
+                  ? vizRightTab === "zero"
                   : activeTool === "tutor"
               )
                 ? "border-[#4F46E5] bg-[#E0E7FF] text-[#3730A3] dark:border-indigo-400 dark:bg-indigo-500/30 dark:text-white"
@@ -1847,9 +2280,6 @@ function WorkspaceViewInner({
             </span>
             <Sparkles className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />
             <span>Zero</span>
-            <span className="font-mono text-[10px] text-[#4F46E5] dark:text-indigo-400 opacity-80">
-              ({hintsRemaining}/3)
-            </span>
           </button>
 
           <div className="h-4 w-px bg-[#D1D8E3] dark:bg-slate-800 hidden sm:block" />
@@ -1972,7 +2402,7 @@ function WorkspaceViewInner({
                         ) : (
                           <p className="text-sm leading-7 text-[#4B5563] dark:text-slate-400">
                             <TheoryInlineText
-                              text={taskDetail?.summaryLead || node.description || "Nội dung lý thuyết đang được cập nhật."}
+                              text={taskDetail?.summaryLead || node.description || "Theory content is being updated."}
                               onOpenPdfSlides={() => setIsPdfModalOpen(true)}
                             />
                           </p>
@@ -2054,10 +2484,10 @@ function WorkspaceViewInner({
                     </div>
                     <div className="space-y-1">
                       <h3 className="text-sm font-bold text-[#111827] dark:text-slate-100">
-                        Chưa có câu hỏi Quiz hợp lệ cho bài học này
+                        No valid quiz questions available for this lesson
                       </h3>
                       <p className="text-xs text-[#4B5563] dark:text-slate-400">
-                        Dữ liệu trắc nghiệm bị trống hoặc chưa đúng cấu trúc. Bạn có thể sinh lại bài học ngay.
+                        Quiz data is empty or malformed. You can regenerate this lesson now.
                       </p>
                     </div>
                     <div className="flex items-center justify-center gap-2.5">
@@ -2099,13 +2529,23 @@ function WorkspaceViewInner({
                             </span>
                           </div>
                           <div className="flex items-center gap-2 font-mono text-xs">
-                            {isCurrentQCorrect ? (
-                              <span className="inline-flex items-center gap-1 rounded-md border border-[#A7F3D0] bg-[#E6F4EE] px-2.5 py-0.5 font-bold text-[#059669] dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-400">
-                                <Check className="size-3 stroke-[3]" /> Correct
-                              </span>
-                            ) : isCurrentQChecked ? (
-                              <span className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-rose-50 px-2.5 py-0.5 font-bold text-rose-600 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-400">
-                                <X className="size-3 stroke-[3]" /> Incorrect
+                            {isQuizSubmitted ? (
+                              isCurrentQCorrect ? (
+                                <span className="inline-flex items-center gap-1 rounded-md border border-[#A7F3D0] bg-[#E6F4EE] px-2.5 py-0.5 font-bold text-[#059669] dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-400">
+                                  <Check className="size-3 stroke-[3]" /> Correct
+                                </span>
+                              ) : currentQSelectedOption ? (
+                                <span className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-rose-50 px-2.5 py-0.5 font-bold text-rose-600 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-400">
+                                  <X className="size-3 stroke-[3]" /> Incorrect
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-0.5 font-bold text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300">
+                                  Unanswered
+                                </span>
+                              )
+                            ) : currentQSelectedOption ? (
+                              <span className="inline-flex items-center gap-1 rounded-md border border-[#C7D2FE] bg-[#EEF2FF] px-2.5 py-0.5 font-bold text-[#4F46E5] dark:border-indigo-500/35 dark:bg-indigo-500/15 dark:text-indigo-300">
+                                Answered
                               </span>
                             ) : (
                               <span className="text-[#94A3B8] dark:text-slate-500">Unanswered</span>
@@ -2124,36 +2564,26 @@ function WorkspaceViewInner({
                       <div className="space-y-3">
                         {currentQ.options.map((option: any, optIdx: number) => {
                           const isSelected = currentQSelectedOption === option.id
-                          const isSelectedCorrect = isCurrentQChecked && isSelected && isCurrentQCorrect
-                          const isSelectedIncorrect = isCurrentQChecked && isSelected && !isCurrentQCorrect
-                          const expectedCorrect = currentQState.correctOption
-                          const matchesExpected =
-                            expectedCorrect !== undefined &&
-                            expectedCorrect !== null &&
-                            ((typeof expectedCorrect === "number" && expectedCorrect === optIdx) ||
-                              (typeof expectedCorrect === "string" &&
-                                (expectedCorrect.trim().toUpperCase() === String(option.id || "").trim().toUpperCase() ||
-                                  expectedCorrect.trim().toLowerCase() === String(option.text || "").trim().toLowerCase() ||
-                                  (/^\d+$/.test(expectedCorrect.trim()) && Number(expectedCorrect.trim()) === optIdx))))
-                          const isRevealedCorrect =
-                            isCurrentQChecked &&
-                            !isSelected &&
-                            !isCurrentQCorrect &&
-                            (Boolean(option.isCorrect) || matchesExpected)
+                          const isSelectedCorrect = isQuizSubmitted && isSelected && isCurrentQCorrect
+                          const isSelectedIncorrect = isQuizSubmitted && isSelected && !isCurrentQCorrect
 
                           return (
                             <button
-                              key={option.id}
+                              key={`${quizQuestionIndex}-${optIdx}-${option.id}`}
                               type="button"
-                              disabled={isEvaluatingQuiz}
+                              disabled={isEvaluatingQuiz || isQuizSubmitted}
                               onClick={() => handleSelectQuizOption(option.id)}
                               className={cn(
-                                "relative flex w-full cursor-pointer items-center rounded-xl border p-4 text-left transition-all shadow-sm",
+                                "relative flex w-full items-center rounded-xl border p-4 text-left transition-all shadow-sm",
+                                isQuizSubmitted ? "cursor-default" : "cursor-pointer",
                                 isSelectedCorrect && "border-[#059669] bg-[#E6F4EE] ring-1 ring-[#059669] dark:border-emerald-500/80 dark:bg-emerald-500/15 dark:ring-emerald-500/50",
                                 isSelectedIncorrect && "border-rose-500 bg-rose-50 ring-1 ring-rose-400 dark:border-rose-500/80 dark:bg-rose-500/15 dark:ring-rose-500/50",
-                                isRevealedCorrect && "border-[#A7F3D0] bg-[#E6F4EE]/60 dark:border-emerald-500/40 dark:bg-emerald-500/5",
-                                !isCurrentQChecked && isSelected && "border-[#4F46E5] bg-[#EEF2FF] ring-1 ring-[#4F46E5] dark:border-indigo-500 dark:bg-indigo-500/15 dark:ring-indigo-500",
-                                !isSelectedCorrect && !isSelectedIncorrect && !isRevealedCorrect && !(!isCurrentQChecked && isSelected) && "border-[#D1D8E3] bg-[#FFFFFF] hover:border-[#4F46E5]/40 hover:bg-[#F8FAFC] dark:border-slate-800/80 dark:bg-[#121520] dark:hover:border-indigo-500/40 dark:hover:bg-[#161a29]"
+                                !isQuizSubmitted && isSelected && "border-[#4F46E5] bg-[#EEF2FF] ring-1 ring-[#4F46E5] dark:border-indigo-500 dark:bg-indigo-500/15 dark:ring-indigo-500",
+                                !isSelectedCorrect && !isSelectedIncorrect && !(!isQuizSubmitted && isSelected) && (
+                                  isQuizSubmitted
+                                    ? "border-[#D1D8E3]/70 bg-[#FFFFFF]/70 opacity-75 dark:border-slate-800/60 dark:bg-[#121520]/60"
+                                    : "border-[#D1D8E3] bg-[#FFFFFF] hover:border-[#4F46E5]/40 hover:bg-[#F8FAFC] dark:border-slate-800/80 dark:bg-[#121520] dark:hover:border-indigo-500/40 dark:hover:bg-[#161a29]"
+                                )
                               )}
                             >
                               <span
@@ -2161,12 +2591,11 @@ function WorkspaceViewInner({
                                   "flex size-8 shrink-0 items-center justify-center rounded-lg text-xs font-bold transition-colors",
                                   isSelectedCorrect && "bg-[#059669] text-white dark:bg-emerald-500 dark:text-[#0b0d14]",
                                   isSelectedIncorrect && "bg-rose-500 text-white",
-                                  isRevealedCorrect && "bg-[#E6F4EE] text-[#059669] dark:bg-emerald-500/30 dark:text-emerald-300",
-                                  !isCurrentQChecked && isSelected && "bg-[#4F46E5] text-white dark:bg-indigo-500",
-                                  !isSelectedCorrect && !isSelectedIncorrect && !isRevealedCorrect && !(!isCurrentQChecked && isSelected) && "bg-[#E4E9F2] text-[#111827] dark:bg-[#1e2336] dark:text-slate-300"
+                                  !isQuizSubmitted && isSelected && "bg-[#4F46E5] text-white dark:bg-indigo-500",
+                                  !isSelectedCorrect && !isSelectedIncorrect && !(!isQuizSubmitted && isSelected) && "bg-[#E4E9F2] text-[#111827] dark:bg-[#1e2336] dark:text-slate-300"
                                 )}
                               >
-                                {option.id}
+                                {["A", "B", "C", "D"][optIdx] || option.id}
                               </span>
 
                               <span
@@ -2202,54 +2631,63 @@ function WorkspaceViewInner({
                         })}
                       </div>
 
-                      {isCurrentQChecked && (
-                        <div
-                          className={cn(
-                            "rounded-xl border p-4.5 space-y-2 transition-all animate-in fade-in zoom-in-95",
-                            isCurrentQCorrect
-                              ? "border-[#A7F3D0] bg-[#E6F4EE] text-[#059669] dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-300"
-                              : "border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-300"
-                          )}
-                        >
-                          <div className="flex items-center gap-2 font-bold text-xs">
-                            {isCurrentQCorrect ? (
-                              <>
-                                <CheckCircle2 className="size-4 text-[#059669] dark:text-emerald-400" />
-                                <span className="text-[#059669] dark:text-emerald-400 uppercase tracking-wider">Correct!</span>
-                              </>
-                            ) : (
-                              <>
-                                <AlertTriangle className="size-4 text-rose-600 dark:text-rose-400" />
-                                <span className="text-rose-600 dark:text-rose-400 uppercase tracking-wider">Concept Guidance</span>
-                              </>
-                            )}
+                      {isQuizSubmitted && !isCurrentQCorrect && (
+                        <div className="flex items-center gap-2 rounded-xl border border-rose-300/70 bg-rose-50/70 px-4 py-3 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
+                          <AlertTriangle className="size-4 shrink-0 text-rose-500" />
+                          <span>
+                            {currentQSelectedOption
+                              ? "Incorrect selection. Try reviewing Theory or asking Zero for a hint before retrying."
+                              : "This question was left unanswered. Try reviewing Theory or asking Zero for a hint before retrying."}
+                          </span>
+                        </div>
+                      )}
+
+                      {showUnansweredConfirm && (
+                        <div className="rounded-xl border border-amber-400/60 bg-amber-50 p-4 shadow-sm dark:border-amber-500/40 dark:bg-amber-500/10 space-y-3">
+                          <div className="flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200">
+                            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-500" />
+                            <p className="leading-relaxed font-medium">
+                              You still have {unansweredQuizIndices.length} unanswered{" "}
+                              {unansweredQuizIndices.length === 1 ? "question" : "questions"} (
+                              {unansweredQuizIndices.map((i: number) => `Q${i + 1}`).join(", ")}). Complete them before submitting?
+                            </p>
                           </div>
-                          <p className="text-xs leading-relaxed text-[#4B5563] dark:text-slate-300">
-                            <TheoryInlineText
-                              text={String(
-                                currentQState.explanation ||
-                                  (isCurrentQCorrect ? currentQ.explanation : currentQ.clue) ||
-                                  ""
-                              )}
-                              onOpenPdfSlides={() => setIsPdfModalOpen(true)}
-                            />
-                          </p>
+                          <div className="flex flex-wrap items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowUnansweredConfirm(false)
+                                if (unansweredQuizIndices.length > 0) {
+                                  setQuizQuestionIndex(unansweredQuizIndices[0])
+                                }
+                              }}
+                              className="inline-flex h-8 cursor-pointer items-center rounded-lg bg-[#4F46E5] px-3.5 text-xs font-bold text-white hover:bg-[#4338CA] transition-colors"
+                            >
+                              Complete Remaining
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void executeSubmitQuiz()}
+                              className="inline-flex h-8 cursor-pointer items-center rounded-lg border border-amber-400/70 bg-white px-3.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-[#121520] dark:text-amber-200 dark:hover:bg-amber-500/20 transition-colors"
+                            >
+                              Submit Anyway
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {isQuizFailed && (
+                        <div className="flex items-center gap-2 rounded-xl border border-amber-400/50 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200">
+                          <AlertTriangle className="size-4 shrink-0 text-amber-500" />
+                          <span>
+                            Score {correctQuizQuestionsCount}/{quizQuestions.length} ({Math.round((correctQuizQuestionsCount / quizQuestions.length) * 100)}%) — Need at least 75% to unlock {nextTask ? "Coding" : "completion"}.
+                          </span>
                         </div>
                       )}
 
                       {/* Grounded Action Bar at Bottom of Quiz */}
                       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#D1D8E3] dark:border-slate-800/80 bg-[#FFFFFF] dark:bg-[#121520] p-4 shadow-sm">
                         <div className="flex items-center gap-2">
-                          {/* Ask Zero for a Hint Button */}
-                          <button
-                            type="button"
-                            onClick={() => setActiveTool((prev) => (prev === "tutor" ? null : "tutor"))}
-                            className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-3.5 text-xs font-semibold text-[#4F46E5] transition-colors hover:bg-[#E0E7FF] dark:border-indigo-500/40 dark:bg-indigo-500/15 dark:text-indigo-300 dark:hover:bg-indigo-500/25"
-                          >
-                            <Sparkles className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />
-                            <span>Ask Zero for a Hint</span>
-                          </button>
-
                           {/* Prev / Next Question Buttons */}
                           <button
                             type="button"
@@ -2274,26 +2712,55 @@ function WorkspaceViewInner({
 
                         <div className="flex items-center gap-2.5">
                           {isQuizFullyCompleted ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={handleRetryQuiz}
+                                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-[#D1D8E3] dark:border-slate-700 bg-[#F8FAFC] dark:bg-[#161a29] px-3.5 text-xs font-semibold text-[#374151] dark:text-slate-200 hover:border-[#4F46E5] dark:hover:border-indigo-500/60 transition-colors"
+                              >
+                                <RotateCcw className="size-3.5" />
+                                <span>Retry Quiz</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleCompleteQuizAndOpenCode}
+                                className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl bg-[#059669] px-4 text-xs font-bold text-white shadow-md shadow-[#059669]/20 transition-all hover:bg-[#047857] active:scale-[0.99] dark:bg-emerald-500 dark:text-[#0b0d14] dark:hover:bg-emerald-400"
+                              >
+                                <span>
+                                  {nextTask
+                                    ? `Proceed to Coding (${correctQuizQuestionsCount}/${quizQuestions.length})`
+                                    : `Complete Module (${correctQuizQuestionsCount}/${quizQuestions.length})`}
+                                </span>
+                                <ArrowRight className="size-3.5 stroke-[2.5]" />
+                              </button>
+                            </>
+                          ) : isQuizFailed ? (
                             <button
                               type="button"
-                              onClick={handleCompleteQuizAndOpenCode}
-                              className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl bg-[#059669] px-4 text-xs font-bold text-white shadow-md shadow-[#059669]/20 transition-all hover:bg-[#047857] active:scale-[0.99] dark:bg-emerald-500 dark:text-[#0b0d14] dark:hover:bg-emerald-400"
+                              onClick={handleRetryQuiz}
+                              className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl bg-[#4F46E5] px-5 text-xs font-bold text-white shadow-md shadow-[#4F46E5]/30 transition-all hover:bg-[#4338CA] active:scale-[0.99]"
                             >
-                              <span>
-                                {nextTask
-                                  ? `Quiz Completed (${quizQuestions.length}/${quizQuestions.length}) • Proceed to Coding`
-                                  : `Quiz Completed (${quizQuestions.length}/${quizQuestions.length}) • Complete Module`}
-                              </span>
-                              <ArrowRight className="size-3.5 stroke-[2.5]" />
+                              <RotateCcw className="size-3.5" />
+                              <span>Retry Quiz</span>
+                            </button>
+                          ) : quizQuestionIndex === quizQuestions.length - 1 || allQuizQuestionsSelected ? (
+                            <button
+                              type="button"
+                              disabled={isEvaluatingQuiz}
+                              onClick={handleRequestSubmitQuiz}
+                              className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl bg-[#4F46E5] px-5 text-xs font-bold text-white shadow-md shadow-[#4F46E5]/30 transition-all hover:bg-[#4338CA] disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.99]"
+                            >
+                              <span>{isEvaluatingQuiz ? "Submitting..." : "Submit Quiz"}</span>
                             </button>
                           ) : (
                             <button
                               type="button"
                               disabled={!currentQSelectedOption || isEvaluatingQuiz}
-                              onClick={handleCheckQuizAnswer}
+                              onClick={handleSaveAndNextQuestion}
                               className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl bg-[#4F46E5] px-5 text-xs font-bold text-white shadow-md shadow-[#4F46E5]/30 transition-all hover:bg-[#4338CA] disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.99]"
                             >
-                              <span>{isEvaluatingQuiz ? "Checking..." : isCurrentQChecked ? "Re-check Answer" : "Check Answer"}</span>
+                              <span>Submit</span>
+                              <ArrowRight className="size-3.5" />
                             </button>
                           )}
                         </div>
@@ -2309,21 +2776,45 @@ function WorkspaceViewInner({
                             <HelpCircle className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />
                             <span>Question Navigator</span>
                           </div>
-                          <span className="rounded-full bg-[#E6F4EE] border border-[#A7F3D0] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#059669] dark:bg-emerald-500/10 dark:border-emerald-500/30 dark:text-emerald-400">
-                            {correctQuizQuestionsCount}/{quizQuestions.length} Correct
-                          </span>
+                          {isQuizSubmitted ? (
+                            <span className="rounded-full bg-[#E6F4EE] border border-[#A7F3D0] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#059669] dark:bg-emerald-500/10 dark:border-emerald-500/30 dark:text-emerald-400">
+                              {correctQuizQuestionsCount}/{quizQuestions.length} Correct
+                            </span>
+                          ) : (
+                            <span className="rounded-full bg-[#EEF2FF] border border-[#C7D2FE] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#4F46E5] dark:bg-indigo-500/15 dark:border-indigo-500/30 dark:text-indigo-300">
+                              {answeredQuizQuestionsCount}/{quizQuestions.length} Answered
+                            </span>
+                          )}
                         </div>
 
                         {/* Progress bar */}
                         <div className="space-y-1.5">
                           <div className="flex items-center justify-between font-mono text-[10.5px] text-[#4B5563] dark:text-slate-400">
-                            <span>Accuracy Progress</span>
-                            <span>{Math.round((correctQuizQuestionsCount / quizQuestions.length) * 100)}%</span>
+                            <span>{isQuizSubmitted ? "Accuracy Progress" : "Completion Progress"}</span>
+                            <span>
+                              {Math.round(
+                                ((isQuizSubmitted ? correctQuizQuestionsCount : answeredQuizQuestionsCount) /
+                                  Math.max(1, quizQuestions.length)) *
+                                  100
+                              )}
+                              %
+                            </span>
                           </div>
                           <div className="h-2 w-full overflow-hidden rounded-full bg-[#E4E9F2] dark:bg-[#0d0f17] border border-[#D1D8E3] dark:border-slate-800/80 p-0.5">
                             <div
-                              className="h-full rounded-full bg-gradient-to-r from-[#4F46E5] to-[#059669] dark:from-indigo-500 dark:to-emerald-400 transition-all duration-300"
-                              style={{ width: `${(correctQuizQuestionsCount / quizQuestions.length) * 100}%` }}
+                              className={cn(
+                                "h-full rounded-full transition-all duration-300",
+                                isQuizSubmitted
+                                  ? "bg-gradient-to-r from-[#4F46E5] to-[#059669] dark:from-indigo-500 dark:to-emerald-400"
+                                  : "bg-[#4F46E5] dark:bg-indigo-500"
+                              )}
+                              style={{
+                                width: `${
+                                  ((isQuizSubmitted ? correctQuizQuestionsCount : answeredQuizQuestionsCount) /
+                                    Math.max(1, quizQuestions.length)) *
+                                  100
+                                }%`,
+                              }}
                             />
                           </div>
                         </div>
@@ -2333,8 +2824,9 @@ function WorkspaceViewInner({
                           {quizQuestions.map((_: any, idx: number) => {
                             const qKey = `Q${idx + 1}`
                             const qState = quizQuestionsMap[qKey]
-                            const isCorrect = Boolean(qState?.isCorrect)
-                            const isChecked = Boolean(qState?.checked)
+                            const hasSelection = Boolean(qState?.selected)
+                            const isCorrect = isQuizSubmitted && Boolean(qState?.isCorrect)
+                            const isWrong = isQuizSubmitted && !isCorrect
                             const isActive = quizQuestionIndex === idx
 
                             return (
@@ -2348,18 +2840,37 @@ function WorkspaceViewInner({
                                     ? "border-[#4F46E5] bg-[#EEF2FF] text-[#4F46E5] font-bold ring-1 ring-[#4F46E5] dark:border-indigo-500 dark:bg-indigo-500/20 dark:text-white"
                                     : isCorrect
                                     ? "border-[#A7F3D0] bg-[#E6F4EE] text-[#059669] hover:border-[#059669] dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-300"
-                                    : isChecked
+                                    : isWrong
                                     ? "border-rose-300 bg-rose-50 text-rose-600 hover:border-rose-500 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-300"
+                                    : !isQuizSubmitted && hasSelection
+                                    ? "border-[#C7D2FE] bg-[#EEF2FF]/70 text-[#4F46E5] hover:border-[#4F46E5] dark:border-indigo-500/35 dark:bg-indigo-500/10 dark:text-indigo-300"
                                     : "border-[#D1D8E3] bg-[#F1F5F9] text-[#4B5563] hover:border-[#4F46E5] hover:text-[#111827] dark:border-slate-800 dark:bg-[#0d0f17] dark:text-slate-400 dark:hover:text-slate-200"
                                 )}
                               >
                                 <div className="flex items-center gap-1 font-mono text-xs font-bold">
                                   <span>{qKey}</span>
                                   {isCorrect && <Check className="size-3 text-[#059669] dark:text-emerald-400 stroke-[3]" />}
-                                  {!isCorrect && isChecked && <X className="size-3 text-rose-500 dark:text-rose-400 stroke-[3]" />}
+                                  {isWrong && <X className="size-3 text-rose-500 dark:text-rose-400 stroke-[3]" />}
                                 </div>
-                                <span className="mt-1 font-mono text-[9.5px] uppercase tracking-wider text-[#4B5563] dark:text-slate-400">
-                                  {isCorrect ? "Done" : isActive ? "Viewing" : isChecked ? "Retry" : "Open"}
+                                <span
+                                  className={cn(
+                                    "mt-1 font-mono text-[9.5px] uppercase tracking-wider",
+                                    isCorrect
+                                      ? "text-[#059669] dark:text-emerald-400"
+                                      : isWrong
+                                      ? "text-rose-600 dark:text-rose-400"
+                                      : !isQuizSubmitted && hasSelection
+                                      ? "text-[#4F46E5] dark:text-indigo-300"
+                                      : "text-[#4B5563] dark:text-slate-400"
+                                  )}
+                                >
+                                  {isQuizSubmitted
+                                    ? isCorrect
+                                      ? "Correct"
+                                      : "Wrong"
+                                    : hasSelection
+                                    ? "Answered"
+                                    : "Open"}
                                 </span>
                               </button>
                             )
@@ -2396,14 +2907,14 @@ function WorkspaceViewInner({
                           {/* Ask Zero for a Hint Button */}
                           <button
                             type="button"
-                            onClick={() => setActiveTool("tutor")}
+                            onClick={handleAskZeroForHint}
                             className="w-full flex items-center justify-between rounded-lg border border-[#C7D2FE] bg-[#EEF2FF] px-3 py-2 text-xs font-medium text-[#4F46E5] hover:bg-[#E0E7FF] transition-colors cursor-pointer dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300 dark:hover:bg-indigo-500/20"
                           >
                             <span className="flex items-center gap-2">
                               <Bot className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />
                               <span>Ask Zero for a Hint</span>
                             </span>
-                            <span className="font-mono text-[10px] text-[#4F46E5] dark:text-indigo-400">({hintsRemaining}/3)</span>
+                            <Sparkles className="size-3 text-[#4F46E5] dark:text-indigo-400" />
                           </button>
                         </div>
                       </div>
@@ -2421,82 +2932,41 @@ function WorkspaceViewInner({
               {codingMode === "code" ? (
                 <>
                   <div
-                    style={{ width: `${codeLeftPercent}%` }}
+                    style={{ width: `${problemWidthPx}px` }}
                     className="h-full shrink-0 flex flex-col rounded-xl border border-[#D1D8E3] dark:border-slate-800/80 bg-[#FFFFFF] dark:bg-[#111420] overflow-hidden shadow-sm"
                   >
-                    <div className="flex h-10 shrink-0 items-center gap-1 border-b border-[#D1D8E3] dark:border-slate-800/80 bg-[#F8FAFC] dark:bg-[#0d0f17] px-2">
-                      {(
-                        [
-                          { id: "problem", label: "Problem", icon: BookOpen },
-                          { id: "zero", label: "Zero AI", icon: Bot },
-                        ] as const
-                      ).map((tab) => {
-                        const Icon = tab.icon
-                        const isActive = codeLeftTab === tab.id
-                        return (
-                          <button
-                            key={tab.id}
-                            type="button"
-                            onClick={() => setCodeLeftTab(tab.id)}
-                            className={cn(
-                              "inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-colors",
-                              isActive
-                                ? "border border-[#C7D2FE] bg-[#FFFFFF] text-[#4F46E5] shadow-xs dark:border-indigo-500/45 dark:bg-indigo-500/20 dark:text-white"
-                                : "text-[#64748B] hover:text-[#111827] dark:text-slate-400 dark:hover:text-slate-200"
-                            )}
-                          >
-                            <Icon className="size-3 shrink-0" />
-                            <span className="truncate">{tab.label}</span>
-                          </button>
-                        )
-                      })}
-                    </div>
-
-                    <div className="flex-1 min-h-0 overflow-hidden">
-                      {codeLeftTab === "problem" ? (
-                        <ProblemDescriptionPanel
-                          problem={resolvedProblem}
-                          taskTitle={activeTask.title}
-                          className="h-full w-full bg-transparent border-none rounded-none"
-                        />
-                      ) : (
-                        <SocraticTutorPanel
-                          nodeId={node.id}
-                          nodeLabel={node.label}
-                          nodeComplexity={node.complexity || "O(N)"}
-                          taskId={activeTask.id}
-                          activeMode={activeMode}
-                          taskDetail={taskDetail}
-                          selectedOption={currentQSelectedOption}
-                          selectedQuizOptionObj={selectedQuizOptionObj}
-                          codeRunOutcome={codeRunOutcome}
-                          hintsRemaining={hintsRemaining}
-                          onUpdateHintsRemaining={handleUpdateHintsRemaining}
-                          onFocusFaultyLine={handleFocusFaultyLine}
-                          userCode={code}
-                          stderr={zeroLiveStderr}
-                          testResults={zeroLiveTestResults}
-                          quizQuestion={zeroSafeQuizQuestion}
-                          theoryContext={zeroTheoryContext}
-                          className="h-full w-full"
-                        />
-                      )}
-                    </div>
+                    <ProblemDescriptionPanel
+                      problem={resolvedProblem}
+                      taskTitle={activeTask.title}
+                      className="h-full w-full bg-transparent border-none rounded-none"
+                    />
                   </div>
 
                   <div
                     role="separator"
                     tabIndex={0}
-                    aria-label="Resize left column divider"
+                    aria-label="Resize problem description divider"
+                    title="Drag to resize · Double-click to reset"
                     onMouseDown={handleStartResizeCol}
-                    className="w-2.5 shrink-0 flex items-center justify-center cursor-col-resize group transition-colors select-none z-10"
+                    onDoubleClick={handleResetProblemWidth}
+                    className="w-2 shrink-0 flex items-center justify-center cursor-col-resize group transition-colors select-none z-10"
                   >
-                    <div className="w-1 h-8 rounded-full bg-[#D1D8E3] group-hover:bg-[#4F46E5] dark:bg-slate-800 dark:group-hover:bg-indigo-500/80 group-hover:w-1.5 transition-all" />
+                    <div
+                      className={cn(
+                        "w-0.5 h-full rounded-full transition-colors",
+                        isDraggingCol
+                          ? "bg-[#4F46E5] dark:bg-indigo-400"
+                          : "bg-transparent group-hover:bg-[#4F46E5]/70 dark:group-hover:bg-indigo-400/70"
+                      )}
+                    />
                   </div>
 
                   <div
                     ref={rightClusterRef}
-                    className="flex-1 min-w-0 h-full flex flex-col overflow-hidden gap-0"
+                    className={cn(
+                      "flex-1 min-w-[380px] h-full flex flex-col overflow-hidden gap-0",
+                      isAnyDragging && "pointer-events-none select-none"
+                    )}
                   >
                     <div
                       style={{ height: `${editorHeightPercent}%` }}
@@ -2557,27 +3027,29 @@ function WorkspaceViewInner({
                         </div>
                       </div>
 
-                      {codeRunOutcome === "warning" && (
+                      {codeRunOutcome === "warning" && realEditorError && (
                         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-rose-300 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 px-3.5 py-1.5 text-[11px]">
                           <div className="flex min-w-0 items-center gap-2 text-rose-700 dark:text-rose-300">
-                            <span className="inline-flex items-center gap-1 rounded bg-rose-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white tabular-nums">
-                              Line {socraticProfile.faultyLine.line}
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded bg-rose-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white tabular-nums">
+                              {realEditorError.line
+                                ? `Line ${realEditorError.line}`
+                                : executionResult?.verdict || executionResult?.errorType || "Error"}
                             </span>
                             <span className="truncate font-mono text-[10.5px] text-[#111827] dark:text-slate-200">
-                              {socraticProfile.faultyLine.codeToken}
+                              {realEditorError.message}
                             </span>
                           </div>
 
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleFocusFaultyLine(socraticProfile.faultyLine.line)
-                            }
-                            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-rose-300 bg-white dark:border-rose-500/40 dark:bg-[#121520] px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-600 dark:text-rose-300 transition-colors hover:border-rose-500 hover:text-rose-700 dark:hover:text-white"
-                          >
-                            <Target className="size-3 text-rose-500 dark:text-rose-400" />
-                            <span>Line {socraticProfile.faultyLine.line}</span>
-                          </button>
+                          {realEditorError.line && (
+                            <button
+                              type="button"
+                              onClick={() => handleFocusFaultyLine(realEditorError.line!)}
+                              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-rose-300 bg-white dark:border-rose-500/40 dark:bg-[#121520] px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-600 dark:text-rose-300 transition-colors hover:border-rose-500 hover:text-rose-700 dark:hover:text-white"
+                            >
+                              <Target className="size-3 text-rose-500 dark:text-rose-400" />
+                              <span>Line {realEditorError.line}</span>
+                            </button>
+                          )}
                         </div>
                       )}
 
@@ -2902,12 +3374,11 @@ function WorkspaceViewInner({
                           selectedOption={currentQSelectedOption}
                           selectedQuizOptionObj={selectedQuizOptionObj}
                           codeRunOutcome={codeRunOutcome}
-                          hintsRemaining={hintsRemaining}
-                          onUpdateHintsRemaining={handleUpdateHintsRemaining}
                           onFocusFaultyLine={handleFocusFaultyLine}
                           userCode={code}
                           stderr={zeroLiveStderr}
                           testResults={zeroLiveTestResults}
+                          codingContext={zeroCodingContext}
                           quizQuestion={zeroSafeQuizQuestion}
                           theoryContext={zeroTheoryContext}
                           traceContext={
@@ -2932,36 +3403,79 @@ function WorkspaceViewInner({
           )}
         </div>
 
-        {activeMode !== "coding" && activeTool === "tutor" && (
-          <aside
-            aria-label="Zero Socratic Companion"
-            className="w-[380px] shrink-0 h-full border-l border-[#D1D8E3] dark:border-slate-800/80 bg-[#F8FAFC] dark:bg-[#0d101a] z-30 flex flex-col transition-all duration-200 animate-in slide-in-from-right-4 fade-in"
+        {activeMode === "coding" && codingMode === "code" && activeTool === "tutor" && isXlViewport && (
+          <div
+            role="separator"
+            tabIndex={0}
+            aria-label="Resize Zero AI sidebar divider"
+            title="Drag to resize · Double-click to reset"
+            onMouseDown={handleStartResizeZeroCol}
+            onDoubleClick={handleResetZeroWidth}
+            className="w-2 shrink-0 flex items-center justify-center cursor-col-resize group bg-[#EEF1F6] dark:bg-[#0b0d14] transition-colors select-none z-30"
           >
-            <SocraticTutorPanel
-              nodeId={node.id}
-              nodeLabel={node.label}
-              nodeComplexity={node.complexity || "O(N)"}
-              taskId={activeTask.id}
-              activeMode={activeMode}
-              taskDetail={taskDetail}
-              selectedOption={currentQSelectedOption}
-              selectedQuizOptionObj={selectedQuizOptionObj}
-              codeRunOutcome={codeRunOutcome}
-              hintsRemaining={hintsRemaining}
-              onUpdateHintsRemaining={handleUpdateHintsRemaining}
-              onFocusFaultyLine={handleFocusFaultyLine}
-              userCode={code}
-              stderr={zeroLiveStderr}
-              testResults={zeroLiveTestResults}
-              quizQuestion={zeroSafeQuizQuestion}
-              theoryContext={zeroTheoryContext}
-              onClose={() => setActiveTool(null)}
+            <div
+              className={cn(
+                "w-0.5 h-full rounded-full transition-colors",
+                isDraggingZeroCol
+                  ? "bg-[#4F46E5] dark:bg-indigo-400"
+                  : "bg-transparent group-hover:bg-[#4F46E5]/70 dark:group-hover:bg-indigo-400/70"
+              )}
             />
-          </aside>
+          </div>
+        )}
+
+        {activeTool === "tutor" && !(activeMode === "coding" && codingMode === "visualize") && (
+          <>
+            {activeMode === "coding" && !isXlViewport && (
+              <div
+                aria-hidden="true"
+                onClick={() => setActiveTool(null)}
+                className="fixed inset-0 top-14 z-30 bg-black/40 backdrop-blur-[1px]"
+              />
+            )}
+            <aside
+              aria-label="Zero Socratic Companion"
+              style={
+                activeMode === "coding" && isXlViewport
+                  ? { width: `${zeroWidthPx}px` }
+                  : undefined
+              }
+              className={cn(
+                "shrink-0 border-l border-[#D1D8E3] dark:border-slate-800/80 bg-[#F8FAFC] dark:bg-[#0d101a] flex flex-col transition-shadow duration-200",
+                activeMode === "coding" && !isXlViewport
+                  ? "fixed right-0 top-14 bottom-0 z-40 w-[360px] max-w-[90vw] shadow-2xl animate-in slide-in-from-right-4 fade-in"
+                  : activeMode === "coding"
+                  ? "h-full z-30"
+                  : "w-[380px] h-full z-30 animate-in slide-in-from-right-4 fade-in"
+              )}
+            >
+              <SocraticTutorPanel
+                nodeId={node.id}
+                nodeLabel={node.label}
+                nodeComplexity={node.complexity || "O(N)"}
+                taskId={activeTask.id}
+                activeMode={activeMode}
+                taskDetail={taskDetail}
+                selectedOption={currentQSelectedOption}
+                selectedQuizOptionObj={selectedQuizOptionObj}
+                codeRunOutcome={codeRunOutcome}
+                onFocusFaultyLine={handleFocusFaultyLine}
+                userCode={code}
+                stderr={zeroLiveStderr}
+                testResults={zeroLiveTestResults}
+                codingContext={zeroCodingContext}
+                quizQuestion={zeroSafeQuizQuestion}
+                quizContext={zeroQuizContext}
+                theoryContext={zeroTheoryContext}
+                hintRequestNonce={hintRequestNonce}
+                onClose={() => setActiveTool(null)}
+              />
+            </aside>
+          </>
         )}
       </main>
 
-      {(isDraggingCol || isDraggingCol2 || isDraggingRow || isDraggingMidRow) && (
+      {isAnyDragging && (
         <div
           className="fixed inset-0 z-50 pointer-events-auto select-none"
           style={{

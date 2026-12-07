@@ -8,14 +8,12 @@ import {
   CheckCircle2,
   FileText,
   Loader2,
-  Lock,
   RotateCcw,
   Send,
   ShieldCheck,
   Sparkles,
   Square,
   Target,
-  Unlock,
   User,
   X,
 } from "lucide-react"
@@ -26,7 +24,8 @@ import {
   clearZeroTutorHistory,
   fetchZeroTutorHistory,
   streamZeroTutorChat,
-  type ZeroHintTier,
+  type ZeroCodingContext,
+  type ZeroQuizContext,
   type ZeroTutorChatPayload,
 } from "@/services/tutorService"
 
@@ -45,8 +44,6 @@ export interface SocraticTutorPanelProps {
     isCorrect: boolean
   } | null
   codeRunOutcome: "initial" | "warning" | "passed"
-  hintsRemaining: number
-  onUpdateHintsRemaining: (nextHints: number) => void
   onFocusFaultyLine?: (lineNumber: number) => void
   onClose?: () => void
   traceContext?: {
@@ -59,18 +56,20 @@ export interface SocraticTutorPanelProps {
   userCode?: string
   stderr?: string
   testResults?: unknown
+  codingContext?: ZeroCodingContext | null
   quizQuestion?: {
     prompt: string
     options: Array<{ id: string; text: string }>
     selectedOption?: string | null
   } | null
+  quizContext?: ZeroQuizContext | null
   theoryContext?: string
+  hintRequestNonce?: number
 }
 
 interface StreamItem {
   id: string
   kind: "hint" | "user" | "assistant"
-  tier?: ZeroHintTier
   content: string
   isStreaming?: boolean
   isError?: boolean
@@ -78,20 +77,13 @@ interface StreamItem {
 
 interface ZeroSessionState {
   items: StreamItem[]
-  unlockedTiers: ZeroHintTier[]
-}
-
-const TIER_LABELS: Record<ZeroHintTier, string> = {
-  1: "Conceptual Probe",
-  2: "Logic / Bug Pinpoint",
-  3: "Structured Approach",
 }
 
 const sessionStore = new Map<string, ZeroSessionState>()
 const hydratedSessionKeys = new Set<string>()
 
 function getSession(key: string): ZeroSessionState {
-  return sessionStore.get(key) || { items: [], unlockedTiers: [] }
+  return sessionStore.get(key) || { items: [] }
 }
 
 function ZeroThinkingIndicator({ activeMode }: { activeMode: "theory" | "quiz" | "coding" }) {
@@ -154,15 +146,17 @@ export function SocraticTutorPanel({
   taskDetail,
   selectedOption,
   codeRunOutcome,
-  onUpdateHintsRemaining,
   onFocusFaultyLine,
   onClose,
   traceContext,
   userCode,
   stderr,
   testResults,
+  codingContext,
   quizQuestion,
+  quizContext,
   theoryContext,
+  hintRequestNonce = 0,
 }: SocraticTutorPanelProps) {
   const sessionKey = `${nodeId}:${activeMode}`
   const profile = React.useMemo(
@@ -178,14 +172,14 @@ export function SocraticTutorPanel({
 
   const abortRef = React.useRef<AbortController | null>(null)
   const streamEndRef = React.useRef<HTMLDivElement>(null)
-  const tierCardRefs = React.useRef<Record<number, HTMLDivElement | null>>({})
 
   React.useEffect(() => {
     abortRef.current?.abort()
     abortRef.current = null
     setIsStreaming(false)
     setActiveResourceView(null)
-    setSession(getSession(sessionKey))
+    const existing = getSession(sessionKey)
+    setSession((prev) => (prev === existing ? prev : existing))
 
     if (hydratedSessionKeys.has(sessionKey)) return
 
@@ -197,19 +191,10 @@ export function SocraticTutorPanel({
         const hydratedItems: StreamItem[] = (res.messages || []).map((m, idx) => ({
           id: m.id || `hist-${idx}-${Date.now()}`,
           kind: m.role === "user" ? "user" : m.tier ? "hint" : "assistant",
-          tier: m.tier,
           content: m.content || "",
         }))
-        const tierSet = new Set<ZeroHintTier>()
-        for (let t = 1; t <= Math.min(3, Math.max(0, res.unlocked_tier || 0)); t++) {
-          tierSet.add(t as ZeroHintTier)
-        }
-        for (const item of hydratedItems) {
-          if (item.tier) tierSet.add(item.tier)
-        }
         const nextState: ZeroSessionState = {
           items: hydratedItems,
-          unlockedTiers: Array.from(tierSet).sort() as ZeroHintTier[],
         }
         sessionStore.set(sessionKey, nextState)
         setSession(nextState)
@@ -244,9 +229,6 @@ export function SocraticTutorPanel({
     })
   }, [])
 
-  const unlockedCount = session.unlockedTiers.length
-  const remainingHints = Math.max(0, 3 - unlockedCount)
-
   const buildHistory = React.useCallback((items: StreamItem[]) => {
     return items
       .filter((item) => item.content.trim().length > 0 && !item.isError)
@@ -260,13 +242,12 @@ export function SocraticTutorPanel({
   const buildPayload = React.useCallback(
     (
       mode: "hint" | "chat",
-      opts: { tier?: ZeroHintTier; message?: string; historyItems: StreamItem[] }
+      opts: { message?: string; historyItems: StreamItem[] }
     ): ZeroTutorChatPayload => {
       const payload: ZeroTutorChatPayload = {
         node_id: nodeId,
         task_type: activeMode,
         mode,
-        tier: opts.tier,
         message: opts.message || "",
         history: buildHistory(opts.historyItems),
       }
@@ -275,7 +256,11 @@ export function SocraticTutorPanel({
         if (userCode) payload.user_code = userCode
         if (stderr) payload.stderr = stderr
         if (testResults) payload.test_results = testResults
+        if (codingContext) payload.codingContext = codingContext
       } else if (activeMode === "quiz") {
+        if (quizContext) {
+          payload.quizContext = quizContext
+        }
         if (quizQuestion) {
           payload.quiz_question = {
             prompt: quizQuestion.prompt,
@@ -296,6 +281,8 @@ export function SocraticTutorPanel({
       userCode,
       stderr,
       testResults,
+      codingContext,
+      quizContext,
       quizQuestion,
       selectedOption,
       theoryContext,
@@ -305,8 +292,7 @@ export function SocraticTutorPanel({
   const runStreamRequest = React.useCallback(
     async (
       payload: ZeroTutorChatPayload,
-      assistantItemId: string,
-      onCompleteTier?: ZeroHintTier
+      assistantItemId: string
     ) => {
       abortRef.current?.abort()
       const controller = new AbortController()
@@ -347,23 +333,12 @@ export function SocraticTutorPanel({
           controller.signal
         )
 
-        updateSession((prev) => {
-          const nextUnlocked =
-            onCompleteTier && !prev.unlockedTiers.includes(onCompleteTier)
-              ? ([...prev.unlockedTiers, onCompleteTier].sort() as ZeroHintTier[])
-              : prev.unlockedTiers
-          return {
-            unlockedTiers: nextUnlocked,
-            items: prev.items.map((item) =>
-              item.id === assistantItemId ? { ...item, isStreaming: false } : item
-            ),
-          }
-        })
-
-        if (onCompleteTier) {
-          const nextRemaining = Math.max(0, 3 - Math.max(unlockedCount + 1, onCompleteTier))
-          onUpdateHintsRemaining(nextRemaining)
-        }
+        updateSession((prev) => ({
+          ...prev,
+          items: prev.items.map((item) =>
+            item.id === assistantItemId ? { ...item, isStreaming: false } : item
+          ),
+        }))
       } catch (err: any) {
         const aborted = err?.name === "AbortError" || controller.signal.aborted
         updateSession((prev) => ({
@@ -390,55 +365,38 @@ export function SocraticTutorPanel({
         setIsStreaming(false)
       }
     },
-    [scrollToBottom, updateSession, unlockedCount, onUpdateHintsRemaining]
+    [scrollToBottom, updateSession]
   )
 
-  const handleRequestHintTier = React.useCallback(
-    async (tier: ZeroHintTier) => {
-      if (session.unlockedTiers.includes(tier)) {
-        const el = tierCardRefs.current[tier]
-        if (el) {
-          el.scrollIntoView({ behavior: "smooth", block: "center" })
-        }
-        return
-      }
-      if (isStreaming) return
+  const handleRequestHint = React.useCallback(async () => {
+    if (isStreaming) return
 
-      const itemId = `hint-t${tier}-${Date.now()}`
-      const historySnapshot = session.items
-      updateSession((prev) => ({
-        unlockedTiers: prev.unlockedTiers.includes(tier)
-          ? prev.unlockedTiers
-          : ([...prev.unlockedTiers, tier].sort() as ZeroHintTier[]),
-        items: [
-          ...prev.items,
-          {
-            id: itemId,
-            kind: "hint",
-            tier,
-            content: "",
-            isStreaming: true,
-          },
-        ],
-      }))
+    const itemId = `hint-${Date.now()}`
+    const historySnapshot = session.items
+    updateSession((prev) => ({
+      ...prev,
+      items: [
+        ...prev.items,
+        {
+          id: itemId,
+          kind: "hint",
+          content: "",
+          isStreaming: true,
+        },
+      ],
+    }))
 
-      const payload = buildPayload("hint", { tier, historyItems: historySnapshot })
-      await runStreamRequest(payload, itemId, tier)
-    },
-    [session.unlockedTiers, session.items, isStreaming, updateSession, buildPayload, runStreamRequest]
-  )
+    const payload = buildPayload("hint", { historyItems: historySnapshot })
+    await runStreamRequest(payload, itemId)
+  }, [session.items, isStreaming, updateSession, buildPayload, runStreamRequest])
 
-  const handleNextHint = React.useCallback(() => {
-    const nextTier = ([1, 2, 3] as ZeroHintTier[]).find(
-      (t) => !session.unlockedTiers.includes(t)
-    )
-    if (nextTier) {
-      void handleRequestHintTier(nextTier)
-    } else {
-      const el = tierCardRefs.current[3]
-      el?.scrollIntoView({ behavior: "smooth", block: "center" })
+  const lastHandledNonceRef = React.useRef<number>(0)
+  React.useEffect(() => {
+    if (hintRequestNonce > 0 && hintRequestNonce !== lastHandledNonceRef.current) {
+      lastHandledNonceRef.current = hintRequestNonce
+      void handleRequestHint()
     }
-  }, [session.unlockedTiers, handleRequestHintTier])
+  }, [hintRequestNonce, handleRequestHint])
 
   const handleSendChat = React.useCallback(async () => {
     const text = inputText.trim()
@@ -476,14 +434,13 @@ export function SocraticTutorPanel({
       await clearZeroTutorHistory(nodeId, activeMode)
     } catch {
     } finally {
-      const emptyState: ZeroSessionState = { items: [], unlockedTiers: [] }
+      const emptyState: ZeroSessionState = { items: [] }
       sessionStore.set(sessionKey, emptyState)
       hydratedSessionKeys.add(sessionKey)
       setSession(emptyState)
-      onUpdateHintsRemaining(3)
       setIsResetting(false)
     }
-  }, [isResetting, nodeId, activeMode, sessionKey, onUpdateHintsRemaining])
+  }, [isResetting, nodeId, activeMode, sessionKey])
 
   return (
     <div
@@ -587,43 +544,6 @@ export function SocraticTutorPanel({
           </div>
         )}
 
-        <div className="mt-2.5 space-y-1.5">
-          <div className="flex items-center justify-between text-[10px]">
-            <span className="font-mono font-bold tracking-wider text-[#4B5563] dark:text-slate-400 uppercase">
-              Progressive Hint Ladder
-            </span>
-            <span className="font-mono font-semibold text-[#4F46E5] dark:text-indigo-400">
-              {unlockedCount}/3 Tiers Unlocked
-            </span>
-          </div>
-
-          <div className="grid grid-cols-3 gap-1 rounded-xl border border-[#D1D8E3] dark:border-slate-800 bg-[#E4E9F2] dark:bg-[#121520] p-1">
-            {([1, 2, 3] as ZeroHintTier[]).map((tierNum) => {
-              const isUnlocked = session.unlockedTiers.includes(tierNum)
-              return (
-                <button
-                  key={tierNum}
-                  type="button"
-                  disabled={isStreaming && !isUnlocked}
-                  onClick={() => void handleRequestHintTier(tierNum)}
-                  className={cn(
-                    "flex cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 text-[10.5px] font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-50",
-                    isUnlocked
-                      ? "border border-[#C7D2FE] bg-[#FFFFFF] text-[#4F46E5] shadow-xs font-bold dark:border-indigo-500/40 dark:bg-indigo-500/20 dark:text-indigo-200"
-                      : "text-[#64748B] hover:text-[#111827] hover:bg-white/60 dark:text-slate-400 dark:hover:text-slate-200 dark:hover:bg-slate-800/50"
-                  )}
-                >
-                  {isUnlocked ? (
-                    <Unlock className="size-3 shrink-0 text-[#4F46E5] dark:text-indigo-400" />
-                  ) : (
-                    <Lock className="size-3 shrink-0 text-[#94A3B8] dark:text-slate-500" />
-                  )}
-                  <span>Tier {tierNum}</span>
-                </button>
-              )
-            })}
-          </div>
-        </div>
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3.5 space-y-3 custom-scrollbar">
@@ -636,18 +556,15 @@ export function SocraticTutorPanel({
               Zero is ready to guide you
             </p>
             <p className="text-[11px] leading-relaxed text-[#4B5563] dark:text-slate-400 max-w-[260px]">
-              Unlock a Progressive Hint tier or ask a question below. Zero uses Socratic reasoning without spoiling the solution.
+              Click &ldquo;Ask Zero for a Hint&rdquo; or ask a question below. Zero uses Socratic reasoning without spoiling the solution.
             </p>
           </div>
         ) : (
           session.items.map((item) => {
-            if (item.kind === "hint" && item.tier) {
+            if (item.kind === "hint") {
               return (
                 <div
                   key={item.id}
-                  ref={(el) => {
-                    if (item.tier) tierCardRefs.current[item.tier] = el
-                  }}
                   className={cn(
                     "rounded-xl border p-3 space-y-1.5 shadow-xs",
                     item.isError
@@ -657,9 +574,8 @@ export function SocraticTutorPanel({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 rounded-md border border-indigo-500/30 bg-indigo-500/15 px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wide text-[#4F46E5] dark:text-indigo-300">
-                      <span>TIER {item.tier}</span>
-                      <span className="text-slate-500">•</span>
-                      <span>{TIER_LABELS[item.tier]}</span>
+                      <Sparkles className="size-2.5" />
+                      <span>Socratic Hint</span>
                     </span>
                     {item.isStreaming && (
                       <Loader2 className="size-3 animate-spin text-indigo-400" />
@@ -832,15 +748,11 @@ export function SocraticTutorPanel({
         <button
           type="button"
           disabled={isStreaming}
-          onClick={handleNextHint}
+          onClick={() => void handleRequestHint()}
           className="inline-flex h-8 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-transparent bg-[#4F46E5] hover:bg-[#4338CA] text-xs font-bold text-white shadow-xs transition-all active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50 dark:border-indigo-500/40 dark:bg-indigo-500/20 dark:text-indigo-200 dark:hover:bg-indigo-500/30"
         >
           <Sparkles className="size-3.5 text-white dark:text-indigo-400" />
-          <span>
-            {remainingHints > 0
-              ? `Ask Zero for Next Hint (${remainingHints}/3 Left)`
-              : "All 3 Hint Tiers Unlocked"}
-          </span>
+          <span>Ask Zero for a Hint</span>
         </button>
 
         <div className="flex items-end gap-1.5">

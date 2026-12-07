@@ -2,7 +2,8 @@
 
 import * as React from "react"
 import { Handle, Position } from "@xyflow/react"
-import { Check, FileText, Lock, RefreshCw, Sparkles } from "lucide-react"
+import { Check, FileText, Lock, Sparkles } from "lucide-react"
+import { formatNodeDifficultyBadge } from "./ragTypes"
 
 function CustomRoadmapNode({ data }) {
   const status = data?.status || "locked"
@@ -297,12 +298,18 @@ function CustomRoadmapNode({ data }) {
         </span>
 
         <div className="mt-1 flex w-full items-center justify-center gap-1.5 whitespace-nowrap font-mono text-[10.5px] tabular-nums">
-          <span
-            className={`truncate max-w-[116px] ${complexityColor}`}
-            title={data?.target_complexity || data?.complexity || "O(N)"}
-          >
-            {data?.target_complexity || data?.complexity || "O(N)"}
-          </span>
+          {(() => {
+            const rawBadge = data?.target_complexity || data?.complexity || "O(N)"
+            const displayBadge = formatNodeDifficultyBadge(rawBadge) || rawBadge
+            return (
+              <span
+                className={`truncate max-w-[116px] ${complexityColor}`}
+                title={displayBadge}
+              >
+                {displayBadge}
+              </span>
+            )
+          })()}
           <span className="shrink-0 text-text-muted opacity-50">•</span>
           <span
             className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-mono font-semibold ${
@@ -315,7 +322,7 @@ function CustomRoadmapNode({ data }) {
           </span>
         </div>
 
-        {groundingStatus === "grounded" && matchedFileCount > 0 && (
+        {(groundingStatus === "grounded" || groundingStatus === "update_available") && matchedFileCount > 0 && (
           <div className="mt-1.5 inline-flex items-center gap-1 rounded border border-[#7aa2f7]/30 bg-[#7aa2f7]/10 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-[#1d4ed8] dark:text-[#7aa2f7]">
             <FileText className="size-2.5" />
             <span>
@@ -328,20 +335,6 @@ function CustomRoadmapNode({ data }) {
           <span className="mt-1.5 rounded bg-[#292e42]/45 px-1.5 py-0.5 font-mono text-[9.5px] text-[#94A3B8] dark:text-amber-200/55">
             No slide
           </span>
-        )}
-
-        {hasUpdateAvailable && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation()
-              data?.onRefreshNode?.(data.id)
-            }}
-            className="mt-1.5 inline-flex cursor-pointer items-center gap-1 rounded border border-[#bb9af7]/45 bg-[#bb9af7]/10 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-[#7c3aed] dark:text-[#bb9af7] hover:bg-[#bb9af7]/20 transition-colors"
-          >
-            <RefreshCw className="size-2.5" />
-            <span>Refresh with new doc</span>
-          </button>
         )}
       </div>
     </div>
