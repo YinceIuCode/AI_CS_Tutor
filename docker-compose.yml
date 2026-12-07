@@ -25,6 +25,7 @@ services:
       - "${DOCKER_GID:-999}"
     security_opt:
       - seccomp:unconfined
+      - apparmor:unconfined
     healthcheck:
       test:
         [
