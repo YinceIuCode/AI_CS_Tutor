@@ -427,11 +427,6 @@ export function SocraticTutorPanel({
   const handleSendChat = React.useCallback(async () => {
     const text = inputText.trim()
     if (!text || isStreaming) return
-    if (isCodingHintLimited) {
-      if (isCodingHintsExhausted || (onConsumeCodingHint && !onConsumeCodingHint())) {
-        return
-      }
-    }
 
     setInputText("")
     const userItemId = `user-${Date.now()}`
@@ -452,9 +447,6 @@ export function SocraticTutorPanel({
   }, [
     inputText,
     isStreaming,
-    isCodingHintLimited,
-    isCodingHintsExhausted,
-    onConsumeCodingHint,
     session.items,
     updateSession,
     buildPayload,
@@ -773,7 +765,6 @@ export function SocraticTutorPanel({
           <textarea
             rows={1}
             value={inputText}
-            disabled={isCodingHintsExhausted}
             onChange={(e) => setInputText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
@@ -781,12 +772,8 @@ export function SocraticTutorPanel({
                 void handleSendChat()
               }
             }}
-            placeholder={
-              isCodingHintsExhausted
-                ? `Đã hết ${maxCodingHints}/${maxCodingHints} lượt hỏi gợi ý AI cho bài Coding này`
-                : "Reply to Zero or ask a question..."
-            }
-            className="max-h-24 min-h-[36px] flex-1 resize-none rounded-xl border border-[#CBD5E1] dark:border-slate-800 bg-[#FFFFFF] dark:bg-[#121520] px-3 py-2 text-xs text-[#111827] dark:text-slate-100 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+            placeholder="Reply to Zero or ask a question..."
+            className="max-h-24 min-h-[36px] flex-1 resize-none rounded-xl border border-[#CBD5E1] dark:border-slate-800 bg-[#FFFFFF] dark:bg-[#121520] px-3 py-2 text-xs text-[#111827] dark:text-slate-100 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
           />
           {isStreaming ? (
             <button
@@ -801,13 +788,9 @@ export function SocraticTutorPanel({
           ) : (
             <button
               type="button"
-              disabled={!inputText.trim() || isCodingHintsExhausted}
+              disabled={!inputText.trim()}
               onClick={() => void handleSendChat()}
-              title={
-                isCodingHintsExhausted
-                  ? `Bạn đã dùng hết ${maxCodingHints}/${maxCodingHints} lượt gợi ý AI cho bài Coding này.`
-                  : "Send message"
-              }
+              title="Send message"
               aria-label="Send message"
               className="inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-xl bg-indigo-600 hover:bg-indigo-500 px-3 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40 transition-colors"
             >

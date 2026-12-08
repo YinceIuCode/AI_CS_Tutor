@@ -299,6 +299,38 @@ def _embed_single_fallback(
     return embedding
 
 
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_MAX_REMOTE_EMBED_BATCH_SIZE = 32
+_MAX_EMBED_TEXT_CHARS = 8000
+
+
+def _sanitize_embed_text(text: Any) -> str:
+    cleaned = sanitize_postgres_text(str(text or ""))
+    cleaned = _CONTROL_CHARS_RE.sub(" ", cleaned)
+    cleaned = cleaned.encode("utf-8", errors="ignore").decode("utf-8", errors="ignore")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if len(cleaned) > _MAX_EMBED_TEXT_CHARS:
+        cleaned = cleaned[:_MAX_EMBED_TEXT_CHARS].strip()
+    return cleaned
+
+
+def _build_remote_embed_payload(
+    texts: list[str],
+    cfg: dict[str, Any],
+    endpoint: str,
+    input_type: Literal["passage", "query"],
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "model": cfg["model"],
+        "input": texts,
+        "dimensions": cfg["dimensions"],
+        "input_type": input_type,
+    }
+    if "integrate.api.nvidia.com" in endpoint.lower():
+        payload["truncate"] = "END"
+    return payload
+
+
 def _is_retryable_status(status_code: int) -> bool:
     return status_code == 429 or status_code >= 500
 
@@ -308,21 +340,33 @@ def _embed_batch_openai_sync(
     cfg: dict[str, Any],
     input_type: Literal["passage", "query"],
     timeout: float,
-) -> list[list[float]]:
+) -> list[list[float] | None]:
+    if not texts:
+        return []
+
+    sanitized_all = [_sanitize_embed_text(t) or " " for t in texts]
+    if len(sanitized_all) > _MAX_REMOTE_EMBED_BATCH_SIZE:
+        merged: list[list[float] | None] = []
+        for start in range(0, len(sanitized_all), _MAX_REMOTE_EMBED_BATCH_SIZE):
+            merged.extend(
+                _embed_batch_openai_sync(
+                    sanitized_all[start : start + _MAX_REMOTE_EMBED_BATCH_SIZE],
+                    cfg,
+                    input_type=input_type,
+                    timeout=timeout,
+                )
+            )
+        return merged
+
     endpoint = _normalize_embeddings_url(cfg["base_url"])
     headers = {
         "Authorization": f"Bearer {cfg['api_key']}",
         "Content-Type": "application/json",
     }
-    payload: dict[str, Any] = {
-        "model": cfg["model"],
-        "input": texts,
-        "dimensions": cfg["dimensions"],
-        "input_type": input_type,
-        "truncate": "END",
-    }
+    payload = _build_remote_embed_payload(sanitized_all, cfg, endpoint, input_type)
 
     last_exc: Exception | None = None
+    rejected_422_body: str | None = None
     with _SYNC_EMBED_SEMAPHORE:
         with httpx.Client(timeout=timeout) as client:
             for attempt in range(EMBED_MAX_RETRIES):
@@ -331,8 +375,25 @@ def _embed_batch_openai_sync(
                     if _is_retryable_status(resp.status_code) and attempt < EMBED_MAX_RETRIES - 1:
                         time.sleep(min(2**attempt, 8))
                         continue
+                    if resp.status_code == 422:
+                        rejected_422_body = resp.text[:500]
+                        if len(sanitized_all) > 1:
+                            logger.warning(
+                                "Embedding API returned 422 for batch=%d; binary-splitting to isolate rejected chunk(s). body=%s",
+                                len(sanitized_all),
+                                rejected_422_body,
+                            )
+                        break
+                    if resp.is_error:
+                        logger.error(
+                            "Embedding API error (sync) status=%s endpoint=%s batch=%d body=%s",
+                            resp.status_code,
+                            endpoint,
+                            len(sanitized_all),
+                            resp.text[:1000],
+                        )
                     resp.raise_for_status()
-                    return _parse_openai_embeddings(resp.json(), len(texts))
+                    return _parse_openai_embeddings(resp.json(), len(sanitized_all))
                 except httpx.HTTPStatusError as exc:
                     last_exc = exc
                     if _is_retryable_status(exc.response.status_code) and attempt < EMBED_MAX_RETRIES - 1:
@@ -345,6 +406,24 @@ def _embed_batch_openai_sync(
                         time.sleep(min(2**attempt, 8))
                         continue
                     raise
+
+    if rejected_422_body is not None:
+        if len(sanitized_all) > 1:
+            mid = len(sanitized_all) // 2
+            left = _embed_batch_openai_sync(
+                sanitized_all[:mid], cfg, input_type=input_type, timeout=timeout
+            )
+            right = _embed_batch_openai_sync(
+                sanitized_all[mid:], cfg, input_type=input_type, timeout=timeout
+            )
+            return left + right
+        logger.warning(
+            "Skipping chunk rejected by embedding API (HTTP 422): preview=%r body=%s",
+            sanitized_all[0][:80],
+            rejected_422_body,
+        )
+        return [None]
+
     if last_exc:
         raise last_exc
     raise RuntimeError("Embedding request failed.")
@@ -354,7 +433,7 @@ async def aembed_batch(
     texts: list[str],
     timeout: float = 90.0,
     input_type: Literal["passage", "query"] = "passage",
-) -> list[list[float]]:
+) -> list[list[float] | None]:
     if not texts:
         return []
 
@@ -362,20 +441,28 @@ async def aembed_batch(
     if cfg["is_local"]:
         return await asyncio.to_thread(embed_batch, texts, timeout, input_type)
 
+    sanitized_all = [_sanitize_embed_text(t) or " " for t in texts]
+    if len(sanitized_all) > _MAX_REMOTE_EMBED_BATCH_SIZE:
+        merged: list[list[float] | None] = []
+        for start in range(0, len(sanitized_all), _MAX_REMOTE_EMBED_BATCH_SIZE):
+            merged.extend(
+                await aembed_batch(
+                    sanitized_all[start : start + _MAX_REMOTE_EMBED_BATCH_SIZE],
+                    timeout=timeout,
+                    input_type=input_type,
+                )
+            )
+        return merged
+
     endpoint = _normalize_embeddings_url(cfg["base_url"])
     headers = {
         "Authorization": f"Bearer {cfg['api_key']}",
         "Content-Type": "application/json",
     }
-    payload: dict[str, Any] = {
-        "model": cfg["model"],
-        "input": texts,
-        "dimensions": cfg["dimensions"],
-        "input_type": input_type,
-        "truncate": "END",
-    }
+    payload = _build_remote_embed_payload(sanitized_all, cfg, endpoint, input_type)
 
     last_exc: Exception | None = None
+    rejected_422_body: str | None = None
     async with _get_embed_async_semaphore():
         async with httpx.AsyncClient(timeout=timeout) as client:
             for attempt in range(EMBED_MAX_RETRIES):
@@ -384,8 +471,25 @@ async def aembed_batch(
                     if _is_retryable_status(resp.status_code) and attempt < EMBED_MAX_RETRIES - 1:
                         await asyncio.sleep(min(2**attempt, 8))
                         continue
+                    if resp.status_code == 422:
+                        rejected_422_body = resp.text[:500]
+                        if len(sanitized_all) > 1:
+                            logger.warning(
+                                "Embedding API (async) returned 422 for batch=%d; binary-splitting to isolate rejected chunk(s). body=%s",
+                                len(sanitized_all),
+                                rejected_422_body,
+                            )
+                        break
+                    if resp.is_error:
+                        logger.error(
+                            "Embedding API error (async) status=%s endpoint=%s batch=%d body=%s",
+                            resp.status_code,
+                            endpoint,
+                            len(sanitized_all),
+                            resp.text[:1000],
+                        )
                     resp.raise_for_status()
-                    return _parse_openai_embeddings(resp.json(), len(texts))
+                    return _parse_openai_embeddings(resp.json(), len(sanitized_all))
                 except httpx.HTTPStatusError as exc:
                     last_exc = exc
                     if _is_retryable_status(exc.response.status_code) and attempt < EMBED_MAX_RETRIES - 1:
@@ -398,6 +502,24 @@ async def aembed_batch(
                         await asyncio.sleep(min(2**attempt, 8))
                         continue
                     raise
+
+    if rejected_422_body is not None:
+        if len(sanitized_all) > 1:
+            mid = len(sanitized_all) // 2
+            left = await aembed_batch(
+                sanitized_all[:mid], timeout=timeout, input_type=input_type
+            )
+            right = await aembed_batch(
+                sanitized_all[mid:], timeout=timeout, input_type=input_type
+            )
+            return left + right
+        logger.warning(
+            "Skipping chunk rejected by embedding API (async HTTP 422): preview=%r body=%s",
+            sanitized_all[0][:80],
+            rejected_422_body,
+        )
+        return [None]
+
     if last_exc:
         raise last_exc
     raise RuntimeError("Async embedding request failed.")
@@ -407,7 +529,7 @@ def embed_batch(
     texts: list[str],
     timeout: float = 90.0,
     input_type: Literal["passage", "query"] = "passage",
-) -> list[list[float]]:
+) -> list[list[float] | None]:
     if not texts:
         return []
 
@@ -549,13 +671,26 @@ def process_uploaded_pdf_background(
             )
 
             embed_cfg = _get_embedding_runtime()
-            batch_size = embed_cfg["batch_size"]
+            batch_size = min(
+                max(1, int(embed_cfg["batch_size"])),
+                _MAX_REMOTE_EMBED_BATCH_SIZE if not embed_cfg["is_local"] else int(embed_cfg["batch_size"]),
+            )
             for start in range(0, len(miss_indices), batch_size):
-                batch_indices = miss_indices[start : start + batch_size]
-                batch_texts = [chunks[i]["content"] for i in batch_indices]
+                raw_batch_indices = miss_indices[start : start + batch_size]
+                valid_pairs = [
+                    (idx, cleaned)
+                    for idx in raw_batch_indices
+                    if (cleaned := _sanitize_embed_text(chunks[idx].get("content")))
+                ]
+                if not valid_pairs:
+                    continue
+                batch_indices = [idx for idx, _ in valid_pairs]
+                batch_texts = [text for _, text in valid_pairs]
                 did_call_ollama = embed_cfg["is_local"]
                 vectors = embed_batch(batch_texts)
                 for idx, vector in zip(batch_indices, vectors):
+                    if vector is None:
+                        continue
                     validated = validate_embedding_vector(vector, expected_dim=expected_dim)
                     expected_dim = len(validated)
                     resolved_vectors[idx] = validated
