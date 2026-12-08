@@ -1,17 +1,39 @@
-import {
-  INITIAL_KNOWLEDGE_BASE_DOC,
-  MOCK_ROADMAP_NODES,
-  MOCK_OOP_ROADMAP_NODES,
-} from "@/mocks/roadmapData"
-import { getWorkspaceTaskDetail } from "@/mocks/workspaceTasks"
 import { applyUserProgressToNodes, type UserProgressData } from "./progressService"
 import { apiClient } from "./apiClient"
 import { buildWorkspaceUrl, resolveTaskBySegment } from "@/lib/workspaceUrl"
 
-const CURRICULUM_OVERRIDE_KEY = "offbyone_curriculum_override_v2"
+export interface RoadmapTaskItem {
+  id: string
+  nodeId?: string
+  title: string
+  description?: string
+  type: "theory" | "quiz" | "coding" | string
+  status: "completed" | "current" | "locked" | string
+  completed?: boolean
+  sequenceOrder?: number
+  [key: string]: any
+}
 
-export type RoadmapNodeItem = (typeof MOCK_ROADMAP_NODES)[number]
-export type RoadmapTaskItem = RoadmapNodeItem["tasks"][number]
+export interface RoadmapNodeItem {
+  id: string
+  groupId?: string | null
+  shortCode: string
+  label: string
+  description: string
+  status: "completed" | "current" | "locked" | string
+  complexity?: string
+  target_complexity?: string
+  progress: number
+  completedTasks: number
+  totalTasks: number
+  prerequisites: string[]
+  tasks: RoadmapTaskItem[]
+  groundingStatus?: string
+  hasCoding?: boolean
+  expectedTaskTypes?: string[]
+  socraticProfile?: Record<string, any>
+  [key: string]: any
+}
 
 export interface RoadmapFetchOptions {
   fileName?: string
@@ -23,46 +45,9 @@ export interface RoadmapFetchOptions {
   nodes?: RoadmapNodeItem[]
 }
 
-function readCurriculumOverrides(): { nodes?: Record<string, any>; tasks?: Record<string, any> } | null {
-  if (typeof window === "undefined") return null
-  try {
-    const raw = window.localStorage.getItem(CURRICULUM_OVERRIDE_KEY)
-    return raw ? JSON.parse(raw) : null
-  } catch {
-    return null
-  }
-}
-
-function applyCurriculumOverrides<T extends Record<string, any>>(nodes: T[]): T[] {
-  const overrides = readCurriculumOverrides()
-  if (!overrides || !overrides.nodes) return nodes
-
-  return nodes.map((node) => {
-    const override = overrides.nodes?.[node.id]
-    if (!override) return node
-    return {
-      ...node,
-      label: override.label || node.label,
-      shortCode: override.short_code || override.shortCode || node.shortCode,
-      complexity:
-        override.target_complexity || override.complexity || node.target_complexity || node.complexity,
-      target_complexity:
-        override.target_complexity || override.complexity || node.target_complexity || node.complexity,
-      description: override.description || node.description,
-    }
-  })
-}
-
-export function getEffectiveMockNodes(docId: string = ""): RoadmapNodeItem[] {
-  const baseNodes = String(docId).toLowerCase().includes("oop")
-    ? (MOCK_OOP_ROADMAP_NODES as RoadmapNodeItem[])
-    : MOCK_ROADMAP_NODES
-  return applyCurriculumOverrides(baseNodes)
-}
-
-export function buildRoadmapPayload(nodes: any[], documentMeta: any = INITIAL_KNOWLEDGE_BASE_DOC) {
+export function buildRoadmapPayload(nodes: any[], documentMeta: any = null) {
   const safeNodes = Array.isArray(nodes) ? nodes : []
-  const resolvedDoc = documentMeta || INITIAL_KNOWLEDGE_BASE_DOC
+  const resolvedDoc = documentMeta || null
   const totalCount = safeNodes.length
   const unlockedCount = safeNodes.filter((node) => node.status !== "locked").length
   const masterySum = safeNodes.reduce((acc, node) => {
@@ -112,42 +97,24 @@ export function mergeRoadmapWithUserProgress(
 
 export async function fetchRoadmapData(options: RoadmapFetchOptions = {}) {
   const {
-    fileName = "",
-    fileSize = "",
     documentId = "",
     groupId = "",
     courseId = "",
-    courseTitle = "",
   } = options
 
-  try {
-    const params = new URLSearchParams()
-    if (groupId) params.set("group_id", groupId)
-    if (courseId) params.set("course_id", courseId)
-    if (documentId) params.set("document_id", documentId)
+  const params = new URLSearchParams()
+  if (groupId) params.set("group_id", groupId)
+  if (courseId) params.set("course_id", courseId)
+  if (documentId) params.set("document_id", documentId)
 
-    const query = params.toString()
-    const data = await apiClient.get<any>(`/api/roadmap${query ? `?${query}` : ""}`, {
-      unwrapEnvelope: false,
-    })
-    if (data && Array.isArray(data.nodes)) {
-      return data
-    }
-  } catch (err: any) {
-    console.warn("[RoadmapService] FastAPI backend unreachable, falling back to mock:", err?.message)
+  const query = params.toString()
+  const data = await apiClient.get<any>(`/api/roadmap${query ? `?${query}` : ""}`, {
+    unwrapEnvelope: false,
+  })
+  if (data && Array.isArray(data.nodes)) {
+    return data
   }
-
-  await new Promise((resolve) => setTimeout(resolve, 150))
-  const mockKey = groupId || courseId || documentId || fileName
-  const targetMockNodes = getEffectiveMockNodes(mockKey)
-  const documentMeta = {
-    ...INITIAL_KNOWLEDGE_BASE_DOC,
-    id: groupId || courseId || documentId || INITIAL_KNOWLEDGE_BASE_DOC.id,
-    name: fileName || INITIAL_KNOWLEDGE_BASE_DOC.name,
-    size: fileSize || INITIAL_KNOWLEDGE_BASE_DOC.size,
-    ...(courseTitle ? { courseTitle } : {}),
-  }
-  return buildRoadmapPayload(targetMockNodes, documentMeta)
+  throw new Error("Invalid roadmap response from server.")
 }
 
 export async function fetchNodeWithTasks(nodeId: string): Promise<any | null> {
@@ -236,17 +203,12 @@ export function resolveWorkspaceSession(
   userProgress: UserProgressData | null = null,
   customNodes: RoadmapNodeItem[] | null = null
 ) {
-  const allMockNodes = [
-    ...getEffectiveMockNodes("doc-dsa-syllabus"),
-    ...getEffectiveMockNodes("doc-oop-syllabus"),
-  ]
-  const uniqueMockNodes = Array.from(new Map(allMockNodes.map((n) => [n.id, n])).values())
   const hasCustomNodes = Array.isArray(customNodes) && customNodes.length > 0
   const candidateNodes = hasCustomNodes
     ? customNodes.map((n) =>
         customNodes.length === 1 ? { ...n, prerequisites: [] } : n
       )
-    : uniqueMockNodes
+    : []
 
   const effectiveNodes = userProgress
     ? applyUserProgressToNodes(candidateNodes, userProgress)
@@ -271,11 +233,7 @@ export function resolveWorkspaceSession(
         (activeTask as any).starterCode ||
         (activeTask as any).problemStatement
     )
-  const taskDetail = hasEmbeddedDetail
-    ? activeTask
-    : activeTask
-      ? getWorkspaceTaskDetail(node, activeTask)
-      : null
+  const taskDetail = hasEmbeddedDetail ? activeTask : null
 
   return {
     node,

@@ -10,7 +10,11 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from services.ai.language_policy import LANGUAGE_POLICY_CONTENT
+from services.ai.language_policy import (
+    LANGUAGE_POLICY_CONTENT,
+    build_content_language_policy,
+    detect_source_language,
+)
 from services.ai.llm_client import ModelRoute, acall_llm_json, call_llm_json, parse_llm_json
 from services.database import DatabaseService
 from services.database.groups import build_group_scoped_id
@@ -1686,12 +1690,19 @@ def _generate_node_tasks_locked(
     is_grounded = len(matched_chunks) > 0
     grounding_status = "grounded" if is_grounded else "ungrounded"
 
+    label = str(node.get("label") or node_id)
+    description = str(node.get("description") or "")
+    raw_chunks_sample = "\n".join(str(chunk.get("content") or "") for chunk in matched_chunks[:8])
+    source_language = detect_source_language(raw_chunks_sample or f"{label} {description}")
+    page_label = "Trang" if source_language == "Vietnamese" else "Page"
+    content_lang_policy = build_content_language_policy(source_language)
+
     context_blocks: list[str] = []
     citations: list[str] = []
     for chunk in matched_chunks[:8]:
         fname = hash_to_name.get(str(chunk.get("file_hash") or ""), "Lecture.pdf")
         page = chunk.get("page_number") or 1
-        cite = f"[{fname} - Trang {page}]"
+        cite = f"[{fname} - {page_label} {page}]"
         if cite not in citations:
             citations.append(cite)
         context_blocks.append(f"{cite}\n{str(chunk.get('content') or '')}")
@@ -1702,8 +1713,6 @@ def _generate_node_tasks_locked(
         else "UNGROUNDED: No matching lecture slides found. Use standard CS knowledge and clearly note Ungrounded."
     )
 
-    label = str(node.get("label") or node_id)
-    description = str(node.get("description") or "")
     include_coding, expected_task_types = resolve_node_expected_task_types(
         node, rag_context=rag_context, existing_tasks=existing
     )
@@ -1745,17 +1754,18 @@ def _generate_node_tasks_locked(
                     "You are an expert Computer Science tutor writing a clear, concise Theory lesson.\n"
                     "Return ONLY valid JSON with keys:\n"
                     "- 'title': string\n"
-                    "- 'markdownContent': string (valid structured Markdown using standard JSON newlines '\\n' — NEVER double-escape newlines as '\\\\n'; include citations like [File - Trang X] when provided; DO NOT repeat a 'Key Takeaways' section at the end of 'markdownContent' because 'keyTakeaways' is displayed in a separate card)\n"
+                    f"- 'markdownContent': string (valid structured Markdown using standard JSON newlines '\\n' — NEVER double-escape newlines as '\\\\n'; include citations like [File - {page_label} X] when provided; DO NOT repeat a 'Key Takeaways' section at the end of 'markdownContent' because 'keyTakeaways' is displayed in a separate card)\n"
                     "- 'keyTakeaways': list of 3-5 concise strings\n"
                     "- 'slideReference': string\n"
-                    f"{LANGUAGE_POLICY_CONTENT}\n"
+                    f"{content_lang_policy}\n"
                     "When writing LaTeX math inside JSON strings, ALWAYS escape backslashes as '\\\\' (e.g. '\\\\frac', '\\\\nabla')."
                 )
                 theory_user = (
                     f"Module: {label}\nDescription: {description}\n"
+                    f"Required Output Language: {source_language}\n"
                     f"Grounding Status: {grounding_status}\n\n"
                     f"Reference Context:\n{rag_context}\n\n"
-                    "Return ONLY the valid JSON object for the Theory lesson."
+                    f"Return ONLY the valid JSON object for the Theory lesson in {source_language}."
                 )
                 t_theory_start = time.perf_counter()
                 theory_raw = await acall_llm_json(
@@ -1841,15 +1851,16 @@ def _generate_node_tasks_locked(
                     "- 'title': string\n"
                     "- 'questions': list of objects with 'question' (str), "
                     "'options': [{'id':'A'..'D','text':str,'isCorrect':bool}], 'explanation': str\n"
-                    f"{LANGUAGE_POLICY_CONTENT}\n"
+                    f"{content_lang_policy}\n"
                     "MANDATORY MATH FORMATTING: Wrap EVERY mathematical formula, symbol, or LaTeX expression in questions, options, and explanations inside $ ... $ (inline) or $$ ... $$ (block) — NEVER output bare LaTeX without $ delimiters.\n"
                     "When writing LaTeX math inside JSON strings, ALWAYS escape backslashes as '\\\\'."
                 )
                 quiz_user = (
-                    f"Module: {label}\nDescription: {description}\n\n"
+                    f"Module: {label}\nDescription: {description}\n"
+                    f"Required Output Language: {source_language}\n\n"
                     f"Theory Summary:\n{theory_md[:2400]}\n\n"
                     f"Reference Context:\n{rag_context[:1600]}\n\n"
-                    "Return ONLY the valid JSON object for the Quiz."
+                    f"Return ONLY the valid JSON object for the Quiz, written 100% in {source_language}."
                 )
                 t_quiz_start = time.perf_counter()
                 quiz_raw = await acall_llm_json(
@@ -1884,16 +1895,70 @@ def _generate_node_tasks_locked(
         async def _branch_coding() -> None:
             if not include_coding or not _should_generate_type("coding"):
                 return
+
+            node_prereq_ids = [
+                str(p) for p in (node.get("prerequisites") or []) if p
+            ]
+            node_seq = int(node.get("sequence_order") or 0)
+            target_complexity = str(
+                node.get("target_complexity") or node.get("complexity") or ""
+            ).strip()
+            difficulty_level = str(
+                node.get("difficulty")
+                or profile.get("difficulty")
+                or (
+                    "Beginner"
+                    if (not node_prereq_ids or node_seq <= 2)
+                    else ("Intermediate" if node_seq <= 5 else "Advanced")
+                )
+            ).strip()
+
+            prereq_labels: list[str] = []
+            future_topics: list[str] = []
+            try:
+                all_group_nodes = await asyncio.to_thread(
+                    DatabaseService.get_roadmap_nodes_by_group, group_id
+                )
+                label_by_id = {
+                    str(n.get("id")): str(n.get("label") or n.get("id"))
+                    for n in (all_group_nodes or [])
+                    if n.get("id")
+                }
+                prereq_labels = [
+                    label_by_id[pid] for pid in node_prereq_ids if pid in label_by_id
+                ]
+                for gn in all_group_nodes or []:
+                    gn_id = str(gn.get("id") or "")
+                    gn_seq = int(gn.get("sequence_order") or 0)
+                    if gn_id and gn_id != node_id and gn_seq > node_seq:
+                        gn_label = str(gn.get("label") or "").strip()
+                        if gn_label:
+                            future_topics.append(gn_label)
+            except Exception:
+                prereq_labels = []
+                future_topics = []
+
+            prereq_str = ", ".join(prereq_labels) if prereq_labels else "None (Foundational module)"
+            future_str = ", ".join(future_topics[:10]) if future_topics else "None"
+
             coding_sys = (
                 "You are an expert Computer Science tutor designing a practical C++17 coding challenge.\n"
-                "HARD RULES for problem design:\n"
+                "HARD RULES for problem design & curriculum scope:\n"
                 "- FORBID trivial definition-lookup, string-classification via if/else (e.g. mapping 'Direct' -> 'Direct'), "
                 "or echo-input problems.\n"
-                "- REQUIRE a real algorithmic or data-structure implementation matching the module topic "
-                "(e.g. for Recursion: a real recursive computation/traversal; for Stack/Queue/Tree/Sorting: real algorithm or container manipulation).\n"
-                "HARD RULES for starterCode:\n"
-                "- Include all required #include headers.\n"
-                "- NEVER use VLAs (int arr[n]); use std::vector.\n"
+                "- STRICT CURRICULUM SCOPE: ONLY use concepts, data structures, and algorithms taught in THIS module and its prerequisites. "
+                "NEVER require algorithms or data structures from later/future modules that the student has NOT learned yet.\n"
+                "- DIFFICULTY ALIGNMENT: Match the module's difficulty level strictly. "
+                "For Beginner or Big-O / Algorithm Efficiency / Complexity Analysis modules, STRICTLY FORBID advanced algorithms such as "
+                "Merge Sort, Quick Sort, Counting Inversions, Dynamic Programming, Segment Trees, Fenwick Trees, Graph Traversal (BFS/DFS/Dijkstra), or Divide-and-Conquer. "
+                "Instead, design a clean Beginner-level problem appropriate to Big-O/Efficiency (e.g., optimizing an O(N^2) check to O(N) linear scan, prefix sum, frequency counting, finding max/min/range, or counting elementary operations).\n"
+                "- REQUIRE a real algorithmic or data-structure implementation matching the module topic and difficulty.\n"
+                "HARD RULES for starterCode & library constraints:\n"
+                "- Choose a pedagogically appropriate C++ library 'constraints' object for this node "
+                "(e.g., for Recursion, Linked List, Basic Sorting, or Pointer/Array fundamentals, forbid <vector>, <algorithm>, <list>, <bits/stdc++.h> and keywords like 'std::sort', 'vector<'; for Graph/DP/STL nodes, allow the relevant STL headers).\n"
+                "- BOTH 'starterCode' AND 'referenceSolution' MUST STRICTLY OBEY your generated 'constraints' (NEVER #include a forbidden header or use a forbidden keyword in starterCode or referenceSolution).\n"
+                "- Include all required #include headers (all within allowed_headers when allowed_headers is non-empty).\n"
+                "- NEVER use VLAs (int arr[n]); use fixed-size arrays (e.g. int arr[1005]) when <vector> is forbidden, or std::vector when <vector> is allowed.\n"
                 "- Use std::getline when inputs contain spaces.\n"
                 "- Put the target function signature(s) with an EMPTY body containing ONLY '// TODO: Your code here' "
                 "and 1 default return statement if non-void (e.g. 'return 0;', 'return false;', 'return \"\";', 'return {};').\n"
@@ -1901,18 +1966,25 @@ def _generate_node_tasks_locked(
                 "- ABSOLUTELY NO solution logic inside starterCode (NO business-logic if/else, NO solution loops, NO recursive solution calls, NO std::transform).\n"
                 "- Put the full working solution ONLY in the separate 'referenceSolution' key, NEVER in 'starterCode'.\n"
                 "Return ONLY valid JSON with keys: 'title', 'language' ('C++'), 'problemStatement', "
-                "'constraints' ([str]), 'starterCode' (str), 'referenceSolution' (str), "
+                "'constraints' (object with keys 'allowed_headers': [str], 'forbidden_headers': [str], 'forbidden_keywords': [str], 'rule_summary': str), "
+                "'starterCode' (str), 'referenceSolution' (str), "
                 "'testCases' (3 to 5 objects with 'label', 'input', 'expectedOutput', 'isPublic': bool).\n"
-                f"{LANGUAGE_POLICY_CONTENT}\n"
+                f"{content_lang_policy}\n"
                 "When writing LaTeX math inside JSON strings, ALWAYS escape backslashes as '\\\\'."
             )
             coding_user = (
                 f"Module: {label}\nDescription: {description}\n"
+                f"Required Output Language: {source_language}\n"
+                f"Difficulty Level: {difficulty_level}\n"
+                f"Target Complexity: {target_complexity or 'N/A'}\n"
+                f"Prerequisites Already Learned: {prereq_str}\n"
+                f"Future Topics NOT YET LEARNED (DO NOT USE THESE): {future_str}\n"
                 f"Grounding Status: {grounding_status}\n\n"
                 f"Reference Context:\n{rag_context}\n\n"
-                "Design a real algorithmic/data-structure C++17 problem for this module (never a string-echo or concept-label classifier) "
+                "Design a C++17 problem strictly within this module's difficulty level and curriculum scope "
+                "(never using algorithms from Future Topics, and never a string-echo or concept-label classifier) "
                 "with an empty '// TODO: Your code here' function body in starterCode.\n"
-                "Return ONLY the valid JSON object for the Coding challenge."
+                f"Return ONLY the valid JSON object for the Coding challenge, written 100% in {source_language}."
             )
             t_coding_start = time.perf_counter()
             coding_raw = await acall_llm_json(
@@ -1936,16 +2008,37 @@ def _generate_node_tasks_locked(
             )
             starter_code = sanitize_starter_code(raw_starter)
 
+            raw_constraints = coding_raw.get("constraints")
+            if isinstance(raw_constraints, dict):
+                normalized_constraints: Any = {
+                    "allowed_headers": [
+                        str(h).strip()
+                        for h in (raw_constraints.get("allowed_headers") or [])
+                        if isinstance(h, str) and h.strip()
+                    ],
+                    "forbidden_headers": [
+                        str(h).strip()
+                        for h in (raw_constraints.get("forbidden_headers") or [])
+                        if isinstance(h, str) and h.strip()
+                    ],
+                    "forbidden_keywords": [
+                        str(k).strip()
+                        for k in (raw_constraints.get("forbidden_keywords") or [])
+                        if isinstance(k, str) and k.strip()
+                    ],
+                    "rule_summary": str(raw_constraints.get("rule_summary") or "").strip(),
+                }
+            elif isinstance(raw_constraints, list):
+                normalized_constraints = raw_constraints
+            else:
+                normalized_constraints = []
+
             coding_content = {
                 "language": str(coding_raw.get("language") or "C++"),
                 "problemStatement": str(
                     coding_raw.get("problemStatement") or f"Implement {label}."
                 ),
-                "constraints": (
-                    coding_raw.get("constraints")
-                    if isinstance(coding_raw.get("constraints"), list)
-                    else []
-                ),
+                "constraints": normalized_constraints,
                 "starterCode": starter_code,
                 **(
                     {"referenceSolution": str(coding_raw["referenceSolution"])}

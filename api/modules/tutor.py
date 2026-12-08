@@ -16,6 +16,7 @@ from modules.common.config import FAST_LLM_MODEL, LLM_MODEL, TUTOR_LLM_TARGET
 from modules.common.request import SaveDraftRequest
 from modules.common.response import success_response
 from services.ai.language_policy import LANGUAGE_POLICY_CHAT
+from services.exercise.constraints import format_constraints_for_tutor
 from services.ai.llm_client import (
     _get_fast_semaphore,
     _get_ollama_async_lock,
@@ -398,6 +399,21 @@ def build_tutor_messages(
                 "Use the student's stderr and public test results from the live context to give a concrete Socratic clue "
                 "(suspicious line, potentially null pointer/variable, boundary condition, or next logical step) instead of restating the prompt."
             )
+
+        constraint_block = ""
+        if node and node.get("id"):
+            try:
+                node_tasks = DatabaseService.get_tasks_by_node_id(str(node["id"]))
+                coding_task = next(
+                    (t for t in node_tasks if str(t.get("task_type") or "").lower() == "coding"),
+                    None,
+                )
+                if coding_task:
+                    constraint_block = format_constraints_for_tutor(coding_task.get("content"))
+            except Exception:
+                constraint_block = ""
+        if constraint_block:
+            task_policy = f"{task_policy}\n\n{constraint_block}"
 
     rag_block = ""
     if rag_chunks:

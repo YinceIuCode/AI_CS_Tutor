@@ -22,6 +22,7 @@ export const USER_PROGRESS_QUERY_KEY = (userId?: string) =>
 interface CompleteTaskVariables {
   taskId: string
   quizState?: QuizProgressItem | null
+  nodeMetrics?: Record<string, any> | null
 }
 
 export function useUserProgress() {
@@ -81,11 +82,11 @@ export function useUserProgress() {
   }, [currentUser, queryClient, queryKey])
 
   const completeTaskMutation = useMutation({
-    mutationFn: async ({ taskId, quizState }: CompleteTaskVariables) => {
+    mutationFn: async ({ taskId, quizState, nodeMetrics }: CompleteTaskVariables) => {
       if (quizState) {
         saveQuizProgress(currentUser, taskId, quizState)
       }
-      return markTaskAsCompleted(currentUser, taskId)
+      return markTaskAsCompleted(currentUser, taskId, nodeMetrics)
     },
     onMutate: async ({ taskId }) => {
       await queryClient.cancelQueries({ queryKey })
@@ -120,9 +121,13 @@ export function useUserProgress() {
   })
 
   const completeTask = React.useCallback(
-    (taskId: string, quizState: QuizProgressItem | null = null) => {
+    (
+      taskId: string,
+      quizState: QuizProgressItem | null = null,
+      nodeMetrics: Record<string, any> | null = null
+    ) => {
       if (!currentUser?.id || !taskId) return
-      return completeTaskMutation.mutateAsync({ taskId, quizState })
+      return completeTaskMutation.mutateAsync({ taskId, quizState, nodeMetrics })
     },
     [currentUser?.id, completeTaskMutation]
   )

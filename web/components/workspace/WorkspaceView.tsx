@@ -25,6 +25,7 @@ import {
   FileText,
   HelpCircle,
   Layers,
+  Lightbulb,
   Loader2,
   Maximize2,
   Minimize2,
@@ -70,8 +71,9 @@ import {
   type ExecutionResult,
 } from "@/services"
 import type { ZeroCodingContext, ZeroQuizContext } from "@/services/tutorService"
-import { useAuth, useUserProgress, useCodeRunner } from "@/hooks"
+import { useAuth, useUserProgress, useCodeRunner, useNodeVitality } from "@/hooks"
 import { cn } from "@/lib"
+import { triggerTaskCelebration } from "@/lib/celebration"
 import {
   getCachedWorkspaceNode,
   markCachedWorkspaceTaskCompleted,
@@ -328,6 +330,12 @@ function WorkspaceViewInner({
   )
 
   const hasLoadedRealNode = Boolean(dynamicNode && dynamicNode.id === resolvedNodeId)
+  const vitality = useNodeVitality(currentUser?.id, node.id)
+  const [dismissedStuckBanner, setDismissedStuckBanner] = React.useState(false)
+  React.useEffect(() => {
+    setDismissedStuckBanner(false)
+  }, [vitality.consecutiveFailures, activeTask.id])
+  const isStuck = vitality.consecutiveFailures >= 3 && !dismissedStuckBanner
   const expectedTaskTypes = React.useMemo<WorkspaceMode[]>(() => {
     const rawExpected =
       (dynamicNode as any)?.expectedTaskTypes ||
@@ -665,7 +673,14 @@ function WorkspaceViewInner({
       }
     }
 
+    const TASK_TYPE_ORDER: Record<string, number> = { theory: 0, quiz: 1, coding: 2 }
     return items
+      .sort(
+        (a, b) =>
+          (TASK_TYPE_ORDER[String(a.type).toLowerCase()] ?? 99) -
+          (TASK_TYPE_ORDER[String(b.type).toLowerCase()] ?? 99)
+      )
+      .map((item, canonicalIdx) => ({ ...item, idx: canonicalIdx }))
   }, [
     node.tasks,
     activeTask.id,
@@ -1718,8 +1733,33 @@ function WorkspaceViewInner({
       contentVersion: taskContentVersion,
     } as any)
 
+    const wrongCount = quizQuestions.length - correctCount
+    if (wrongCount > 0 || !passedQuiz) {
+      vitality.loseHeart(1)
+    }
+
     if (passedQuiz) {
-      completeTask(activeTask.id, { questionsMap: nextMap })
+      if (wrongCount === 0) {
+        vitality.resetConsecutiveFailures()
+      }
+      const nextMetrics = {
+        ...vitality.nodeMetrics,
+        heartsLeft: wrongCount > 0 ? Math.max(0, vitality.hearts - 1) : vitality.hearts,
+        heartsLost: vitality.heartsLostTotal + (wrongCount > 0 ? 1 : 0),
+        quizAccuracy:
+          quizQuestions.length > 0
+            ? Math.round((correctCount / quizQuestions.length) * 100)
+            : 100,
+      }
+      const isFinalTaskOfNode = node.tasks.every(
+        (t) =>
+          t.id === activeTask.id ||
+          isTaskCompleted(t.id, t.status, (t as any).completed)
+      )
+      if (!isFinalTaskOfNode) {
+        triggerTaskCelebration()
+      }
+      completeTask(activeTask.id, { questionsMap: nextMap }, nextMetrics)
       setHasNewHintAlert(false)
     } else {
       setHasNewHintAlert(activeTool !== "tutor")
@@ -1735,6 +1775,7 @@ function WorkspaceViewInner({
     saveQuizAnswer,
     completeTask,
     activeTool,
+    vitality,
   ])
 
   const handleRequestSubmitQuiz = React.useCallback(() => {
@@ -1876,7 +1917,8 @@ function WorkspaceViewInner({
         activeTask.id,
         code,
         taskDetail?.language || "C++",
-        taskDetail
+        taskDetail,
+        vitality.nodeMetrics
       )
       executedCodeRef.current = code
       setExecutionResult(result)
@@ -1885,9 +1927,26 @@ function WorkspaceViewInner({
 
       const isPass = result.status === "success" || result.verdict === "AC"
       if (isPass) {
-        completeTask(activeTask.id)
+        vitality.resetConsecutiveFailures()
+        const isFinalTaskOfNode =
+          Boolean(result.nodeCompleted) ||
+          node.tasks.every(
+            (t) =>
+              t.id === activeTask.id ||
+              isTaskCompleted(t.id, t.status, (t as any).completed)
+          )
+        if (!isFinalTaskOfNode) {
+          triggerTaskCelebration()
+        }
+        completeTask(activeTask.id, null, vitality.nodeMetrics)
         if (currentUser?.id) {
-          syncTaskProgressToSupabase(currentUser.id, activeTask.id, true, null).catch(() => {})
+          syncTaskProgressToSupabase(
+            currentUser.id,
+            activeTask.id,
+            true,
+            null,
+            vitality.nodeMetrics
+          ).catch(() => {})
         }
         saveCodeDraft(activeTask.id, {
           code,
@@ -1898,6 +1957,7 @@ function WorkspaceViewInner({
         setCodeRunOutcome("passed")
         setHasNewHintAlert(false)
       } else {
+        vitality.loseHeart(1)
         setCodeRunOutcome("warning")
         setHasNewHintAlert(activeTool !== "tutor")
       }
@@ -1955,9 +2015,21 @@ function WorkspaceViewInner({
 
   const isTask1Completed = isTaskCompleted(node.tasks[0]?.id || "", node.tasks[0]?.status)
 
-  const handleCompleteTask1AndProceed = React.useCallback(() => {
-    completeTask(activeTask.id)
-    markCachedWorkspaceTaskCompleted(currentUser?.id, node.id, activeTask.id)
+  const handleCompleteTask1AndProceed = React.useCallback(async () => {
+    const isFinalTaskOfNode = node.tasks.every(
+      (t) =>
+        t.id === activeTask.id ||
+        isTaskCompleted(t.id, t.status, (t as any).completed)
+    )
+    try {
+      await completeTask(activeTask.id)
+      markCachedWorkspaceTaskCompleted(currentUser?.id, node.id, activeTask.id)
+      if (!isFinalTaskOfNode) {
+        triggerTaskCelebration()
+      }
+    } catch {
+      return
+    }
     if (nextTask) {
       handleCompleteAndAdvance(nextTask.id)
     }
@@ -1965,6 +2037,8 @@ function WorkspaceViewInner({
     activeTask.id,
     currentUser?.id,
     node.id,
+    node.tasks,
+    isTaskCompleted,
     completeTask,
     nextTask,
     handleCompleteAndAdvance,
@@ -2057,7 +2131,17 @@ function WorkspaceViewInner({
         examples: Array.isArray(p.examples) && p.examples.length > 0 ? p.examples : fallbackExamples,
         constraints: Array.isArray(p.constraints)
           ? p.constraints
+          : p.constraints && typeof p.constraints === "object"
+          ? p.constraints
           : ["C++17 / C++20 compliance", "Optimal time and memory bounds"],
+        libraryConstraints:
+          !Array.isArray(taskDetail?.constraints) &&
+          taskDetail?.constraints &&
+          typeof taskDetail.constraints === "object"
+            ? taskDetail.constraints
+            : !Array.isArray(p.constraints) && p.constraints && typeof p.constraints === "object"
+            ? p.constraints
+            : null,
       }
     }
 
@@ -2222,7 +2306,7 @@ function WorkspaceViewInner({
               {node.shortCode ? `${node.shortCode} ` : ""}{node.label}
             </span>
             <span className="rounded-full bg-[#EEF2FF] border border-[#C7D2FE] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#4F46E5] dark:bg-indigo-500/10 dark:border-indigo-500/30 dark:text-indigo-400 shrink-0">
-              {completedTasksCount}/{node.tasks.length}
+              {completedTasksCount}/{Math.max(node.tasks.length, stepperTasks.length)}
             </span>
           </div>
         </div>
@@ -2270,18 +2354,7 @@ function WorkspaceViewInner({
         </div>
 
         {/* Right cluster */}
-        <div className="flex items-center gap-2.5 shrink-0">
-          {/* PDF Slides button */}
-          <button
-            type="button"
-            onClick={() => setIsPdfModalOpen(true)}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#D1D8E3] dark:border-slate-800 bg-[#FFFFFF] dark:bg-[#121520] px-2.5 text-xs font-medium text-[#111827] dark:text-slate-300 transition-colors hover:border-[#CBD5E1] dark:hover:border-slate-700 hover:text-black dark:hover:text-white hover:bg-[#F1F5F9] dark:hover:bg-[#181d2c] cursor-pointer"
-            title="Open RAG Courseware Slides"
-          >
-            <FileText className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />
-            <span className="hidden sm:inline">PDF Slides</span>
-          </button>
-
+        <div className="flex items-center gap-2 shrink-0">
           {/* Zero AI Assistant Toggle Button */}
           <button
             type="button"
@@ -2911,9 +2984,17 @@ function WorkspaceViewInner({
 
                       {/* 2. Quick Companion Card */}
                       <div className="rounded-xl border border-[#D1D8E3] dark:border-slate-800/80 bg-[#FFFFFF] dark:bg-[#121520] p-4 shadow-sm space-y-3">
-                        <div className="text-xs font-bold text-[#111827] dark:text-slate-200 flex items-center gap-1.5">
-                          <Sparkles className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />
-                          <span>Quick Helper</span>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-xs font-bold text-[#111827] dark:text-slate-200 flex items-center gap-1.5">
+                            <Sparkles className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />
+                            <span>Quick Helper</span>
+                          </div>
+                          <span
+                            title={`Failed attempts on this node: ${vitality.heartsLostTotal}`}
+                            className="font-mono text-[10px] font-semibold text-[#6B7280] dark:text-slate-400"
+                          >
+                            Attempts: {vitality.heartsLostTotal}/{vitality.maxHearts}
+                          </span>
                         </div>
 
                         <div className="space-y-2">
@@ -3014,6 +3095,17 @@ function WorkspaceViewInner({
                         </div>
 
                         <div className="flex shrink-0 items-center gap-1.5">
+                          <span
+                            title={`Failed attempts on this node: ${vitality.heartsLostTotal} (used for Node Rank)`}
+                            className={cn(
+                              "hidden sm:inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-[10.5px] font-semibold",
+                              vitality.heartsLostTotal >= 3
+                                ? "border-amber-500/40 bg-amber-500/10 text-amber-400"
+                                : "border-[#D1D8E3] dark:border-slate-800 bg-[#FFFFFF] dark:bg-[#121520] text-[#6B7280] dark:text-slate-400"
+                            )}
+                          >
+                            Attempts: {vitality.heartsLostTotal}/{vitality.maxHearts}
+                          </span>
                           <button
                             type="button"
                             disabled={isTracing}
@@ -3412,6 +3504,9 @@ function WorkspaceViewInner({
                           codingContext={zeroCodingContext}
                           quizQuestion={zeroSafeQuizQuestion}
                           theoryContext={zeroTheoryContext}
+                          codingHintsRemaining={vitality.codingHintsRemaining}
+                          maxCodingHints={vitality.maxCodingHints}
+                          onConsumeCodingHint={vitality.consumeCodingHint}
                           traceContext={
                             currentTraceStep && activeTrace
                               ? {
@@ -3499,12 +3594,54 @@ function WorkspaceViewInner({
                 quizContext={zeroQuizContext}
                 theoryContext={zeroTheoryContext}
                 hintRequestNonce={hintRequestNonce}
+                codingHintsRemaining={vitality.codingHintsRemaining}
+                maxCodingHints={vitality.maxCodingHints}
+                onConsumeCodingHint={vitality.consumeCodingHint}
                 onClose={() => setActiveTool(null)}
               />
             </aside>
           </>
         )}
       </main>
+
+      {/* Stuck Support Banner (3+ consecutive failures) */}
+      {isStuck && (activeMode === "quiz" || activeMode === "coding") && (
+        <div className="fixed bottom-4 left-1/2 z-[90] flex -translate-x-1/2 items-center gap-3 rounded-xl border border-amber-500/35 bg-[#111524]/95 px-4 py-2.5 text-xs text-slate-200 shadow-2xl backdrop-blur-md">
+          <Lightbulb className="size-4 shrink-0 text-amber-400" />
+          <span className="max-w-xs sm:max-w-md">
+            Gặp khó khăn ở phần này? Thử ôn lại{" "}
+            <strong className="text-slate-100">Theory</strong> hoặc nhờ{" "}
+            <strong className="text-indigo-300">Zero AI</strong> gợi ý.
+          </span>
+          {node.tasks[0] && (
+            <button
+              type="button"
+              onClick={() => handleSelectTask(node.tasks[0].id)}
+              className="cursor-pointer rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-700"
+            >
+              Review Theory
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTool("tutor")
+              setHasNewHintAlert(false)
+            }}
+            className="cursor-pointer rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-500"
+          >
+            AI Hint
+          </button>
+          <button
+            type="button"
+            onClick={() => setDismissedStuckBanner(true)}
+            aria-label="Dismiss suggestion"
+            className="cursor-pointer rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
+      )}
 
       {isAnyDragging && (
         <div

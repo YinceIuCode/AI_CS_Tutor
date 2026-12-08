@@ -228,3 +228,83 @@ def test_calculate_level_and_rank_tiers():
     assert calculate_level_and_rank(300)["rankTitle"] == "Lv.2 Pointer Whisperer"
     assert calculate_level_and_rank(700)["rankTitle"] == "Lv.3 Algorithm Architect"
     assert calculate_level_and_rank(1300)["rankTitle"] == "Lv.4 Systems Master"
+
+
+def test_cpp_library_constraints_validator_and_backward_compat():
+    from services.exercise.constraints import validate_cpp_constraints
+
+    content = {
+        "constraints": {
+            "allowed_headers": ["<iostream>"],
+            "forbidden_headers": ["<vector>", "<algorithm>", "<bits/stdc++.h>"],
+            "forbidden_keywords": ["std::sort", "vector<"],
+            "rule_summary": "Chỉ dùng mảng tĩnh và đệ quy cơ bản.",
+        }
+    }
+
+    valid_with_comments = """
+    // #include <vector>
+    /* std::sort(a, a + n); */
+    #include <iostream>
+    int main() { return 0; }
+    """
+    assert validate_cpp_constraints(valid_with_comments, content) is None
+
+    v_forbid_hdr = validate_cpp_constraints("#include <iostream>\n#include <vector>\nint main(){}", content)
+    assert v_forbid_hdr is not None
+    assert "<vector>" in v_forbid_hdr.violated_item
+
+    v_not_allowed = validate_cpp_constraints("#include <iostream>\n#include <map>\nint main(){}", content)
+    assert v_not_allowed is not None
+    assert "<map>" in v_not_allowed.violated_item
+
+    v_keyword = validate_cpp_constraints("#include <iostream>\nint main(){ std::sort(a, b); }", content)
+    assert v_keyword is not None
+    assert v_keyword.violated_item == "std::sort"
+
+    legacy_content = {"constraints": ["1 <= N <= 10^5", "Time Limit: 2s"]}
+    assert validate_cpp_constraints("#include <bits/stdc++.h>\nint main(){}", legacy_content) is None
+    assert validate_cpp_constraints("#include <vector>\nint main(){}", {}) is None
+
+
+def test_compute_node_evaluation_rank_s_and_rank_c():
+    from services.gamification import compute_node_evaluation
+
+    tasks = [
+        {"id": "n1_theory", "task_type": "theory"},
+        {"id": "n1_quiz", "task_type": "quiz"},
+        {"id": "n1_coding", "task_type": "coding"},
+    ]
+
+    perfect = compute_node_evaluation(
+        user_id="user-1",
+        node_tasks=tasks,
+        quiz_answers={"n1_quiz": {"questionsMap": {"Q1": {"isCorrect": True}, "Q2": {"isCorrect": True}}}},
+        node_metrics={"heartsLeft": 5, "heartsLost": 0, "retryCount": 0, "hintsUsed": 0, "codingAttempts": 1},
+    )
+    assert perfect["score"] == 100
+    assert perfect["rank"] == "S"
+
+    struggling = compute_node_evaluation(
+        user_id="user-1",
+        node_tasks=tasks,
+        quiz_answers={"n1_quiz": {"questionsMap": {"Q1": {"isCorrect": True}, "Q2": {"isCorrect": False}}}},
+        node_metrics={"heartsLeft": 1, "heartsLost": 4, "retryCount": 1, "hintsUsed": 3, "codingAttempts": 4},
+    )
+    assert struggling["score"] < 65
+    assert struggling["rank"] == "C"
+
+
+def test_source_language_detection_and_policy():
+    from services.ai.language_policy import (
+        build_content_language_policy,
+        detect_source_language,
+    )
+
+    en_slide = "Algorithm Efficiency and Big-O Notation. Time complexity measures operations as input size N grows."
+    vi_slide = "Độ phức tạp thuật toán và ký hiệu Big-O. Đánh giá thời gian chạy của chương trình theo kích thước đầu vào."
+
+    assert detect_source_language(en_slide) == "English"
+    assert detect_source_language(vi_slide) == "Vietnamese"
+    assert "100% of ALL output" in build_content_language_policy("English")
+    assert "VIETNAMESE" in build_content_language_policy("Vietnamese")

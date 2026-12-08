@@ -72,7 +72,6 @@ export function LoginForm({
   const [infoMessage, setInfoMessage] = React.useState<string | null>(null)
 
   // Demo role selection tracker
-  const [selectedDemoRole, setSelectedDemoRole] = React.useState<string | null>(null)
 
   // Countdown timer for 429 Rate Limiting
   React.useEffect(() => {
@@ -105,15 +104,6 @@ export function LoginForm({
     setErrorMessage(null)
     setInfoMessage(null)
     setPolicyError(null)
-  }
-
-  const handleQuickFill = (roleKey: string, demoEmail: string, demoPass: string) => {
-    setActiveTab("login")
-    setSelectedDemoRole(roleKey)
-    setEmail(demoEmail)
-    setPassword(demoPass)
-    setErrorMessage(null)
-    setInfoMessage(null)
   }
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -638,50 +628,6 @@ export function LoginForm({
               </button>
             </div>
 
-            {/* Quick Demo Access Bar */}
-            <div className="border-t-2 border-[#0F172A] dark:border-[#334155] pt-3 flex items-center justify-between text-xs font-mono">
-              <span className="font-bold text-[#475569] dark:text-[#94A3B8]">
-                DEMO:
-              </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => handleQuickFill("student", "student@offbyone.demo", "Demo1234")}
-                  className={cn(
-                    "border-2 px-2 py-0.5 font-bold transition-all cursor-pointer",
-                    selectedDemoRole === "student"
-                      ? "border-[#059669] bg-[#E6F4EE] text-[#059669] dark:border-emerald-500 dark:bg-emerald-500/20 dark:text-emerald-300"
-                      : "border-[#0F172A] dark:border-[#334155] bg-white dark:bg-[#111420] text-[#0F172A] dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-slate-800"
-                  )}
-                >
-                  Student
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleQuickFill("tutor", "tutor@offbyone.demo", "Tutor1234")}
-                  className={cn(
-                    "border-2 px-2 py-0.5 font-bold transition-all cursor-pointer",
-                    selectedDemoRole === "tutor"
-                      ? "border-[#4F46E5] bg-[#EEF2FF] text-[#4F46E5] dark:border-indigo-500 dark:bg-indigo-500/20 dark:text-indigo-300"
-                      : "border-[#0F172A] dark:border-[#334155] bg-white dark:bg-[#111420] text-[#0F172A] dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-slate-800"
-                  )}
-                >
-                  Tutor
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleQuickFill("admin", "admin@offbyone.demo", "Admin1234")}
-                  className={cn(
-                    "border-2 px-2 py-0.5 font-bold transition-all cursor-pointer",
-                    selectedDemoRole === "admin"
-                      ? "border-[#7C3AED] bg-[#F5F3FF] text-[#7C3AED] dark:border-purple-500 dark:bg-purple-500/20 dark:text-purple-300"
-                      : "border-[#0F172A] dark:border-[#334155] bg-white dark:bg-[#111420] text-[#0F172A] dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-slate-800"
-                  )}
-                >
-                  Admin
-                </button>
-              </div>
-            </div>
           </div>
         </div>
       </div>

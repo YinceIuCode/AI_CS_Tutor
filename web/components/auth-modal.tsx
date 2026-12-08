@@ -60,7 +60,6 @@ export function AuthModal({ onClose }: AuthModalProps) {
   const [infoMessage, setInfoMessage] = React.useState<string | null>(null)
 
   // Selected Demo Role
-  const [selectedDemoRole, setSelectedDemoRole] = React.useState<string | null>(null)
 
   // 429 countdown
   React.useEffect(() => {
@@ -120,18 +119,6 @@ export function AuthModal({ onClose }: AuthModalProps) {
     const params = new URLSearchParams(searchParams.toString())
     params.set("auth", nextTab)
     router.replace(`/?${params.toString()}`, { scroll: false })
-  }
-
-  // Quick Fill Demo
-  const handleQuickFill = (roleKey: string, demoEmail: string, demoPass: string) => {
-    if (activeTab !== "login") {
-      handleTabSwitch("login")
-    }
-    setSelectedDemoRole(roleKey)
-    setEmail(demoEmail)
-    setPassword(demoPass)
-    setErrorMessage(null)
-    setInfoMessage(null)
   }
 
   // Submit Handler
@@ -490,50 +477,6 @@ export function AuthModal({ onClose }: AuthModalProps) {
           </button>
         </div>
 
-        {/* 8. Quick Demo Access Bar */}
-        <div className="border-t border-[#D1D8E3] dark:border-slate-800 pt-3 mt-3 flex items-center justify-between text-xs font-mono">
-          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-            Demo:
-          </span>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => handleQuickFill("student", "student@offbyone.demo", "Demo1234")}
-              className={cn(
-                "cursor-pointer rounded-full border px-2.5 py-0.5 text-[11px] transition-all",
-                selectedDemoRole === "student"
-                  ? "border-[#059669] bg-[#E6F4EE] text-[#059669] dark:border-emerald-500/50 dark:bg-emerald-500/20 dark:text-emerald-300 font-bold"
-                  : "border-[#D1D8E3] dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#161a28] text-slate-600 dark:text-slate-400 hover:border-slate-400 dark:hover:border-slate-700 hover:text-slate-900 dark:hover:text-slate-200"
-              )}
-            >
-              Student
-            </button>
-            <button
-              type="button"
-              onClick={() => handleQuickFill("tutor", "tutor@offbyone.demo", "Tutor1234")}
-              className={cn(
-                "cursor-pointer rounded-full border px-2.5 py-0.5 text-[11px] transition-all",
-                selectedDemoRole === "tutor"
-                  ? "border-[#4F46E5] bg-[#EEF2FF] text-[#4F46E5] dark:border-indigo-500/50 dark:bg-indigo-500/20 dark:text-indigo-300 font-bold"
-                  : "border-[#D1D8E3] dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#161a28] text-slate-600 dark:text-slate-400 hover:border-slate-400 dark:hover:border-slate-700 hover:text-slate-900 dark:hover:text-slate-200"
-              )}
-            >
-              Tutor
-            </button>
-            <button
-              type="button"
-              onClick={() => handleQuickFill("admin", "admin@offbyone.demo", "Admin1234")}
-              className={cn(
-                "cursor-pointer rounded-full border px-2.5 py-0.5 text-[11px] transition-all",
-                selectedDemoRole === "admin"
-                  ? "border-[#7C3AED] bg-[#F5F3FF] text-[#7C3AED] dark:border-purple-500/50 dark:bg-purple-500/20 dark:text-purple-300 font-bold"
-                  : "border-[#D1D8E3] dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#161a28] text-slate-600 dark:text-slate-400 hover:border-slate-400 dark:hover:border-slate-700 hover:text-slate-900 dark:hover:text-slate-200"
-              )}
-            >
-              Admin
-            </button>
-          </div>
-        </div>
         <PolicyModal open={isPolicyModalOpen} onClose={() => setIsPolicyModalOpen(false)} />
       </div>
     </div>

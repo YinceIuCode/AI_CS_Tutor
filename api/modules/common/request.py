@@ -37,6 +37,7 @@ class ExerciseSubmissionRequest(_RequestModel):
     taskId: str = Field(..., min_length=1, max_length=200)
     code: str = Field(..., min_length=1, max_length=64 * 1024)
     language: str = Field(default="C++", max_length=32)
+    nodeMetrics: dict[str, Any] | None = None
 
 
 class CodeRunRequest(_RequestModel):
@@ -91,6 +92,7 @@ class UpdateProgressRequest(_RequestModel):
     fileName: str | None = Field(default=None, max_length=255)
     fileSize: str | None = Field(default=None, max_length=64)
     accountType: str | None = Field(default=None, max_length=32)
+    nodeMetrics: dict[str, Any] | None = None
 
     @field_validator("hintsRemaining")
     @classmethod

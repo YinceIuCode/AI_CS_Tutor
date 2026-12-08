@@ -197,6 +197,126 @@ def _serialize_next_node(node: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+MAX_NODE_HEARTS = 5
+MAX_CODING_HINTS = 3
+
+
+def _extract_quiz_accuracy(
+    quiz_answers: dict[str, Any] | None,
+    node_tasks: list[dict[str, Any]],
+) -> int | None:
+    if not isinstance(quiz_answers, dict):
+        return None
+    quiz_task_ids = [
+        str(t.get("id"))
+        for t in node_tasks
+        if t.get("id") and str(t.get("task_type") or t.get("type") or "").lower() == "quiz"
+    ]
+    for qtid in quiz_task_ids:
+        entry = quiz_answers.get(qtid)
+        if not isinstance(entry, dict):
+            continue
+        qmap = entry.get("questionsMap")
+        if isinstance(qmap, dict) and qmap:
+            vals = [v for v in qmap.values() if isinstance(v, dict)]
+            if vals:
+                correct = sum(1 for v in vals if bool(v.get("isCorrect")))
+                return round((correct / len(vals)) * 100)
+        score = entry.get("score")
+        total = entry.get("total")
+        if isinstance(score, (int, float)) and isinstance(total, (int, float)) and total > 0:
+            return round((float(score) / float(total)) * 100)
+    return None
+
+
+def compute_node_evaluation(
+    *,
+    user_id: str,
+    node_tasks: list[dict[str, Any]],
+    quiz_answers: dict[str, Any] | None = None,
+    node_metrics: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    metrics = node_metrics if isinstance(node_metrics, dict) else {}
+
+    quiz_accuracy = _extract_quiz_accuracy(quiz_answers, node_tasks)
+    if quiz_accuracy is None and isinstance(metrics.get("quizAccuracy"), (int, float)):
+        quiz_accuracy = max(0, min(100, round(float(metrics["quizAccuracy"]))))
+
+    hearts_left = metrics.get("heartsLeft")
+    if isinstance(hearts_left, (int, float)):
+        hearts_left = max(0, min(MAX_NODE_HEARTS, int(hearts_left)))
+    else:
+        hearts_left = MAX_NODE_HEARTS
+
+    hearts_lost = metrics.get("heartsLost")
+    if isinstance(hearts_lost, (int, float)):
+        hearts_lost = max(0, int(hearts_lost))
+    else:
+        hearts_lost = max(0, MAX_NODE_HEARTS - hearts_left)
+
+    retry_count = max(0, int(metrics.get("retryCount") or 0))
+    hints_used = max(0, min(MAX_CODING_HINTS, int(metrics.get("hintsUsed") or 0)))
+
+    coding_attempts = metrics.get("codingAttempts")
+    if isinstance(coding_attempts, (int, float)) and coding_attempts > 0:
+        coding_attempts = int(coding_attempts)
+    else:
+        coding_task = next(
+            (
+                t
+                for t in node_tasks
+                if t.get("id") and str(t.get("task_type") or t.get("type") or "").lower() == "coding"
+            ),
+            None,
+        )
+        if coding_task and user_id:
+            try:
+                subs = DatabaseService.get_submissions_by_user(
+                    str(user_id), task_id=str(coding_task["id"]), limit=50
+                )
+                coding_attempts = max(1, len(subs))
+            except DatabaseError:
+                coding_attempts = 1
+        else:
+            coding_attempts = 0
+
+    score = 100
+    if quiz_accuracy is not None:
+        score -= round(((100 - quiz_accuracy) / 100.0) * 35)
+    score -= min(25, hearts_lost * 5)
+    score -= min(20, retry_count * 10)
+    if coding_attempts > 1:
+        score -= min(16, (coding_attempts - 1) * 4)
+    score -= min(15, hints_used * 5)
+    score = max(0, min(100, int(score)))
+
+    if score >= 90:
+        rank = "S"
+        feedback = "Xuất sắc! Bạn nắm vững lý thuyết và triển khai cực kỳ chính xác."
+    elif score >= 80:
+        rank = "A"
+        feedback = "Rất tốt! Tư duy thuật toán rõ ràng, chỉ còn vài điểm nhỏ cần trau chuốt."
+    elif score >= 65:
+        rank = "B"
+        feedback = "Hoàn thành tốt! Bạn đã nắm cốt lõi, có thể tối ưu thêm để đạt độ chính xác cao hơn."
+    else:
+        rank = "C"
+        feedback = "Bạn đã hoàn thành nhưng nền tảng phần này chưa thật vững — nên ôn luyện thêm!"
+
+    return {
+        "score": score,
+        "rank": rank,
+        "feedback": feedback,
+        "quizAccuracy": quiz_accuracy if quiz_accuracy is not None else 100,
+        "heartsLeft": hearts_left,
+        "maxHearts": MAX_NODE_HEARTS,
+        "codingAttempts": coding_attempts,
+        "hintsUsed": hints_used,
+        "maxHints": MAX_CODING_HINTS,
+        "retryCount": retry_count,
+    }
+
+
 def evaluate_task_completion_rewards(
     user_id: str,
     *,
@@ -206,6 +326,7 @@ def evaluate_task_completion_rewards(
     new_completed_tasks: dict[str, Any] | None = None,
     quiz_answers: dict[str, Any] | None = None,
     progress_row: dict[str, Any] | None = None,
+    node_metrics: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     prev_done = {str(k): True for k, v in (prev_completed_tasks or {}).items() if v}
     curr_done = {str(k): True for k, v in (new_completed_tasks or {}).items() if v}
@@ -220,6 +341,7 @@ def evaluate_task_completion_rewards(
             "nodeCompleted": False,
             "completedNode": None,
             "nextNodes": [],
+            "nodeEvaluation": None,
         }
 
     target_task_id = str(task_id) if task_id and str(task_id) in newly_completed_ids else newly_completed_ids[-1]
@@ -235,6 +357,7 @@ def evaluate_task_completion_rewards(
 
     node_completed = False
     completed_node_payload: dict[str, Any] | None = None
+    completed_node_tasks: list[dict[str, Any]] = []
     next_nodes: list[dict[str, Any]] = []
     evaluated_after: list[dict[str, Any]] = []
 
@@ -265,6 +388,11 @@ def evaluate_task_completion_rewards(
                     and (not before_target or before_target.get("status") != "completed")
                 ):
                     node_completed = True
+                    completed_node_tasks = (
+                        after_target.get("tasks")
+                        if isinstance(after_target.get("tasks"), list)
+                        else []
+                    )
                     completed_node_payload = {
                         "id": after_target.get("id"),
                         "shortCode": after_target.get("short_code") or "01",
@@ -287,11 +415,28 @@ def evaluate_task_completion_rewards(
                 now_done = all(curr_done.get(str(t.get("id"))) for t in node_tasks)
                 if now_done and not was_done:
                     node_completed = True
+                    completed_node_tasks = node_tasks
                     completed_node_payload = {
                         "id": target_node.get("id"),
                         "shortCode": target_node.get("short_code") or "01",
                         "label": target_node.get("label") or target_node_id,
                     }
+
+    effective_quiz_answers = (
+        quiz_answers
+        if isinstance(quiz_answers, dict) and quiz_answers
+        else (progress_row or {}).get("quiz_answers")
+    )
+    node_evaluation = (
+        compute_node_evaluation(
+            user_id=user_id,
+            node_tasks=completed_node_tasks,
+            quiz_answers=effective_quiz_answers,
+            node_metrics=node_metrics,
+        )
+        if node_completed
+        else None
+    )
 
     newly_unlocked = check_and_unlock_achievements(
         user_id,
@@ -320,6 +465,7 @@ def evaluate_task_completion_rewards(
         "nodeCompleted": node_completed,
         "completedNode": completed_node_payload,
         "nextNodes": next_nodes,
+        "nodeEvaluation": node_evaluation,
     }
 
 

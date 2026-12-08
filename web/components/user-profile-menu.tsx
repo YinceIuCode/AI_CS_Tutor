@@ -100,8 +100,8 @@ export function UserProfileMenu({ compact = false }: { compact?: boolean } = {})
   }
 
   return (
-    <div className="flex items-center gap-2">
-      <HeaderXpBadge />
+    <div className="flex shrink-0 items-center gap-2">
+      <HeaderXpBadge compact={compact} />
       <div ref={menuRef} className="relative">
       <button
         type="button"

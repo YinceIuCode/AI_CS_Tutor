@@ -41,7 +41,6 @@ export interface RagSourcesModalProps {
   isLoadingGroups?: boolean
   uploadError: string | null
   onUploadFilesToActiveGroup: (files: FileList | File[], role?: RagFileRole) => void
-  onAddSampleCourses: () => void
   onToggleFileRole: (fileId: string) => void
   onUpdateFilePins: (fileId: string, pinnedNodeIds: string[]) => void
   onDeleteFile: (fileId: string) => void
@@ -235,7 +234,6 @@ export function RagSourcesModal({
   isLoadingGroups = false,
   uploadError,
   onUploadFilesToActiveGroup,
-  onAddSampleCourses,
   onToggleFileRole,
   onUpdateFilePins,
   onDeleteFile,
@@ -471,15 +469,6 @@ export function RagSourcesModal({
                   >
                     <CloudUpload className="size-3.5" />
                     <span>Choose PDF</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isProcessing}
-                    onClick={onAddSampleCourses}
-                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-[#C5DCEF] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#1D6FA5] hover:bg-[#EEF6FC] disabled:opacity-50 dark:border-[#3b4261] dark:bg-[#1a1b26] dark:text-[#c0caf5] dark:hover:bg-[#24283b] transition-colors"
-                  >
-                    <Plus className="size-3.5" />
-                    <span>Add Sample</span>
                   </button>
                 </div>
               </div>

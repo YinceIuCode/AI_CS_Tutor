@@ -65,6 +65,9 @@ export interface SocraticTutorPanelProps {
   quizContext?: ZeroQuizContext | null
   theoryContext?: string
   hintRequestNonce?: number
+  codingHintsRemaining?: number
+  maxCodingHints?: number
+  onConsumeCodingHint?: () => boolean
 }
 
 interface StreamItem {
@@ -157,7 +160,16 @@ export function SocraticTutorPanel({
   quizContext,
   theoryContext,
   hintRequestNonce = 0,
+  codingHintsRemaining,
+  maxCodingHints = 3,
+  onConsumeCodingHint,
 }: SocraticTutorPanelProps) {
+  const isCodingHintLimited =
+    activeMode === "coding" &&
+    codeRunOutcome !== "passed" &&
+    typeof codingHintsRemaining === "number"
+  const isCodingHintsExhausted =
+    isCodingHintLimited && codingHintsRemaining <= 0
   const sessionKey = `${nodeId}:${activeMode}`
   const profile = React.useMemo(
     () => getSocraticTutorProfile(nodeId, nodeLabel, nodeComplexity),
@@ -370,6 +382,11 @@ export function SocraticTutorPanel({
 
   const handleRequestHint = React.useCallback(async () => {
     if (isStreaming) return
+    if (isCodingHintLimited) {
+      if (isCodingHintsExhausted || (onConsumeCodingHint && !onConsumeCodingHint())) {
+        return
+      }
+    }
 
     const itemId = `hint-${Date.now()}`
     const historySnapshot = session.items
@@ -388,7 +405,16 @@ export function SocraticTutorPanel({
 
     const payload = buildPayload("hint", { historyItems: historySnapshot })
     await runStreamRequest(payload, itemId)
-  }, [session.items, isStreaming, updateSession, buildPayload, runStreamRequest])
+  }, [
+    session.items,
+    isStreaming,
+    isCodingHintLimited,
+    isCodingHintsExhausted,
+    onConsumeCodingHint,
+    updateSession,
+    buildPayload,
+    runStreamRequest,
+  ])
 
   const lastHandledNonceRef = React.useRef<number>(0)
   React.useEffect(() => {
@@ -401,6 +427,11 @@ export function SocraticTutorPanel({
   const handleSendChat = React.useCallback(async () => {
     const text = inputText.trim()
     if (!text || isStreaming) return
+    if (isCodingHintLimited) {
+      if (isCodingHintsExhausted || (onConsumeCodingHint && !onConsumeCodingHint())) {
+        return
+      }
+    }
 
     setInputText("")
     const userItemId = `user-${Date.now()}`
@@ -418,7 +449,17 @@ export function SocraticTutorPanel({
 
     const payload = buildPayload("chat", { message: text, historyItems: historySnapshot })
     await runStreamRequest(payload, assistantItemId)
-  }, [inputText, isStreaming, session.items, updateSession, buildPayload, runStreamRequest])
+  }, [
+    inputText,
+    isStreaming,
+    isCodingHintLimited,
+    isCodingHintsExhausted,
+    onConsumeCodingHint,
+    session.items,
+    updateSession,
+    buildPayload,
+    runStreamRequest,
+  ])
 
   const handleStopStream = React.useCallback(() => {
     abortRef.current?.abort()
@@ -460,17 +501,6 @@ export function SocraticTutorPanel({
                 <h2 className="text-sm font-bold text-[#111827] dark:text-slate-100 tracking-tight">
                   Zero
                 </h2>
-                <span
-                  title="Zero-Spoiler Socratic Guidance Engine"
-                  className="inline-flex items-center gap-1 rounded-full border border-[#C7D2FE] bg-[#E0E7FF] px-2 py-0.5 font-mono text-[9.5px] font-semibold text-[#3730A3] dark:border-purple-500/30 dark:bg-purple-500/15 dark:text-purple-300"
-                >
-                  <ShieldCheck className="size-2.5" />
-                  <span>Zero-Spoiler</span>
-                </span>
-                <span className="inline-flex items-center gap-1 rounded-full border border-[#A7F3D0] bg-[#E6F4EE] px-2 py-0.5 font-mono text-[9.5px] font-semibold text-[#059669] dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-400">
-                  <span className="size-1.5 rounded-full bg-[#059669] dark:bg-emerald-400 animate-pulse" />
-                  <span>RAG</span>
-                </span>
               </div>
               <p className="mt-0.5 truncate text-[10.5px] text-[#4B5563] dark:text-slate-400">
                 Context: <strong className="text-[#111827] dark:text-slate-200">{nodeLabel}</strong> •{" "}
@@ -716,49 +746,34 @@ export function SocraticTutorPanel({
       </div>
 
       <div className="shrink-0 space-y-2 border-t border-[#D1D8E3] dark:border-slate-800/80 bg-[#F8FAFC] dark:bg-[#0d0f17]/95 p-3">
-        <div className="grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
-            onClick={() => setActiveResourceView((prev) => (prev === "slide" ? null : "slide"))}
-            className={cn(
-              "inline-flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-2 text-[11px] font-semibold transition-colors",
-              activeResourceView === "slide"
-                ? "border-[#4F46E5] bg-[#EEF2FF] text-[#4F46E5] dark:border-indigo-500/60 dark:bg-indigo-500/20 dark:text-indigo-300"
-                : "border border-[#D1D8E3] bg-[#FFFFFF] text-[#111827] hover:border-[#CBD5E1] hover:text-[#4F46E5] dark:border-slate-800 dark:bg-[#121520] dark:text-slate-300 dark:hover:border-slate-700 dark:hover:text-white"
-            )}
-          >
-            <FileText className="size-3 text-[#4F46E5] dark:text-indigo-400" />
-            <span className="truncate">Lecture Slides</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveResourceView((prev) => (prev === "dryrun" ? null : "dryrun"))}
-            className={cn(
-              "inline-flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-2 text-[11px] font-semibold transition-colors",
-              activeResourceView === "dryrun"
-                ? "border-[#4F46E5] bg-[#EEF2FF] text-[#4F46E5] dark:border-indigo-500/60 dark:bg-indigo-500/20 dark:text-indigo-300"
-                : "border border-[#D1D8E3] bg-[#FFFFFF] text-[#111827] hover:border-[#CBD5E1] hover:text-[#4F46E5] dark:border-slate-800 dark:bg-[#121520] dark:text-slate-300 dark:hover:border-slate-700 dark:hover:text-white"
-            )}
-          >
-            <BarChart2 className="size-3 text-[#4F46E5] dark:text-indigo-400" />
-            <span className="truncate">Dry-Run Trace</span>
-          </button>
-        </div>
-
         <button
           type="button"
-          disabled={isStreaming}
+          disabled={isStreaming || isCodingHintsExhausted}
           onClick={() => void handleRequestHint()}
+          title={
+            isCodingHintsExhausted
+              ? `Bạn đã dùng hết ${maxCodingHints}/${maxCodingHints} lượt gợi ý AI cho bài Coding này.`
+              : isCodingHintLimited
+              ? `Còn ${codingHintsRemaining}/${maxCodingHints} lượt gợi ý AI cho bài Coding này`
+              : "Ask Zero for a Socratic hint"
+          }
           className="inline-flex h-8 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-transparent bg-[#4F46E5] hover:bg-[#4338CA] text-xs font-bold text-white shadow-xs transition-all active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50 dark:border-indigo-500/40 dark:bg-indigo-500/20 dark:text-indigo-200 dark:hover:bg-indigo-500/30"
         >
           <Sparkles className="size-3.5 text-white dark:text-indigo-400" />
-          <span>Ask Zero for a Hint</span>
+          <span>
+            {isCodingHintsExhausted
+              ? `AI Hints Exhausted (0/${maxCodingHints})`
+              : isCodingHintLimited
+              ? `Ask Zero for a Hint (${codingHintsRemaining}/${maxCodingHints})`
+              : "Ask Zero for a Hint"}
+          </span>
         </button>
 
         <div className="flex items-end gap-1.5">
           <textarea
             rows={1}
             value={inputText}
+            disabled={isCodingHintsExhausted}
             onChange={(e) => setInputText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
@@ -766,8 +781,12 @@ export function SocraticTutorPanel({
                 void handleSendChat()
               }
             }}
-            placeholder="Reply to Zero or ask a question..."
-            className="max-h-24 min-h-[36px] flex-1 resize-none rounded-xl border border-[#CBD5E1] dark:border-slate-800 bg-[#FFFFFF] dark:bg-[#121520] px-3 py-2 text-xs text-[#111827] dark:text-slate-100 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+            placeholder={
+              isCodingHintsExhausted
+                ? `Đã hết ${maxCodingHints}/${maxCodingHints} lượt hỏi gợi ý AI cho bài Coding này`
+                : "Reply to Zero or ask a question..."
+            }
+            className="max-h-24 min-h-[36px] flex-1 resize-none rounded-xl border border-[#CBD5E1] dark:border-slate-800 bg-[#FFFFFF] dark:bg-[#121520] px-3 py-2 text-xs text-[#111827] dark:text-slate-100 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
           />
           {isStreaming ? (
             <button
@@ -782,8 +801,13 @@ export function SocraticTutorPanel({
           ) : (
             <button
               type="button"
-              disabled={!inputText.trim()}
+              disabled={!inputText.trim() || isCodingHintsExhausted}
               onClick={() => void handleSendChat()}
+              title={
+                isCodingHintsExhausted
+                  ? `Bạn đã dùng hết ${maxCodingHints}/${maxCodingHints} lượt gợi ý AI cho bài Coding này.`
+                  : "Send message"
+              }
               aria-label="Send message"
               className="inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-xl bg-indigo-600 hover:bg-indigo-500 px-3 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40 transition-colors"
             >

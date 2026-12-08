@@ -1,13 +1,20 @@
 import { ApiError, apiClient } from "./apiClient"
-import { simulateRunCode, simulateSubmitCode } from "@/mocks/mockExecution"
 import {
   dispatchGamificationRewards,
   type AchievementItem,
   type CompletedNodeInfo,
   type NextLevelNode,
+  type NodeEvaluation,
 } from "./gamificationService"
 
-export type JudgeVerdict = "AC" | "WA" | "TLE" | "MLE" | "CE" | "RE"
+export type JudgeVerdict =
+  | "AC"
+  | "WA"
+  | "TLE"
+  | "MLE"
+  | "CE"
+  | "RE"
+  | "CONSTRAINT_VIOLATION"
 
 export interface TestCaseResult {
   id: number
@@ -48,6 +55,7 @@ export interface ExecutionResult {
     | "Wrong Answer"
     | "Time Limit Exceeded"
     | "Memory Limit Exceeded"
+    | "Constraint Violation"
   errorTitle?: string
   errorMessage?: string
   errorAction?: string
@@ -67,17 +75,7 @@ export interface ExecutionResult {
   nodeCompleted?: boolean
   completedNode?: CompletedNodeInfo | null
   nextNodes?: NextLevelNode[]
-}
-
-function isNetworkError(err: unknown): boolean {
-  if (err instanceof ApiError) {
-    return err.status === 0
-  }
-  return true
-}
-
-function isOfflineMockAllowed(): boolean {
-  return process.env.NEXT_PUBLIC_ALLOW_OFFLINE_MOCK === "true"
+  nodeEvaluation?: NodeEvaluation | null
 }
 
 function buildErrorResult(action: "run" | "submit", err: unknown): ExecutionResult {
@@ -105,11 +103,20 @@ function buildErrorResult(action: "run" | "submit", err: unknown): ExecutionResu
 
 function normalizeVerdict(data: any): JudgeVerdict | undefined {
   const raw = typeof data?.verdict === "string" ? data.verdict.trim().toUpperCase() : ""
-  if (raw === "AC" || raw === "WA" || raw === "TLE" || raw === "MLE" || raw === "CE" || raw === "RE") {
+  if (
+    raw === "AC" ||
+    raw === "WA" ||
+    raw === "TLE" ||
+    raw === "MLE" ||
+    raw === "CE" ||
+    raw === "RE" ||
+    raw === "CONSTRAINT_VIOLATION"
+  ) {
     return raw
   }
   if (data?.status === "success") return "AC"
   const errorType = String(data?.errorType || "")
+  if (errorType === "Constraint Violation") return "CONSTRAINT_VIOLATION"
   if (errorType === "Compilation Error") return "CE"
   if (errorType === "Wrong Answer") return "WA"
   if (errorType === "Time Limit Exceeded") return "TLE"
@@ -169,6 +176,7 @@ function mapBackendResponse(action: "run" | "submit", data: any): ExecutionResul
     ...(typeof data?.nodeCompleted === "boolean" ? { nodeCompleted: data.nodeCompleted } : {}),
     ...(data?.completedNode ? { completedNode: data.completedNode } : {}),
     ...(Array.isArray(data?.nextNodes) ? { nextNodes: data.nextNodes } : {}),
+    ...(data?.nodeEvaluation ? { nodeEvaluation: data.nodeEvaluation } : {}),
   }
 }
 
@@ -185,9 +193,6 @@ export async function runCode(
     }
     return buildErrorResult("run", new ApiError("Empty response from execution server.", 502))
   } catch (err) {
-    if (isNetworkError(err) && isOfflineMockAllowed()) {
-      return simulateRunCode(taskId, code, language, taskDetail)
-    }
     return buildErrorResult("run", err)
   }
 }
@@ -196,10 +201,16 @@ export async function submitCode(
   taskId: string,
   code: string,
   language: string = "C++",
-  taskDetail?: any
+  taskDetail?: any,
+  nodeMetrics?: Record<string, any> | null
 ): Promise<ExecutionResult> {
   try {
-    const data = await apiClient.post<any>("/exercise/submissions", { taskId, code, language })
+    const data = await apiClient.post<any>("/exercise/submissions", {
+      taskId,
+      code,
+      language,
+      ...(nodeMetrics ? { nodeMetrics } : {}),
+    })
     if (data) {
       const mapped = mapBackendResponse("submit", data)
       dispatchGamificationRewards({
@@ -208,14 +219,12 @@ export async function submitCode(
         nodeCompleted: mapped.nodeCompleted,
         completedNode: mapped.completedNode,
         nextNodes: mapped.nextNodes,
+        nodeEvaluation: mapped.nodeEvaluation,
       })
       return mapped
     }
     return buildErrorResult("submit", new ApiError("Empty response from grading server.", 502))
   } catch (err) {
-    if (isNetworkError(err) && isOfflineMockAllowed()) {
-      return simulateSubmitCode(taskId, code, language, taskDetail)
-    }
     return buildErrorResult("submit", err)
   }
 }

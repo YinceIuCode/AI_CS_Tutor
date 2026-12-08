@@ -47,7 +47,7 @@ class TaskDetailDTO(BaseModel):
     questions: list[dict[str, Any]] | None = None
     options: list[dict[str, Any]] | None = None
     problemStatement: str | None = None
-    constraints: list[str] | None = None
+    constraints: list[str] | dict[str, Any] | None = None
     starterCode: str | None = None
     language: str | None = None
     testCases: list[dict[str, Any]] | None = None
@@ -88,6 +88,7 @@ class Verdict(str, Enum):
     MLE = "MLE"
     CE = "CE"
     RE = "RE"
+    CONSTRAINT_VIOLATION = "CONSTRAINT_VIOLATION"
 
 
 class CodeJudgeResponse(BaseModel):

@@ -1,6 +1,5 @@
 import { MOCK_ROADMAP_NODES, MOCK_OOP_ROADMAP_NODES } from "@/mocks/roadmapData"
 import { WORKSPACE_TASK_DETAILS } from "@/mocks/workspaceTasks"
-import { DEMO_USERS } from "@/mocks/mockUsers"
 
 export const DEMO_STUDENT_IDS = [
   "00000001-0000-4000-8000-000000000001",
@@ -27,15 +26,7 @@ export const DEMO_SEED_DOC_UUIDS = {
 export function getInitialSeedForTable(tableName) {
   switch (tableName) {
     case "users":
-      return DEMO_USERS.map((u) => ({
-        id: u.id,
-        email: u.email,
-        full_name: u.fullName,
-        password_hash: u.passwordHash,
-        role: u.role,
-        account_type: u.accountType,
-        created_at: new Date(Date.now() - 86400000 * 7).toISOString(),
-      }))
+      return []
 
     case "knowledge_documents":
       return [

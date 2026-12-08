@@ -110,6 +110,7 @@ export function GamificationProvider({
           xpEarned: payload.xpEarned || 0,
           newlyUnlocked: payload.newlyUnlocked || [],
           nextNodes: payload.nextNodes || [],
+          nodeEvaluation: payload.nodeEvaluation || null,
         })
       }
       queryClient.invalidateQueries({ queryKey })

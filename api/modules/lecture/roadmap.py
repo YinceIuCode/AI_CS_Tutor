@@ -30,8 +30,10 @@ from services.database import DatabaseError, DatabaseService
 from services.gamification import evaluate_task_completion_rewards
 from services.rag.roadmap_pipeline import (
     evaluate_roadmap_completion,
+    is_node_prefetching,
     prefetch_unlocked_nodes_for_user,
     resolve_node_expected_task_types,
+    schedule_node_prefetch,
 )
 
 logger = logging.getLogger(__name__)
@@ -129,6 +131,23 @@ def _resolve_task_statuses(
     return statuses
 
 
+_TASK_TYPE_ORDER: dict[str, int] = {
+    "theory": 0,
+    "quiz": 1,
+    "coding": 2,
+}
+
+
+def _sort_tasks_canonically(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(
+        tasks,
+        key=lambda t: (
+            _TASK_TYPE_ORDER.get(str(t.get("task_type") or t.get("type") or "").lower(), 99),
+            int(t.get("sequence_order") or 99),
+        ),
+    )
+
+
 def _serialize_task(task: dict[str, Any], task_status: str = "locked") -> dict[str, Any]:
     return {
         "id": task.get("id"),
@@ -147,6 +166,7 @@ def _serialize_node(
     completed_tasks: dict[str, bool] | None = None,
 ) -> dict[str, Any]:
     done_map = completed_tasks or {}
+    ordered_tasks = _sort_tasks_canonically(tasks)
     prerequisites = node.get("prerequisites")
     if not isinstance(prerequisites, list):
         prerequisites = []
@@ -155,10 +175,10 @@ def _serialize_node(
     node_status = raw_status if isinstance(raw_status, str) and raw_status else ("current" if not prerequisites else "locked")
     node_locked = node_status == "locked"
 
-    task_statuses = _resolve_task_statuses(tasks, done_map, node_locked=node_locked)
+    task_statuses = _resolve_task_statuses(ordered_tasks, done_map, node_locked=node_locked)
     node_tasks = [
         _serialize_task(task, task_status)
-        for task, task_status in zip(tasks, task_statuses)
+        for task, task_status in zip(ordered_tasks, task_statuses)
     ]
 
     total_tasks = len(node_tasks)
@@ -451,7 +471,7 @@ def get_roadmap_node_detail(
                 status_code=status.HTTP_403_FORBIDDEN,
             )
 
-    raw_tasks = DatabaseService.get_tasks_by_node_id(node_id)
+    raw_tasks = _sort_tasks_canonically(DatabaseService.get_tasks_by_node_id(node_id))
     completed_tasks = _load_completed_tasks(str(current_user["id"]))
     task_statuses = _resolve_task_statuses(raw_tasks, completed_tasks)
 
@@ -481,6 +501,19 @@ def get_roadmap_node_detail(
     has_coding, expected_task_types = resolve_node_expected_task_types(
         node, existing_tasks=raw_tasks
     )
+    present_types = {str(t.get("type") or "").lower() for t in formatted_tasks}
+    missing_expected = [t for t in expected_task_types if t not in present_types]
+    is_generating = is_node_prefetching(node_id)
+    if (
+        group_id
+        and "theory" in present_types
+        and missing_expected
+        and not is_generating
+    ):
+        scheduled = schedule_node_prefetch(str(group_id), [node_id], max_nodes=1)
+        if scheduled:
+            is_generating = True
+
     return success_response(
         {
             "id": node["id"],
@@ -494,6 +527,7 @@ def get_roadmap_node_detail(
             "groundingStatus": node.get("grounding_status") or "ungrounded",
             "hasCoding": has_coding,
             "expectedTaskTypes": expected_task_types,
+            "isGenerating": is_generating,
             "totalTasks": total_tasks,
             "completedTasks": completed_count,
             "progress": progress_pct,
@@ -686,6 +720,7 @@ def update_user_progress_legacy(user_id: str, payload: dict[str, Any], current_u
             new_completed_tasks=progress_data.get("completed_tasks"),
             quiz_answers=progress_data.get("quiz_answers"),
             progress_row=prev_progress,
+            node_metrics=payload.get("nodeMetrics") if isinstance(payload.get("nodeMetrics"), dict) else None,
         )
     return success_response(
         {"status": "synced" if synced else "skipped", "userId": user_id, **rewards}
@@ -771,6 +806,7 @@ def update_user_progress(
             new_completed_tasks=update_data.get("completed_tasks"),
             quiz_answers=update_data.get("quiz_answers"),
             progress_row=prev_progress,
+            node_metrics=payload.nodeMetrics,
         )
     return success_response(
         data={"status": "synced", "userId": user_id, **rewards},

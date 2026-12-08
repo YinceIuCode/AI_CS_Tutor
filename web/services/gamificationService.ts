@@ -26,12 +26,26 @@ export interface CompletedNodeInfo {
   label: string
 }
 
+export interface NodeEvaluation {
+  score: number
+  rank: "S" | "A" | "B" | "C"
+  feedback: string
+  quizAccuracy: number
+  heartsLeft: number
+  maxHearts: number
+  codingAttempts: number
+  hintsUsed: number
+  maxHints: number
+  retryCount: number
+}
+
 export interface GamificationRewardPayload {
   newlyUnlocked?: AchievementItem[]
   xpEarned?: number
   nodeCompleted?: boolean
   completedNode?: CompletedNodeInfo | null
   nextNodes?: NextLevelNode[]
+  nodeEvaluation?: NodeEvaluation | null
 }
 
 export interface GamificationSummary {

@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import {
+  Ban,
   BookOpen,
   Check,
   ChevronDown,
@@ -13,6 +14,7 @@ import {
   Lightbulb,
   Maximize2,
   PanelLeftClose,
+  ShieldAlert,
   Terminal,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -24,6 +26,13 @@ export interface ProblemExample {
   explanation?: string
 }
 
+export interface LibraryConstraints {
+  allowed_headers?: string[]
+  forbidden_headers?: string[]
+  forbidden_keywords?: string[]
+  rule_summary?: string
+}
+
 export interface ProblemDetail {
   title: string
   difficulty: "Easy" | "Medium" | "Hard"
@@ -31,7 +40,8 @@ export interface ProblemDetail {
   inputFormat?: string
   outputFormat?: string
   examples: ProblemExample[]
-  constraints: string[]
+  constraints: string[] | LibraryConstraints
+  libraryConstraints?: LibraryConstraints | null
   notes?: string
 }
 
@@ -310,8 +320,80 @@ export function ProblemDescriptionPanel({
           </div>
         )}
 
-        {/* Constraints Section */}
-        {problem.constraints && problem.constraints.length > 0 && (
+        {/* Library Constraints Banner (Structured C++ constraints) */}
+        {(() => {
+          const libConstraints: LibraryConstraints | null =
+            problem.libraryConstraints ||
+            (!Array.isArray(problem.constraints) &&
+            problem.constraints &&
+            typeof problem.constraints === "object"
+              ? (problem.constraints as LibraryConstraints)
+              : null)
+          if (!libConstraints) return null
+          const allowed = Array.isArray(libConstraints.allowed_headers)
+            ? libConstraints.allowed_headers
+            : []
+          const forbiddenHeaders = Array.isArray(libConstraints.forbidden_headers)
+            ? libConstraints.forbidden_headers
+            : []
+          const forbiddenKeywords = Array.isArray(libConstraints.forbidden_keywords)
+            ? libConstraints.forbidden_keywords
+            : []
+          const ruleSummary = String(libConstraints.rule_summary || "").trim()
+          if (
+            allowed.length === 0 &&
+            forbiddenHeaders.length === 0 &&
+            forbiddenKeywords.length === 0 &&
+            !ruleSummary
+          ) {
+            return null
+          }
+          return (
+            <div className="space-y-2.5 rounded-xl border border-indigo-500/25 bg-[#F8FAFC] dark:bg-[#111524] p-3">
+              <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#111827] dark:text-slate-100">
+                <ShieldAlert className="size-3.5 text-indigo-500 dark:text-indigo-400" />
+                <span>Library Constraints</span>
+              </div>
+              {ruleSummary && (
+                <p className="text-[11.5px] leading-relaxed text-[#4B5563] dark:text-slate-300">
+                  {ruleSummary}
+                </p>
+              )}
+              <div className="flex flex-wrap gap-1.5">
+                {allowed.map((hdr) => (
+                  <span
+                    key={`allow-${hdr}`}
+                    className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-300"
+                  >
+                    <Check className="size-3 stroke-[2.5]" />
+                    {hdr}
+                  </span>
+                ))}
+                {forbiddenHeaders.map((hdr) => (
+                  <span
+                    key={`forbid-${hdr}`}
+                    className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-rose-700 dark:text-rose-300"
+                  >
+                    <Ban className="size-3 stroke-[2.5]" />
+                    {hdr}
+                  </span>
+                ))}
+                {forbiddenKeywords.map((kw) => (
+                  <span
+                    key={`kw-${kw}`}
+                    className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-rose-700 dark:text-rose-300"
+                  >
+                    <Ban className="size-3 stroke-[2.5]" />
+                    {kw}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )
+        })()}
+
+        {/* Legacy Numeric Constraints Section */}
+        {Array.isArray(problem.constraints) && problem.constraints.length > 0 && (
           <div className="space-y-2">
             <span className="font-bold text-[#111827] dark:text-text-primary text-xs uppercase tracking-wider block">
               Constraints:

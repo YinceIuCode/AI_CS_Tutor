@@ -38,7 +38,6 @@ export interface RagGroupsSidebarProps {
   isLoadingGroups?: boolean
   uploadError: string | null
   onUploadFilesToActiveGroup: (files: FileList | File[], role?: RagFileRole) => void
-  onAddSampleCourses: () => void
   onToggleFileRole: (fileId: string) => void
   onUpdateFilePins: (fileId: string, pinnedNodeIds: string[]) => void
   onDeleteFile: (fileId: string) => void
@@ -292,7 +291,6 @@ export function RagGroupsSidebar({
   isLoadingGroups = false,
   uploadError,
   onUploadFilesToActiveGroup,
-  onAddSampleCourses,
   onToggleFileRole,
   onUpdateFilePins,
   onDeleteFile,
@@ -442,19 +440,6 @@ export function RagGroupsSidebar({
               <FileText className="size-3.5 stroke-[2]" />
               <span>Choose PDF</span>
             </button>
-
-            <button
-              type="button"
-              disabled={isProcessing}
-              onClick={(e) => {
-                e.stopPropagation()
-                onAddSampleCourses()
-              }}
-              className="px-2.5 py-1.5 rounded-md bg-[#FFFFFF] hover:bg-[#F1F5F9] text-[#111827] border border-[#D1D8E3] text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1 dark:bg-[#24283b] dark:hover:bg-[#292e42] dark:text-[#c0caf5] dark:border-[#3b4261]"
-            >
-              <Plus className="size-3" />
-              <span>Add Sample</span>
-            </button>
           </div>
 
           {uploadError && (
@@ -526,7 +511,7 @@ export function RagGroupsSidebar({
               {activeGroup ? `No PDFs in ${activeGroup.name}` : "No active course sources"}
             </p>
             <p className="mt-1 text-[11px] text-[#4B5563] dark:text-[#787c99]">
-              Drop PDFs above or click <span className="font-mono">+ Add Sample</span> to load CS101 DSA &amp; CS102 OOP groups.
+              Drop or choose syllabus &amp; lecture PDFs above to index your course.
             </p>
           </div>
         ) : (

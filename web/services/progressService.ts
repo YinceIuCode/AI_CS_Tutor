@@ -191,7 +191,8 @@ export async function syncTaskProgressToSupabase(
   userId: string | undefined,
   taskId?: string,
   isCompleted?: boolean,
-  quizState?: QuizProgressItem | null
+  quizState?: QuizProgressItem | null,
+  nodeMetrics?: Record<string, any> | null
 ): Promise<{
   success: boolean
   updatedProg: any
@@ -282,6 +283,7 @@ export async function syncTaskProgressToSupabase(
             typeof updatedProg.hints_remaining === "object" && updatedProg.hints_remaining !== null
               ? updatedProg.hints_remaining
               : { default: Number(updatedProg.hints_remaining) || 3 },
+          ...(nodeMetrics ? { nodeMetrics } : {}),
         }
       )
       const data = res?.data ?? res
@@ -292,6 +294,7 @@ export async function syncTaskProgressToSupabase(
           nodeCompleted: Boolean(data.nodeCompleted),
           completedNode: data.completedNode || null,
           nextNodes: Array.isArray(data.nextNodes) ? data.nextNodes : [],
+          nodeEvaluation: data.nodeEvaluation || null,
         }
         dispatchGamificationRewards(rewards)
       }
@@ -422,7 +425,8 @@ export function saveHintsProgress(
 
 export function markTaskAsCompleted(
   user: ProgressUserLike | null | undefined,
-  taskId: string
+  taskId: string,
+  nodeMetrics?: Record<string, any> | null
 ): UserProgressData {
   if (!taskId) return getUserProgress(user)
 
@@ -435,7 +439,7 @@ export function markTaskAsCompleted(
   }))
 
   if (user?.id) {
-    syncTaskProgressToSupabase(user.id, taskId, true, null).catch(() => {})
+    syncTaskProgressToSupabase(user.id, taskId, true, null, nodeMetrics).catch(() => {})
   }
 
   return next

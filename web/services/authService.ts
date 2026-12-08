@@ -1,6 +1,5 @@
 import { clearGuestProgress } from "./progressService"
 import { ApiError, apiClient, refreshAccessToken } from "./apiClient"
-import { verifyMockCredentials } from "@/mocks/mockUsers"
 import { storage } from "@/lib/storage"
 import { clearAllRoadmapCache } from "@/lib/roadmapCache"
 
@@ -171,40 +170,18 @@ export async function login(email: string, password: string): Promise<AuthUser |
       }
 
       if (err.status === 0) {
-        backendAvailable = false
-        console.warn("[AuthService] FastAPI backend is offline. Running strict direct credentials verification.")
-      } else {
-        throw err
+        throw new Error(
+          "Cannot connect to Authentication server. Please ensure the backend service is running."
+        )
       }
+      throw err
     } else {
       throw err
     }
   }
 
-  if (!backendAvailable) {
-    const verifiedUser = verifyMockCredentials(normalizedEmail, rawPassword)
-    if (verifiedUser) {
-      resetClientFailure(normalizedEmail)
-      return saveSessionUser(verifiedUser)
-    }
-
-    const { lockSeconds } = recordClientFailure(normalizedEmail)
-    if (lockSeconds > 0) {
-      const lockErr = new Error(
-        `Locked due to multiple failed attempts. Please wait ${lockSeconds} seconds.`
-      ) as AuthError
-      lockErr.status = 429
-      lockErr.retryAfter = lockSeconds
-      throw lockErr
-    }
-
-    const unauthErr = new Error("Invalid email or password.") as AuthError
-    unauthErr.status = 401
-    throw unauthErr
-  }
-
   throw new Error(
-    "Cannot connect to Authentication server (http://localhost:8000). Please start FastAPI backend."
+    "Cannot connect to Authentication server. Please ensure the backend service is running."
   )
 }
 
@@ -253,16 +230,12 @@ export async function register(userData: RegisterPayload = {}): Promise<AuthUser
     if (err instanceof ApiError && err.status !== 0) {
       throw err
     }
-    console.warn("[AuthService] Backend offline, creating local session:", err?.message)
+    throw new Error(
+      "Cannot connect to Authentication server. Please ensure the backend service is running."
+    )
   }
 
-  return saveSessionUser({
-    id: generateUniqueId(),
-    fullName,
-    email: normalizedEmail,
-    role: "student",
-    accountType: "registered",
-  })
+  throw new Error("Registration failed. Please try again.")
 }
 
 export async function loginAsGuest(): Promise<AuthUser | null> {

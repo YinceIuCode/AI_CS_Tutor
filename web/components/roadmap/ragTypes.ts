@@ -1,4 +1,3 @@
-import { MOCK_OOP_ROADMAP_NODES, MOCK_ROADMAP_NODES } from "@/mocks/roadmapData"
 import {
   MAX_COURSE_GROUPS,
   type CourseGroup,
@@ -170,14 +169,10 @@ export function estimatePdfMetrics(bytes: number): { pages: number; chunks: numb
   return { pages, chunks }
 }
 
-export function buildTemplateRoadmapForCourse(courseName: string, fileNames: string[]): CourseRoadmapData {
-  const haystack = `${courseName} ${fileNames.join(" ")}`.toLowerCase()
-  const isOop = haystack.includes("oop") || haystack.includes("cs102") || haystack.includes("object")
+export function buildTemplateRoadmapForCourse(courseName: string, _fileNames: string[]): CourseRoadmapData {
   return {
-    courseTitle: isOop
-      ? "CS102 - Object-Oriented Programming (HCMUS)"
-      : courseName || "CS101 - Data Structures & Algorithms (HCMUS)",
-    nodes: isOop ? MOCK_OOP_ROADMAP_NODES : MOCK_ROADMAP_NODES,
+    courseTitle: courseName || "Course Roadmap",
+    nodes: [],
   }
 }
 
@@ -192,73 +187,4 @@ export function matchLectureFileToNode(file: RagFile, node: any): boolean {
     .split(/[^a-z0-9]+/)
     .filter((t) => t.length >= 4)
   return tokens.some((token) => haystack.includes(token))
-}
-
-export function createSampleCourseGroups(): CourseGroup[] {
-  const now = new Date().toISOString()
-  const ts = Date.now()
-  return [
-    {
-      id: `course-cs101-dsa-${ts}`,
-      name: "CS101 - DSA",
-      createdAt: now,
-      roadmap: {
-        courseTitle: "CS101 - Data Structures & Algorithms (HCMUS)",
-        nodes: MOCK_ROADMAP_NODES,
-      },
-      files: [
-        {
-          id: `file-dsa-syl-${ts}`,
-          name: "CS101_DSA_Syllabus.pdf",
-          sizeLabel: "2.4 MB",
-          pages: 18,
-          chunks: 48,
-          role: "syllabus",
-          pinnedNodeIds: [],
-          status: "indexed",
-        },
-        {
-          id: `file-dsa-lec1-${ts + 1}`,
-          name: "01_Arrays_Memory_Layout.pdf",
-          sizeLabel: "1.6 MB",
-          pages: 24,
-          chunks: 34,
-          role: "lecture",
-          pinnedNodeIds: ["arrays-strings"],
-          status: "indexed",
-        },
-        {
-          id: `file-dsa-lec2-${ts + 2}`,
-          name: "02_Linked_Lists_Pointers.pdf",
-          sizeLabel: "1.2 MB",
-          pages: 19,
-          chunks: 26,
-          role: "lecture",
-          pinnedNodeIds: ["linked-list"],
-          status: "cached",
-        },
-      ],
-    },
-    {
-      id: `course-cs102-oop-${ts + 3}`,
-      name: "CS102 - OOP",
-      createdAt: now,
-      roadmap: {
-        courseTitle: "CS102 - Object-Oriented Programming (HCMUS)",
-        nodes: MOCK_OOP_ROADMAP_NODES,
-      },
-      files: [
-        {
-          id: `file-oop-syl-${ts + 3}`,
-          name: "CS102_OOP_Syllabus.pdf",
-          sizeLabel: "1.8 MB",
-          pages: 14,
-          chunks: 34,
-          role: "syllabus",
-          pinnedNodeIds: [],
-          status: "indexed",
-        },
-      ],
-    },
-  ]
 }

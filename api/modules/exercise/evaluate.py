@@ -37,6 +37,7 @@ from modules.common.response import (
 )
 from modules.exercise.sandbox import Sandbox, SandboxResult
 from services.database import DatabaseError, DatabaseService
+from services.exercise.constraints import validate_cpp_constraints
 from services.gamification import evaluate_task_completion_rewards
 
 logger = logging.getLogger(__name__)
@@ -61,6 +62,7 @@ _VERDICT_RANK = {
     Verdict.TLE: 3,
     Verdict.MLE: 4,
     Verdict.CE: 5,
+    Verdict.CONSTRAINT_VIOLATION: 6,
 }
 _MEMORY_MARKERS = (
     "memoryerror",
@@ -450,13 +452,39 @@ def _aggregate_message(verdict: Verdict, outcomes: list[TestOutcome]) -> str:
 # ====================================================================
 
 
+def _check_precompile_constraints(
+    code: str,
+    language: str,
+    content: Any,
+) -> JudgeResult | None:
+    lang = _LANGUAGE_ALIASES.get(str(language or "").strip().lower(), "")
+    if lang not in ("cpp", "c"):
+        return None
+    violation = validate_cpp_constraints(code, content)
+    if not violation:
+        return None
+    detail = violation.reason
+    if violation.rule_summary:
+        detail = f"{detail}. {violation.rule_summary}"
+    return JudgeResult(
+        verdict=Verdict.CONSTRAINT_VIOLATION,
+        message=detail,
+    )
+
+
 @router.post("/runs")
 def run_code(payload: ExerciseRunRequest):
     """Run the public/sample test cases only (fast feedback)."""
     try:
         task = _load_coding_task(payload.taskId)
-        test_cases = extract_test_cases(task.get("content"), public_only=True)
-        result = Judge().evaluate(payload.code, payload.language, test_cases)
+        violation_result = _check_precompile_constraints(
+            payload.code, payload.language, task.get("content")
+        )
+        if violation_result is not None:
+            result = violation_result
+        else:
+            test_cases = extract_test_cases(task.get("content"), public_only=True)
+            result = Judge().evaluate(payload.code, payload.language, test_cases)
     except (_JudgeApiError, CodeJudgeError) as exc:
         return _judge_error_response(exc)
     return success_response(
@@ -478,8 +506,14 @@ def submit_code(
     """Grade all test cases, persist the submission and update progress."""
     try:
         task = _load_coding_task(payload.taskId)
-        test_cases = extract_test_cases(task.get("content"), public_only=False)
-        result = Judge().evaluate(payload.code, payload.language, test_cases)
+        violation_result = _check_precompile_constraints(
+            payload.code, payload.language, task.get("content")
+        )
+        if violation_result is not None:
+            result = violation_result
+        else:
+            test_cases = extract_test_cases(task.get("content"), public_only=False)
+            result = Judge().evaluate(payload.code, payload.language, test_cases)
     except (_JudgeApiError, CodeJudgeError) as exc:
         return _judge_error_response(exc)
 
@@ -516,6 +550,7 @@ def submit_code(
             prev_completed_tasks=prev_completed,
             new_completed_tasks=new_completed,
             progress_row=prev_progress,
+            node_metrics=payload.nodeMetrics,
         )
 
     response = _execution_payload(
@@ -629,12 +664,15 @@ def _error_type(verdict: Verdict) -> str | None:
         Verdict.WA: "Wrong Answer",
         Verdict.TLE: "Time Limit Exceeded",
         Verdict.MLE: "Memory Limit Exceeded",
+        Verdict.CONSTRAINT_VIOLATION: "Constraint Violation",
     }.get(verdict)
 
 
 def _error_title(result: JudgeResult, error_type: str) -> str:
     if result.verdict is Verdict.CE:
         return "Compilation failed"
+    if result.verdict is Verdict.CONSTRAINT_VIOLATION:
+        return "Library Constraint Violation"
     failed = next((outcome for outcome in result.outcomes if not outcome.passed), None)
     if failed is None:
         return error_type

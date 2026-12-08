@@ -674,12 +674,31 @@ def _resolve_task_statuses(
     return statuses
 
 
+_TASK_TYPE_ORDER: dict[str, int] = {
+    "theory": 0,
+    "quiz": 1,
+    "coding": 2,
+}
+
+
+def _sort_tasks_canonically(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(
+        tasks,
+        key=lambda t: (
+            _TASK_TYPE_ORDER.get(str(t.get("task_type") or t.get("type") or "").lower(), 99),
+            int(t.get("sequence_order") or 99),
+        ),
+    )
+
+
 def _format_roadmap_node(
     node: dict[str, Any],
     completed_tasks: dict[str, bool] | None = None,
 ) -> dict[str, Any]:
     done_map = completed_tasks or {}
-    raw_tasks = node.get("tasks") if isinstance(node.get("tasks"), list) else []
+    raw_tasks = _sort_tasks_canonically(
+        node.get("tasks") if isinstance(node.get("tasks"), list) else []
+    )
     prerequisites = node.get("prerequisites") if isinstance(node.get("prerequisites"), list) else []
 
     raw_status = node.get("status")
@@ -978,7 +997,7 @@ def generate_group_node_tasks(
             force=force,
             user_id=str(current_user["id"]),
         )
-        raw_tasks = result.get("tasks") or []
+        raw_tasks = _sort_tasks_canonically(result.get("tasks") or [])
         completed_tasks = _load_completed_tasks(str(current_user["id"]))
         task_statuses = _resolve_task_statuses(raw_tasks, completed_tasks)
         tasks = [
@@ -1036,7 +1055,7 @@ def generate_group_node_tasks_stream(
                 emit=event_queue.put,
                 user_id=str(current_user["id"]),
             )
-            raw_tasks = result.get("tasks") or []
+            raw_tasks = _sort_tasks_canonically(result.get("tasks") or [])
             completed_tasks = _load_completed_tasks(str(current_user["id"]))
             task_statuses = _resolve_task_statuses(raw_tasks, completed_tasks)
             tasks = [
