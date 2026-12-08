@@ -1,3 +1,4 @@
+from services.database.achievements import Achievements
 from services.database.base import (
     ADMIN_TABLE_COLUMNS,
     DatabaseError,
@@ -18,6 +19,7 @@ from services.database.users import Users
 
 __all__ = [
     "ADMIN_TABLE_COLUMNS",
+    "Achievements",
     "ChunksMixin",
     "CourseGroups",
     "DatabaseError",

@@ -5,6 +5,7 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { ChevronDown, LogOut, Terminal, Cpu, User } from "lucide-react"
 import { useAuth } from "@/hooks"
+import { HeaderXpBadge } from "@/components/gamification/HeaderXpBadge"
 
 /**
  * Compute avatar initial(s) from the user's full name.
@@ -99,7 +100,9 @@ export function UserProfileMenu({ compact = false }: { compact?: boolean } = {})
   }
 
   return (
-    <div ref={menuRef} className="relative">
+    <div className="flex items-center gap-2">
+      <HeaderXpBadge />
+      <div ref={menuRef} className="relative">
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
@@ -212,6 +215,7 @@ export function UserProfileMenu({ compact = false }: { compact?: boolean } = {})
           </div>
         </div>
       )}
+      </div>
     </div>
   )
 }

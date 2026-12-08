@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from modules.authenticate.deps import (
     get_current_user,
+    get_optional_current_user,
     require_self_or_admin,
 )
 from modules.common.request import (
@@ -26,7 +27,9 @@ from modules.lecture.roadmap_generator import (
     generate_roadmap_skeleton,
 )
 from services.database import DatabaseError, DatabaseService
+from services.gamification import evaluate_task_completion_rewards
 from services.rag.roadmap_pipeline import (
+    evaluate_roadmap_completion,
     prefetch_unlocked_nodes_for_user,
     resolve_node_expected_task_types,
 )
@@ -90,13 +93,50 @@ def _document_meta(document: dict[str, Any] | None) -> dict[str, Any]:
     }
 
 
-def _serialize_task(task: dict[str, Any]) -> dict[str, Any]:
+def _load_completed_tasks(user_id: str | None) -> dict[str, bool]:
+    if not user_id:
+        return {}
+    try:
+        progress = DatabaseService.get_user_progress(str(user_id))
+    except DatabaseError:
+        logger.warning("Failed to load user_progress for user_id=%s", user_id)
+        return {}
+    raw_completed = progress.get("completed_tasks") if isinstance(progress, dict) else None
+    if not isinstance(raw_completed, dict):
+        return {}
+    return {str(k): True for k, v in raw_completed.items() if v}
+
+
+def _resolve_task_statuses(
+    tasks: list[dict[str, Any]],
+    completed_tasks: dict[str, bool],
+    *,
+    node_locked: bool = False,
+) -> list[str]:
+    if node_locked:
+        return ["locked"] * len(tasks)
+    statuses: list[str] = []
+    found_current = False
+    for task in tasks:
+        tid = str(task.get("id") or "")
+        if tid and completed_tasks.get(tid):
+            statuses.append("completed")
+        elif not found_current:
+            statuses.append("current")
+            found_current = True
+        else:
+            statuses.append("locked")
+    return statuses
+
+
+def _serialize_task(task: dict[str, Any], task_status: str = "locked") -> dict[str, Any]:
     return {
         "id": task.get("id"),
         "title": task.get("title"),
         "description": task.get("description"),
         "type": task.get("task_type"),
-        "status": "locked",
+        "status": task_status,
+        "completed": task_status == "completed",
         "sequenceOrder": task.get("sequence_order"),
     }
 
@@ -104,13 +144,33 @@ def _serialize_task(task: dict[str, Any]) -> dict[str, Any]:
 def _serialize_node(
     node: dict[str, Any],
     tasks: list[dict[str, Any]],
+    completed_tasks: dict[str, bool] | None = None,
 ) -> dict[str, Any]:
-    node_tasks = [_serialize_task(task) for task in tasks]
-    if node_tasks:
-        node_tasks[0]["status"] = "current"
+    done_map = completed_tasks or {}
     prerequisites = node.get("prerequisites")
     if not isinstance(prerequisites, list):
         prerequisites = []
+
+    raw_status = node.get("status")
+    node_status = raw_status if isinstance(raw_status, str) and raw_status else ("current" if not prerequisites else "locked")
+    node_locked = node_status == "locked"
+
+    task_statuses = _resolve_task_statuses(tasks, done_map, node_locked=node_locked)
+    node_tasks = [
+        _serialize_task(task, task_status)
+        for task, task_status in zip(tasks, task_statuses)
+    ]
+
+    total_tasks = len(node_tasks)
+    if node_locked:
+        completed_count = 0
+        progress_pct = 0
+    else:
+        completed_count = sum(1 for s in task_statuses if s == "completed")
+        progress_pct = round((completed_count / total_tasks) * 100) if total_tasks > 0 else 0
+        if total_tasks > 0 and completed_count >= total_tasks:
+            node_status = "completed"
+
     return {
         "id": node.get("id"),
         "shortCode": node.get("short_code"),
@@ -122,10 +182,10 @@ def _serialize_node(
         "documentId": node.get("document_id"),
         "document_id": node.get("document_id"),
         "socraticProfile": node.get("socratic_profile") or {},
-        "status": "current" if not prerequisites else "locked",
-        "totalTasks": len(node_tasks),
-        "completedTasks": 0,
-        "progress": 0,
+        "status": node_status,
+        "totalTasks": total_tasks,
+        "completedTasks": completed_count,
+        "progress": progress_pct,
         "tasks": node_tasks,
     }
 
@@ -298,7 +358,10 @@ def generate_module_detail_tier2(module_id: str, request: ModuleDetailGenerateRe
 
 @router.get("/roadmaps")
 @router.get("/roadmap")
-def get_roadmap(document_id: str | None = None):
+def get_roadmap(
+    document_id: str | None = None,
+    current_user: dict[str, Any] | None = Depends(get_optional_current_user),
+):
     try:
         documents = DatabaseService.get_documents()
         document = next(
@@ -323,11 +386,26 @@ def get_roadmap(document_id: str | None = None):
         if node_id:
             tasks_by_node.setdefault(str(node_id), []).append(task)
 
-    serialized_nodes = [
-        _serialize_node(node, tasks_by_node.get(str(node.get("id")), []))
+    completed_tasks = _load_completed_tasks(str(current_user["id"])) if current_user else {}
+    nodes_with_tasks = [
+        {**node, "tasks": tasks_by_node.get(str(node.get("id")), [])}
         for node in nodes
     ]
+    evaluated_nodes = evaluate_roadmap_completion(nodes_with_tasks, completed_tasks)
+
+    serialized_nodes = [
+        _serialize_node(
+            node,
+            node.get("tasks") if isinstance(node.get("tasks"), list) else [],
+            completed_tasks=completed_tasks,
+        )
+        for node in evaluated_nodes
+    ]
     total_tasks = sum(node["totalTasks"] for node in serialized_nodes)
+    completed_task_count = sum(node["completedTasks"] for node in serialized_nodes)
+    completion_percent = (
+        round((completed_task_count / total_tasks) * 100) if total_tasks > 0 else 0
+    )
     unlocked = sum(1 for node in serialized_nodes if node["status"] != "locked")
     meta = _document_meta(document)
     title = _course_title(meta["name"])
@@ -336,7 +414,7 @@ def get_roadmap(document_id: str | None = None):
         data={
             "courseTitle": title,
             "title": title,
-            "completionPercent": 0,
+            "completionPercent": completion_percent,
             "unlockedCount": unlocked,
             "totalCount": len(serialized_nodes),
             "nodes": serialized_nodes,
@@ -374,8 +452,11 @@ def get_roadmap_node_detail(
             )
 
     raw_tasks = DatabaseService.get_tasks_by_node_id(node_id)
+    completed_tasks = _load_completed_tasks(str(current_user["id"]))
+    task_statuses = _resolve_task_statuses(raw_tasks, completed_tasks)
+
     formatted_tasks = []
-    for idx, t in enumerate(raw_tasks):
+    for idx, (t, task_status) in enumerate(zip(raw_tasks, task_statuses)):
         t_type = str(t.get("task_type") or "theory")
         sanitized = _sanitize_task_content(t_type, t.get("content"))
         formatted_tasks.append(
@@ -386,9 +467,15 @@ def get_roadmap_node_detail(
                 "title": t.get("title") or sanitized.get("title") or f"Task {idx + 1}",
                 "description": t.get("description") or sanitized.get("description") or "",
                 "type": t_type,
-                "status": "current" if idx == 0 else "locked",
+                "status": task_status,
+                "completed": task_status == "completed",
             }
         )
+
+    total_tasks = len(formatted_tasks)
+    completed_count = sum(1 for t in formatted_tasks if t["status"] == "completed")
+    progress_pct = round((completed_count / total_tasks) * 100) if total_tasks > 0 else 0
+    node_status = "completed" if (total_tasks > 0 and completed_count >= total_tasks) else "current"
 
     complexity = node.get("target_complexity") or node.get("complexity") or ""
     has_coding, expected_task_types = resolve_node_expected_task_types(
@@ -407,10 +494,10 @@ def get_roadmap_node_detail(
             "groundingStatus": node.get("grounding_status") or "ungrounded",
             "hasCoding": has_coding,
             "expectedTaskTypes": expected_task_types,
-            "totalTasks": len(formatted_tasks),
-            "completedTasks": 0,
-            "progress": 0,
-            "status": "current",
+            "totalTasks": total_tasks,
+            "completedTasks": completed_count,
+            "progress": progress_pct,
+            "status": node_status,
             "tasks": formatted_tasks,
             "socraticProfile": node.get("socratic_profile") or {},
         }
@@ -568,6 +655,12 @@ def update_user_progress_legacy(user_id: str, payload: dict[str, Any], current_u
     elif not isinstance(hints, dict):
         hints = {}
 
+    prev_progress: dict[str, Any] | None = None
+    try:
+        prev_progress = DatabaseService.get_user_progress(user_id)
+    except DatabaseError:
+        prev_progress = None
+
     progress_data = {
         "user_id": user_id,
         "completed_tasks": payload.get("completedTasks") if payload.get("completedTasks") is not None else {},
@@ -577,9 +670,26 @@ def update_user_progress_legacy(user_id: str, payload: dict[str, Any], current_u
         "roadmap_flow_state": payload.get("roadmapFlowState") if payload.get("roadmapFlowState") is not None else {},
     }
     synced = DatabaseService.upsert_user_progress(progress_data)
+    rewards: dict[str, Any] = {
+        "newlyUnlocked": [],
+        "xpEarned": 0,
+        "nodeCompleted": False,
+        "completedNode": None,
+        "nextNodes": [],
+    }
     if synced and isinstance(progress_data.get("completed_tasks"), dict) and progress_data["completed_tasks"]:
         prefetch_unlocked_nodes_for_user(user_id, progress_data["completed_tasks"])
-    return success_response({"status": "synced" if synced else "skipped", "userId": user_id})
+        rewards = evaluate_task_completion_rewards(
+            user_id,
+            event_type="progress_updated",
+            prev_completed_tasks=(prev_progress or {}).get("completed_tasks"),
+            new_completed_tasks=progress_data.get("completed_tasks"),
+            quiz_answers=progress_data.get("quiz_answers"),
+            progress_row=prev_progress,
+        )
+    return success_response(
+        {"status": "synced" if synced else "skipped", "userId": user_id, **rewards}
+    )
 
 
 @router.get("/users/{user_id}/progress")
@@ -629,6 +739,12 @@ def update_user_progress(
     if payload.roadmapFlowState is not None:
         update_data["roadmap_flow_state"] = payload.roadmapFlowState
 
+    prev_progress: dict[str, Any] | None = None
+    try:
+        prev_progress = DatabaseService.get_user_progress(user_id)
+    except DatabaseError:
+        prev_progress = None
+
     try:
         persisted = DatabaseService.upsert_user_progress(update_data)
     except DatabaseError as exc:
@@ -639,10 +755,25 @@ def update_user_progress(
             message="Could not persist progress.",
             status_code=500,
         )
+    rewards: dict[str, Any] = {
+        "newlyUnlocked": [],
+        "xpEarned": 0,
+        "nodeCompleted": False,
+        "completedNode": None,
+        "nextNodes": [],
+    }
     if isinstance(update_data.get("completed_tasks"), dict) and update_data["completed_tasks"]:
         prefetch_unlocked_nodes_for_user(user_id, update_data["completed_tasks"])
+        rewards = evaluate_task_completion_rewards(
+            user_id,
+            event_type="progress_updated",
+            prev_completed_tasks=(prev_progress or {}).get("completed_tasks"),
+            new_completed_tasks=update_data.get("completed_tasks"),
+            quiz_answers=update_data.get("quiz_answers"),
+            progress_row=prev_progress,
+        )
     return success_response(
-        data={"status": "synced", "userId": user_id},
+        data={"status": "synced", "userId": user_id, **rewards},
         message="Progress synced.",
     )
 

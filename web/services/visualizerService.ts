@@ -1,5 +1,10 @@
 import { apiClient } from "./apiClient"
 import type { ExecutionTrace } from "@/lib/visualizerTypes"
+import {
+  dispatchGamificationRewards,
+  type AchievementItem,
+  type NextLevelNode,
+} from "./gamificationService"
 
 export interface VisualizerRuntimeError {
   message: string
@@ -13,6 +18,10 @@ export interface VisualizerTraceResponse {
   error_type?: "compile" | "runtime" | "environment"
   message?: string
   line?: number
+  newlyUnlocked?: AchievementItem[]
+  xpEarned?: number
+  nodeCompleted?: boolean
+  nextNodes?: NextLevelNode[]
 }
 
 export async function fetchVisualizerTrace(payload: {
@@ -31,6 +40,14 @@ export async function fetchVisualizerTrace(payload: {
       { unwrapEnvelope: false }
     )
     if (res && typeof res.ok === "boolean") {
+      if (res.ok) {
+        dispatchGamificationRewards({
+          newlyUnlocked: res.newlyUnlocked,
+          xpEarned: res.xpEarned,
+          nodeCompleted: res.nodeCompleted,
+          nextNodes: res.nextNodes,
+        })
+      }
       return res
     }
     return {

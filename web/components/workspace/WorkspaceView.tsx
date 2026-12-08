@@ -66,6 +66,7 @@ import {
   generateNodeTasks,
   evaluateQuizAnswer,
   syncTaskProgressToSupabase,
+  updateUserProgress,
   type ExecutionResult,
 } from "@/services"
 import type { ZeroCodingContext, ZeroQuizContext } from "@/services/tutorService"
@@ -269,6 +270,30 @@ function WorkspaceViewInner({
         if (fetched) {
           setDynamicNode(fetched)
           setCachedWorkspaceNode(currentUser?.id, resolvedNodeId, fetched)
+          if (currentUser?.id && Array.isArray(fetched.tasks)) {
+            const serverDoneIds = fetched.tasks
+              .filter(
+                (t: any) =>
+                  t?.id && (t.status === "completed" || t.completed === true)
+              )
+              .map((t: any) => String(t.id))
+            if (serverDoneIds.length > 0) {
+              updateUserProgress(currentUser, (prev) => {
+                const missing = serverDoneIds.filter(
+                  (id: string) => !prev.completedTasks?.[id]
+                )
+                if (missing.length === 0) return prev
+                const nextCompleted = { ...(prev.completedTasks || {}) }
+                for (const id of missing) {
+                  nextCompleted[id] = true
+                }
+                return {
+                  ...prev,
+                  completedTasks: nextCompleted,
+                }
+              })
+            }
+          }
           setNodeLoadError(null)
         } else if (!cached) {
           setDynamicNode(null)
@@ -531,9 +556,10 @@ function WorkspaceViewInner({
 
   // Helper kiá»ƒm tra má»™t task Ä‘Ã£ hoÃ n thÃ nh chÆ°a (bá»n vá»¯ng qua completedTasks hoáº·c initial status)
   const isTaskCompleted = React.useCallback(
-    (taskId: string, initialStatus?: string) => {
+    (taskId: string, initialStatus?: string, initialCompleted?: boolean) => {
       return (
         initialStatus === "completed" ||
+        initialCompleted === true ||
         Boolean(userProgress?.completedTasks?.[taskId])
       )
     },
@@ -542,14 +568,25 @@ function WorkspaceViewInner({
 
   // Topic tasks progress count: chá»‰ Ä‘áº¿m cÃ¡c task thá»±c sá»± Ä‘Ã£ hoÃ n thÃ nh
   const completedTasksCount = React.useMemo(() => {
-    return node.tasks.filter((t) => isTaskCompleted(t.id, t.status)).length
-  }, [node.tasks, isTaskCompleted])
+    const counted = node.tasks.filter((t) =>
+      isTaskCompleted(t.id, t.status, (t as any).completed)
+    ).length
+    if (
+      counted === 0 &&
+      dynamicNode?.id === node.id &&
+      typeof dynamicNode?.completedTasks === "number" &&
+      dynamicNode.completedTasks > 0
+    ) {
+      return Math.min(dynamicNode.completedTasks, node.tasks.length)
+    }
+    return counted
+  }, [node.id, node.tasks, isTaskCompleted, dynamicNode?.id, dynamicNode?.completedTasks])
 
   // Connected Stepper items resolver with strict "No Reverse Lock" guarantees
   const stepperTasks = React.useMemo(() => {
     const items = node.tasks.map((taskItem, idx) => {
       const isActive = !pendingTabMode && taskItem.id === activeTask.id
-      const isDone = isTaskCompleted(taskItem.id, taskItem.status)
+      const isDone = isTaskCompleted(taskItem.id, taskItem.status, (taskItem as any).completed)
 
       // Äiá»u kiá»‡n má»Ÿ khÃ³a (Unlock):
       // - Task 0 (Theory): LuÃ´n luÃ´n má»Ÿ
@@ -559,10 +596,10 @@ function WorkspaceViewInner({
       //   HOáº¶C ngÆ°á»i dÃ¹ng Ä‘ang Ä‘á»©ng xem chÃ­nh task nÃ y (isActive)
       const allPreviousDone = node.tasks
         .slice(0, idx)
-        .every((prev) => isTaskCompleted(prev.id, prev.status))
+        .every((prev) => isTaskCompleted(prev.id, prev.status, (prev as any).completed))
       const anyLaterDone = node.tasks
         .slice(idx + 1)
-        .some((later) => isTaskCompleted(later.id, later.status))
+        .some((later) => isTaskCompleted(later.id, later.status, (later as any).completed))
 
       const isLocked = !isDone && !isActive && !allPreviousDone && !anyLaterDone
       const isAvailable = !isLocked && !isDone && !isActive
@@ -1923,8 +1960,6 @@ function WorkspaceViewInner({
     markCachedWorkspaceTaskCompleted(currentUser?.id, node.id, activeTask.id)
     if (nextTask) {
       handleCompleteAndAdvance(nextTask.id)
-    } else {
-      router.push("/roadmap")
     }
   }, [
     activeTask.id,
@@ -1933,7 +1968,6 @@ function WorkspaceViewInner({
     completeTask,
     nextTask,
     handleCompleteAndAdvance,
-    router,
   ])
 
   const handleCompleteQuizAndOpenCode = React.useCallback(() => {
@@ -1942,8 +1976,6 @@ function WorkspaceViewInner({
     markCachedWorkspaceTaskCompleted(currentUser?.id, node.id, activeTask.id)
     if (nextTask) {
       handleCompleteAndAdvance(nextTask.id)
-    } else {
-      router.push("/roadmap")
     }
   }, [
     isQuizFullyCompleted,
@@ -1954,7 +1986,6 @@ function WorkspaceViewInner({
     quizQuestionsMap,
     nextTask,
     handleCompleteAndAdvance,
-    router,
   ])
 
   const handleCopyTheoryCode = React.useCallback((text: string) => {

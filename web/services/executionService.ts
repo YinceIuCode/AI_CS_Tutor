@@ -1,5 +1,11 @@
 import { ApiError, apiClient } from "./apiClient"
 import { simulateRunCode, simulateSubmitCode } from "@/mocks/mockExecution"
+import {
+  dispatchGamificationRewards,
+  type AchievementItem,
+  type CompletedNodeInfo,
+  type NextLevelNode,
+} from "./gamificationService"
 
 export type JudgeVerdict = "AC" | "WA" | "TLE" | "MLE" | "CE" | "RE"
 
@@ -56,6 +62,11 @@ export interface ExecutionResult {
   complexity?: ComplexityAnalysis
   submissionId?: string | null
   recorded?: boolean
+  newlyUnlocked?: AchievementItem[]
+  xpEarned?: number
+  nodeCompleted?: boolean
+  completedNode?: CompletedNodeInfo | null
+  nextNodes?: NextLevelNode[]
 }
 
 function isNetworkError(err: unknown): boolean {
@@ -153,6 +164,11 @@ function mapBackendResponse(action: "run" | "submit", data: any): ExecutionResul
     ...(data?.complexity ? { complexity: data.complexity } : {}),
     ...(data?.submissionId !== undefined ? { submissionId: data.submissionId } : {}),
     ...(typeof data?.recorded === "boolean" ? { recorded: data.recorded } : {}),
+    ...(Array.isArray(data?.newlyUnlocked) ? { newlyUnlocked: data.newlyUnlocked } : {}),
+    ...(typeof data?.xpEarned === "number" ? { xpEarned: data.xpEarned } : {}),
+    ...(typeof data?.nodeCompleted === "boolean" ? { nodeCompleted: data.nodeCompleted } : {}),
+    ...(data?.completedNode ? { completedNode: data.completedNode } : {}),
+    ...(Array.isArray(data?.nextNodes) ? { nextNodes: data.nextNodes } : {}),
   }
 }
 
@@ -185,7 +201,15 @@ export async function submitCode(
   try {
     const data = await apiClient.post<any>("/exercise/submissions", { taskId, code, language })
     if (data) {
-      return mapBackendResponse("submit", data)
+      const mapped = mapBackendResponse("submit", data)
+      dispatchGamificationRewards({
+        newlyUnlocked: mapped.newlyUnlocked,
+        xpEarned: mapped.xpEarned,
+        nodeCompleted: mapped.nodeCompleted,
+        completedNode: mapped.completedNode,
+        nextNodes: mapped.nextNodes,
+      })
+      return mapped
     }
     return buildErrorResult("submit", new ApiError("Empty response from grading server.", 502))
   } catch (err) {

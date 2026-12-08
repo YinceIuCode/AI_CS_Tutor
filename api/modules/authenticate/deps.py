@@ -48,6 +48,20 @@ def get_current_user(request: Request) -> dict[str, Any]:
     return user
 
 
+def get_optional_current_user(request: Request) -> dict[str, Any] | None:
+    """Resolve the current user when a valid access token is present, else None."""
+    token = _extract_token(request)
+    if not token:
+        return None
+
+    payload = verify_token(token, expected_type="access")
+    if not payload:
+        return None
+
+    user = _payload_to_user(payload)
+    return user if user.get("id") else None
+
+
 def require_role(*allowed_roles: str) -> Callable[[dict[str, Any]], dict[str, Any]]:
     """Build a dependency that requires one of the supplied roles."""
 
@@ -73,6 +87,7 @@ def require_self_or_admin(user_id: str, current_user: dict[str, Any]) -> None:
 
 __all__ = [
     "get_current_user",
+    "get_optional_current_user",
     "require_role",
     "require_self_or_admin",
 ]

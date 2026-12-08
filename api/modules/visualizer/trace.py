@@ -3,9 +3,11 @@ from __future__ import annotations
 import time
 from typing import Any, Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
+from modules.authenticate.deps import get_optional_current_user
+from services.gamification import check_and_unlock_achievements
 from services.visualizer.adapter import adapt_opt_trace, run_python_isolated
 from services.visualizer.cpp_gdb_runner import run_cpp_gdb
 
@@ -18,8 +20,28 @@ class VisualizerTraceRequest(BaseModel):
     stdin: str = Field(default="", description="Optional standard input")
 
 
+def _attach_visualize_rewards(
+    response: dict[str, Any],
+    current_user: dict[str, Any] | None,
+) -> dict[str, Any]:
+    newly_unlocked = (
+        check_and_unlock_achievements(str(current_user["id"]), "visualize")
+        if current_user and current_user.get("id")
+        else []
+    )
+    xp_earned = sum(int(item.get("xpReward") or 0) for item in newly_unlocked)
+    response["newlyUnlocked"] = newly_unlocked
+    response["xpEarned"] = xp_earned
+    response["nodeCompleted"] = False
+    response["nextNodes"] = []
+    return response
+
+
 @router.post("/trace")
-def create_execution_trace(payload: VisualizerTraceRequest) -> dict[str, Any]:
+def create_execution_trace(
+    payload: VisualizerTraceRequest,
+    current_user: dict[str, Any] | None = Depends(get_optional_current_user),
+) -> dict[str, Any]:
     code = payload.code or ""
     if not code.strip():
         return {
@@ -63,7 +85,7 @@ def create_execution_trace(payload: VisualizerTraceRequest) -> dict[str, Any]:
         }
         if runtime_error:
             response["runtime_error"] = runtime_error
-        return response
+        return _attach_visualize_rewards(response, current_user)
 
     result = run_cpp_gdb(code, payload.stdin)
     if not isinstance(result, dict):
@@ -101,4 +123,4 @@ def create_execution_trace(payload: VisualizerTraceRequest) -> dict[str, Any]:
     }
     if result.get("runtime_error"):
         response["runtime_error"] = str(result["runtime_error"])
-    return response
+    return _attach_visualize_rewards(response, current_user)

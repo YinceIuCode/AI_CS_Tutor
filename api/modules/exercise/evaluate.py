@@ -37,6 +37,7 @@ from modules.common.response import (
 )
 from modules.exercise.sandbox import Sandbox, SandboxResult
 from services.database import DatabaseError, DatabaseService
+from services.gamification import evaluate_task_completion_rewards
 
 logger = logging.getLogger(__name__)
 
@@ -483,6 +484,13 @@ def submit_code(
         return _judge_error_response(exc)
 
     user_id = str(current_user["id"])
+    prev_progress: dict[str, Any] | None = None
+    if result.verdict is Verdict.AC:
+        try:
+            prev_progress = DatabaseService.get_user_progress(user_id)
+        except DatabaseError:
+            prev_progress = None
+
     submission_id, recorded = _persist_submission(
         user_id=user_id,
         task_id=payload.taskId,
@@ -490,8 +498,25 @@ def submit_code(
         language=payload.language,
         result=result,
     )
+    rewards: dict[str, Any] = {
+        "newlyUnlocked": [],
+        "xpEarned": 0,
+        "nodeCompleted": False,
+        "completedNode": None,
+        "nextNodes": [],
+    }
     if result.verdict is Verdict.AC:
         _mark_task_completed(user_id=user_id, task_id=payload.taskId)
+        prev_completed = (prev_progress or {}).get("completed_tasks") or {}
+        new_completed = {**prev_completed, payload.taskId: True}
+        rewards = evaluate_task_completion_rewards(
+            user_id,
+            task_id=payload.taskId,
+            event_type="coding_accepted",
+            prev_completed_tasks=prev_completed,
+            new_completed_tasks=new_completed,
+            progress_row=prev_progress,
+        )
 
     response = _execution_payload(
         result=result,
@@ -501,6 +526,7 @@ def submit_code(
     )
     response["submissionId"] = submission_id
     response["recorded"] = recorded
+    response.update(rewards)
     return success_response(data=response, message="Submission graded.")
 
 

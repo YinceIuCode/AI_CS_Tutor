@@ -376,3 +376,229 @@ def test_progress_patch_rejects_other_user(client, monkeypatch):
         json={"completedTasks": {}},
     )
     assert response.status_code == 403
+
+
+def test_roadmap_node_detail_hydrates_saved_user_progress(client, monkeypatch):
+    node = {
+        "id": "41f79800_recursion-foundations",
+        "group_id": "41f79800-0000-4000-8000-000000000001",
+        "short_code": "01",
+        "label": "Recursion Foundations",
+        "description": "Base case and recursive step",
+        "target_complexity": "O(N)",
+        "prerequisites": [],
+        "grounding_status": "grounded",
+        "socratic_profile": {},
+    }
+    tasks = [
+        {
+            "id": "41f79800_recursion-foundations_theory",
+            "node_id": node["id"],
+            "task_type": "theory",
+            "title": "Theory",
+            "description": "Read theory",
+            "sequence_order": 1,
+            "content": {"markdownContent": "# Recursion"},
+        },
+        {
+            "id": "41f79800_recursion-foundations_quiz",
+            "node_id": node["id"],
+            "task_type": "quiz",
+            "title": "Quiz",
+            "description": "Answer quiz",
+            "sequence_order": 2,
+            "content": {"questions": []},
+        },
+        {
+            "id": "41f79800_recursion-foundations_coding",
+            "node_id": node["id"],
+            "task_type": "coding",
+            "title": "Coding",
+            "description": "Solve coding",
+            "sequence_order": 3,
+            "content": {"starterCode": "// TODO"},
+        },
+    ]
+
+    monkeypatch.setattr(
+        DatabaseService, "get_roadmap_node_by_id", staticmethod(lambda _id: node)
+    )
+    monkeypatch.setattr(
+        DatabaseService,
+        "get_group_by_id",
+        staticmethod(lambda _gid: {"id": node["group_id"], "user_id": "user-1"}),
+    )
+    monkeypatch.setattr(
+        DatabaseService, "get_tasks_by_node_id", staticmethod(lambda _nid: tasks)
+    )
+    monkeypatch.setattr(
+        DatabaseService,
+        "get_user_progress",
+        staticmethod(
+            lambda _uid: {
+                "completed_tasks": {
+                    "41f79800_recursion-foundations_quiz": True,
+                    "41f79800_recursion-foundations_coding": True,
+                }
+            }
+        ),
+    )
+
+    resp = client.get(
+        f"/api/roadmap/nodes/{node['id']}", headers=_auth("user-1")
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["totalTasks"] == 3
+    assert body["completedTasks"] == 2
+    assert body["progress"] == 67
+    assert body["status"] == "current"
+    assert [t["status"] for t in body["tasks"]] == ["current", "completed", "completed"]
+    assert [t["completed"] for t in body["tasks"]] == [False, True, True]
+
+    monkeypatch.setattr(
+        DatabaseService,
+        "get_user_progress",
+        staticmethod(
+            lambda _uid: {
+                "completed_tasks": {
+                    "41f79800_recursion-foundations_theory": True,
+                    "41f79800_recursion-foundations_quiz": True,
+                    "41f79800_recursion-foundations_coding": True,
+                }
+            }
+        ),
+    )
+    resp_done = client.get(
+        f"/lecture/roadmap/nodes/{node['id']}", headers=_auth("user-1")
+    )
+    assert resp_done.status_code == 200
+    body_done = resp_done.json()
+    assert body_done["completedTasks"] == 3
+    assert body_done["progress"] == 100
+    assert body_done["status"] == "completed"
+    assert [t["status"] for t in body_done["tasks"]] == [
+        "completed",
+        "completed",
+        "completed",
+    ]
+
+
+def test_group_roadmap_hydrates_progress_and_unlocks_dependent_nodes(
+    client, monkeypatch
+):
+    group_id = "41f79800-0000-4000-8000-000000000001"
+    group_nodes = [
+        {
+            "id": "41f79800_recursion-foundations",
+            "group_id": group_id,
+            "short_code": "01",
+            "label": "Recursion Foundations",
+            "description": "Base case",
+            "target_complexity": "O(N)",
+            "prerequisites": [],
+            "grounding_status": "grounded",
+            "socratic_profile": {},
+            "tasks": [
+                {"id": "41f79800_rec_theory", "task_type": "theory", "title": "Theory"},
+                {"id": "41f79800_rec_quiz", "task_type": "quiz", "title": "Quiz"},
+            ],
+        },
+        {
+            "id": "41f79800_backtracking",
+            "group_id": group_id,
+            "short_code": "02",
+            "label": "Backtracking",
+            "description": "Search space",
+            "target_complexity": "O(2^N)",
+            "prerequisites": ["41f79800_recursion-foundations"],
+            "grounding_status": "grounded",
+            "socratic_profile": {},
+            "tasks": [
+                {"id": "41f79800_bt_theory", "task_type": "theory", "title": "Theory"},
+            ],
+        },
+    ]
+
+    monkeypatch.setattr(
+        DatabaseService,
+        "get_group_by_id",
+        staticmethod(lambda _gid: {"id": group_id, "user_id": "user-1", "name": "DSA"}),
+    )
+    monkeypatch.setattr(
+        DatabaseService,
+        "get_roadmap_nodes_by_group",
+        staticmethod(lambda _gid: group_nodes),
+    )
+    monkeypatch.setattr(
+        DatabaseService,
+        "get_documents_by_group",
+        staticmethod(lambda _gid: []),
+    )
+    monkeypatch.setattr(
+        DatabaseService,
+        "get_user_progress",
+        staticmethod(
+            lambda _uid: {
+                "completed_tasks": {
+                    "41f79800_rec_theory": True,
+                    "41f79800_rec_quiz": True,
+                }
+            }
+        ),
+    )
+
+    resp = client.get(f"/api/groups/{group_id}/roadmap", headers=_auth("user-1"))
+    assert resp.status_code == 200
+    nodes = resp.json()["nodes"]
+    assert len(nodes) == 2
+
+    first, second = nodes[0], nodes[1]
+    assert first["status"] == "completed"
+    assert first["completedTasks"] == 2
+    assert first["totalTasks"] == 2
+    assert first["progress"] == 100
+    assert [t["status"] for t in first["tasks"]] == ["completed", "completed"]
+
+    assert second["status"] == "current"
+    assert second["completedTasks"] == 0
+    assert second["progress"] == 0
+    assert [t["status"] for t in second["tasks"]] == ["current"]
+
+
+def test_authenticated_lecture_roadmap_hydrates_completion_percent(client, monkeypatch):
+    monkeypatch.setattr(
+        DatabaseService, "get_documents", staticmethod(lambda: [_document()])
+    )
+    monkeypatch.setattr(
+        DatabaseService, "get_document_by_id", staticmethod(lambda _id: _document())
+    )
+    monkeypatch.setattr(
+        DatabaseService, "get_roadmap_nodes", staticmethod(lambda _doc=None: _nodes())
+    )
+    monkeypatch.setattr(
+        DatabaseService,
+        "get_tasks_for_roadmap",
+        staticmethod(lambda _doc=None: _tasks()),
+    )
+    monkeypatch.setattr(
+        DatabaseService,
+        "get_user_progress",
+        staticmethod(
+            lambda _uid: {"completed_tasks": {"dsa-foundations-task-1": True}}
+        ),
+    )
+
+    resp = client.get(
+        "/lecture/roadmaps?document_id=doc-dsa", headers=_auth("user-1")
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["completionPercent"] == 50
+    assert body["unlockedCount"] == 2
+    assert body["nodes"][0]["status"] == "completed"
+    assert body["nodes"][0]["completedTasks"] == 1
+    assert body["nodes"][0]["progress"] == 100
+    assert body["nodes"][0]["tasks"][0]["status"] == "completed"
+    assert body["nodes"][1]["status"] == "current"
+    assert body["nodes"][1]["tasks"][0]["status"] == "current"

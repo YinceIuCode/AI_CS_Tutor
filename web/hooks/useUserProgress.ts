@@ -41,11 +41,7 @@ export function useUserProgress() {
     queryFn: () => getUserProgress(currentUser),
     enabled: Boolean(currentUser?.id),
     staleTime: 60 * 1000,
-    initialData: () =>
-      createDefaultProgress(
-        currentUser?.id || "anonymous",
-        currentUser?.accountType || "registered"
-      ),
+    placeholderData: () => getUserProgress(currentUser),
   })
 
   const isProgressLoaded = !isQueryLoading && Boolean(currentUser?.id)

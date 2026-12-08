@@ -12,6 +12,7 @@ from services.database.base import (
     DatabaseUnavailableError,
     DuplicateRecordError,
 )
+from services.database.achievements import Achievements
 from services.database.chunks import ChunksMixin, DocumentChunks
 from services.database.courses import CourseGroups
 from services.database.documents import Documents
@@ -55,6 +56,7 @@ class DatabaseService(
     Progress,
     Submissions,
     CourseGroups,
+    Achievements,
 ):
     _default_instance: DatabaseService | None = None
     _default_lock = threading.Lock()

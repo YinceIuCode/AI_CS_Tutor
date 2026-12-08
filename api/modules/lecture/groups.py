@@ -27,6 +27,7 @@ from services.rag.roadmap_pipeline import (
     bump_group_generation_epoch,
     compute_update_available_node_ids,
     evaluate_group_grounding,
+    evaluate_roadmap_completion,
     generate_group_skeleton,
     generate_node_tasks,
     is_node_prefetching,
@@ -637,18 +638,77 @@ def delete_group_document(
     return success_response({"deleted": True, "id": doc_id})
 
 
-def _format_roadmap_node(node: dict[str, Any]) -> dict[str, Any]:
+def _load_completed_tasks(user_id: str | None) -> dict[str, bool]:
+    if not user_id:
+        return {}
+    try:
+        progress = DatabaseService.get_user_progress(str(user_id))
+    except DatabaseError:
+        logger.warning("Failed to load user_progress for user_id=%s", user_id)
+        return {}
+    raw_completed = progress.get("completed_tasks") if isinstance(progress, dict) else None
+    if not isinstance(raw_completed, dict):
+        return {}
+    return {str(k): True for k, v in raw_completed.items() if v}
+
+
+def _resolve_task_statuses(
+    tasks: list[dict[str, Any]],
+    completed_tasks: dict[str, bool],
+    *,
+    node_locked: bool = False,
+) -> list[str]:
+    if node_locked:
+        return ["locked"] * len(tasks)
+    statuses: list[str] = []
+    found_current = False
+    for task in tasks:
+        tid = str(task.get("id") or "")
+        if tid and completed_tasks.get(tid):
+            statuses.append("completed")
+        elif not found_current:
+            statuses.append("current")
+            found_current = True
+        else:
+            statuses.append("locked")
+    return statuses
+
+
+def _format_roadmap_node(
+    node: dict[str, Any],
+    completed_tasks: dict[str, bool] | None = None,
+) -> dict[str, Any]:
+    done_map = completed_tasks or {}
     raw_tasks = node.get("tasks") if isinstance(node.get("tasks"), list) else []
+    prerequisites = node.get("prerequisites") if isinstance(node.get("prerequisites"), list) else []
+
+    raw_status = node.get("status")
+    node_status = raw_status if isinstance(raw_status, str) and raw_status else ("current" if not prerequisites else "locked")
+    node_locked = node_status == "locked"
+
+    task_statuses = _resolve_task_statuses(raw_tasks, done_map, node_locked=node_locked)
     formatted_tasks = [
         {
             "id": t.get("id"),
             "title": t.get("title") or "Task",
             "description": t.get("description") or "",
             "type": t.get("task_type") or "theory",
-            "status": "locked",
+            "status": task_status,
+            "completed": task_status == "completed",
         }
-        for t in raw_tasks
+        for t, task_status in zip(raw_tasks, task_statuses)
     ]
+
+    total_tasks = len(formatted_tasks)
+    if node_locked:
+        completed_count = 0
+        progress_pct = 0
+    else:
+        completed_count = sum(1 for s in task_statuses if s == "completed")
+        progress_pct = round((completed_count / total_tasks) * 100) if total_tasks > 0 else 0
+        if total_tasks > 0 and completed_count >= total_tasks:
+            node_status = "completed"
+
     has_coding, expected_task_types = resolve_node_expected_task_types(
         node, existing_tasks=raw_tasks
     )
@@ -659,11 +719,11 @@ def _format_roadmap_node(node: dict[str, Any]) -> dict[str, Any]:
         "label": node.get("label") or "",
         "description": node.get("description") or "",
         "complexity": node.get("target_complexity") or "O(N)",
-        "prerequisites": node.get("prerequisites") if isinstance(node.get("prerequisites"), list) else [],
-        "totalTasks": len(formatted_tasks),
-        "completedTasks": 0,
-        "progress": 0,
-        "status": "locked",
+        "prerequisites": prerequisites,
+        "totalTasks": total_tasks,
+        "completedTasks": completed_count,
+        "progress": progress_pct,
+        "status": node_status,
         "groundingStatus": node.get("grounding_status") or "ungrounded",
         "isPrefetching": is_node_prefetching(str(node.get("id") or "")),
         "hasCoding": has_coding,
@@ -672,6 +732,15 @@ def _format_roadmap_node(node: dict[str, Any]) -> dict[str, Any]:
         "hasGeneratedTasks": any(t["type"] == "theory" for t in formatted_tasks) or len(formatted_tasks) >= 1,
         "socraticProfile": node.get("socratic_profile") or {},
     }
+
+
+def _format_roadmap_nodes_with_progress(
+    nodes: list[dict[str, Any]],
+    user_id: str | None,
+) -> list[dict[str, Any]]:
+    completed_tasks = _load_completed_tasks(user_id)
+    evaluated = evaluate_roadmap_completion(nodes, completed_tasks)
+    return [_format_roadmap_node(n, completed_tasks=completed_tasks) for n in evaluated]
 
 
 @router.get("/{group_id}/roadmap")
@@ -708,7 +777,7 @@ def get_group_roadmap(
             {
                 "groupId": group_id,
                 "courseTitle": (group or {}).get("name") or "Course Roadmap",
-                "nodes": [_format_roadmap_node(n) for n in reconciled_nodes],
+                "nodes": _format_roadmap_nodes_with_progress(reconciled_nodes, str(current_user["id"])),
             }
         )
     except DatabaseError as exc:
@@ -726,7 +795,9 @@ def sync_group_roadmap_endpoint(
 
     try:
         result = sync_group_roadmap(group_id=group_id, user_id=str(current_user["id"]))
-        formatted_nodes = [_format_roadmap_node(n) for n in (result.get("nodes") or [])]
+        formatted_nodes = _format_roadmap_nodes_with_progress(
+            result.get("nodes") or [], str(current_user["id"])
+        )
         return success_response(
             {
                 "groupId": group_id,
@@ -765,7 +836,9 @@ def generate_group_roadmap(
             {
                 "groupId": group_id,
                 "courseTitle": result.get("courseTitle") or "Course Roadmap",
-                "nodes": [_format_roadmap_node(n) for n in (result.get("nodes") or [])],
+                "nodes": _format_roadmap_nodes_with_progress(
+                    result.get("nodes") or [], str(current_user["id"])
+                ),
                 "reused": bool(result.get("reused", False)),
                 "reuseMode": result.get("reuse_mode") or "generated",
             }
@@ -805,7 +878,9 @@ def generate_group_roadmap_stream(
                     "stage": "done",
                     "groupId": group_id,
                     "courseTitle": result.get("courseTitle") or "Course Roadmap",
-                    "nodes": [_format_roadmap_node(n) for n in (result.get("nodes") or [])],
+                    "nodes": _format_roadmap_nodes_with_progress(
+                        result.get("nodes") or [], str(current_user["id"])
+                    ),
                     "reused": bool(result.get("reused", False)),
                     "reuse_mode": result.get("reuse_mode") or "generated",
                 }
@@ -871,7 +946,7 @@ def reground_group_roadmap(
                 "groupId": group_id,
                 "courseTitle": (group or {}).get("name") or "Course Roadmap",
                 "updatedCount": len(updates),
-                "nodes": [_format_roadmap_node(n) for n in nodes],
+                "nodes": _format_roadmap_nodes_with_progress(nodes, str(current_user["id"])),
             }
         )
     except DatabaseError as exc:
@@ -903,15 +978,19 @@ def generate_group_node_tasks(
             force=force,
             user_id=str(current_user["id"]),
         )
+        raw_tasks = result.get("tasks") or []
+        completed_tasks = _load_completed_tasks(str(current_user["id"]))
+        task_statuses = _resolve_task_statuses(raw_tasks, completed_tasks)
         tasks = [
             {
                 "id": t.get("id"),
                 "title": t.get("title") or "Task",
                 "description": t.get("description") or "",
                 "type": t.get("task_type") or "theory",
-                "status": "current" if idx == 0 else "locked",
+                "status": task_status,
+                "completed": task_status == "completed",
             }
-            for idx, t in enumerate(result.get("tasks") or [])
+            for t, task_status in zip(raw_tasks, task_statuses)
         ]
         return success_response(
             {
@@ -957,15 +1036,19 @@ def generate_group_node_tasks_stream(
                 emit=event_queue.put,
                 user_id=str(current_user["id"]),
             )
+            raw_tasks = result.get("tasks") or []
+            completed_tasks = _load_completed_tasks(str(current_user["id"]))
+            task_statuses = _resolve_task_statuses(raw_tasks, completed_tasks)
             tasks = [
                 {
                     "id": t.get("id"),
                     "title": t.get("title") or "Task",
                     "description": t.get("description") or "",
                     "type": t.get("task_type") or "theory",
-                    "status": "current" if idx == 0 else "locked",
+                    "status": task_status,
+                    "completed": task_status == "completed",
                 }
-                for idx, t in enumerate(result.get("tasks") or [])
+                for t, task_status in zip(raw_tasks, task_statuses)
             ]
             event_queue.put(
                 {

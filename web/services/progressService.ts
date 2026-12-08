@@ -1,4 +1,8 @@
 import { apiClient } from "./apiClient"
+import {
+  dispatchGamificationRewards,
+  type GamificationRewardPayload,
+} from "./gamificationService"
 import { DEMO_ADMIN_IDS, LEGACY_TASK_ALIASES, getInitialSeedForTable } from "@/mocks/adminSeeds"
 
 export interface QuizProgressItem {
@@ -188,7 +192,11 @@ export async function syncTaskProgressToSupabase(
   taskId?: string,
   isCompleted?: boolean,
   quizState?: QuizProgressItem | null
-): Promise<{ success: boolean; updatedProg: any } | null> {
+): Promise<{
+  success: boolean
+  updatedProg: any
+  rewards?: GamificationRewardPayload | null
+} | null> {
   if (!userId || ADMIN_ID_SET.has(userId)) {
     return null
   }
@@ -261,17 +269,32 @@ export async function syncTaskProgressToSupabase(
     updated_at: new Date().toISOString(),
   }
 
+  let rewards: GamificationRewardPayload | null = null
   if (isValidUuid(updatedProg.user_id)) {
     try {
-      await apiClient.put(`/api/progress/${encodeURIComponent(updatedProg.user_id)}`, {
-        completedTasks: updatedProg.completed_tasks,
-        quizAnswers: updatedProg.quiz_answers,
-        codeDrafts: updatedProg.code_drafts,
-        hintsRemaining:
-          typeof updatedProg.hints_remaining === "object" && updatedProg.hints_remaining !== null
-            ? updatedProg.hints_remaining
-            : { default: Number(updatedProg.hints_remaining) || 3 },
-      })
+      const res = await apiClient.put<any>(
+        `/api/progress/${encodeURIComponent(updatedProg.user_id)}`,
+        {
+          completedTasks: updatedProg.completed_tasks,
+          quizAnswers: updatedProg.quiz_answers,
+          codeDrafts: updatedProg.code_drafts,
+          hintsRemaining:
+            typeof updatedProg.hints_remaining === "object" && updatedProg.hints_remaining !== null
+              ? updatedProg.hints_remaining
+              : { default: Number(updatedProg.hints_remaining) || 3 },
+        }
+      )
+      const data = res?.data ?? res
+      if (data && typeof data === "object") {
+        rewards = {
+          newlyUnlocked: Array.isArray(data.newlyUnlocked) ? data.newlyUnlocked : [],
+          xpEarned: typeof data.xpEarned === "number" ? data.xpEarned : 0,
+          nodeCompleted: Boolean(data.nodeCompleted),
+          completedNode: data.completedNode || null,
+          nextNodes: Array.isArray(data.nextNodes) ? data.nextNodes : [],
+        }
+        dispatchGamificationRewards(rewards)
+      }
     } catch {}
   }
 
@@ -302,7 +325,7 @@ export async function syncTaskProgressToSupabase(
     } catch {}
   }
 
-  return { success: true, updatedProg }
+  return { success: true, updatedProg, rewards }
 }
 
 export function saveRoadmapFlowState(
@@ -509,7 +532,20 @@ export function applyUserProgressToNodes<T extends Record<string, any>>(
     return []
   }
 
-  const rawCompletedMap = userProgress?.completedTasks || {}
+  const rawCompletedMap: Record<string, boolean> = {}
+  for (const node of baseNodes) {
+    const nodeTasks: any[] = Array.isArray(node.tasks) ? node.tasks : []
+    for (const t of nodeTasks) {
+      if (t?.id && (t.status === "completed" || t.completed === true)) {
+        rawCompletedMap[t.id] = true
+      }
+    }
+  }
+  for (const [taskId, isDone] of Object.entries(userProgress?.completedTasks || {})) {
+    if (isDone) {
+      rawCompletedMap[taskId] = true
+    }
+  }
   const sanitizedCompletedMap = sanitizeUserProgress(baseNodes, rawCompletedMap)
 
   const completedNodeIds = new Set<string>()

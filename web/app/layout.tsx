@@ -5,6 +5,7 @@ import "katex/dist/katex.min.css"
 import "./globals.css"
 import { ThemeProvider } from "@/components/theme-provider"
 import { QueryProvider } from "@/components/query-provider"
+import { GamificationProvider } from "@/components/gamification/GamificationProvider"
 import { cn } from "@/lib/utils"
 import { BRAND } from "@/config/brand"
 
@@ -43,7 +44,9 @@ export default function RootLayout({
     >
       <body suppressHydrationWarning>
         <QueryProvider>
-          <ThemeProvider>{children}</ThemeProvider>
+          <ThemeProvider>
+            <GamificationProvider>{children}</GamificationProvider>
+          </ThemeProvider>
         </QueryProvider>
       </body>
     </html>
