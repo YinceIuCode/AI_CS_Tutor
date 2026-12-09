@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import Link from "next/link"
+import { useRouter } from "next/navigation"
 import {
   ArrowLeft,
   ArrowRight,
@@ -14,8 +14,11 @@ import {
   Lock,
   RefreshCw,
   Sparkles,
+  Trophy,
   X,
 } from "lucide-react"
+import { ActionButton } from "@/components/ui/action-button"
+import { isCapstoneRoadmapNode } from "@/lib/graphLayout"
 import { buildWorkspaceUrl } from "@/lib/workspaceUrl"
 import type { NodeTaskStreamStage } from "@/services"
 import { formatNodeDifficultyBadge } from "./ragTypes"
@@ -34,6 +37,7 @@ export interface NodeInspectorPanelProps {
   lectureFiles: { id: string; name: string }[]
   needsLazyGen: boolean
   isGenerating: boolean
+  isEntering?: boolean
   nodeGenStage: NodeTaskStreamStage
   nodeGenRagDetail: string
   nodeGenChars: number
@@ -64,6 +68,7 @@ export function NodeInspectorPanel({
   lectureFiles,
   needsLazyGen,
   isGenerating,
+  isEntering = false,
   nodeGenStage,
   nodeGenRagDetail,
   nodeGenChars,
@@ -77,10 +82,13 @@ export function NodeInspectorPanel({
   onTriggerUploadSlide,
   onLinkExistingFile,
 }: NodeInspectorPanelProps) {
+  const router = useRouter()
   const [showLinkList, setShowLinkList] = React.useState(false)
+  const [openingTaskId, setOpeningTaskId] = React.useState<string | null>(null)
 
   React.useEffect(() => {
     setShowLinkList(false)
+    setOpeningTaskId(null)
   }, [node?.id])
 
   if (!node) return null
@@ -91,6 +99,7 @@ export function NodeInspectorPanel({
   const progress = node.progress ?? 0
   const isLocked = node.status === "locked"
   const isCompleted = node.status === "completed"
+  const isCapstone = isCapstoneRoadmapNode(node)
   const isPrefetching = Boolean(node.isPrefetching) && tasks.length === 0
   const hasGeneratedContent = totalTasks > 0 || Boolean(node.hasGeneratedTasks)
   const isUngrounded = node.groundingStatus === "ungrounded"
@@ -134,14 +143,18 @@ export function NodeInspectorPanel({
           <div className="flex items-start gap-2.5">
             <div
               className={`flex size-9 shrink-0 items-center justify-center rounded-xl border-2 font-mono text-xs font-extrabold ${
-                isCompleted
+                isCapstone
+                  ? "border-amber-500/70 bg-amber-50 text-amber-700 dark:border-amber-400/60 dark:bg-amber-500/15 dark:text-amber-300"
+                  : isCompleted
                   ? "border-[#15803D] bg-[#DCFCE7] text-[#15803D] dark:border-emerald-500/50 dark:bg-emerald-500/15 dark:text-emerald-400"
                   : !isLocked
                   ? "border-[#1D6FA5] bg-[#D8EEFA] text-[#0F4C75] dark:border-[#60a5fa]/60 dark:bg-[#60a5fa]/15 dark:text-[#60a5fa]"
                   : "border-[#C5DCEF] bg-[#F1F5F9] text-[#6B8DAA] dark:border-[#3b4261] dark:bg-[#24283b] dark:text-[#565f89]"
               }`}
             >
-              {isCompleted ? (
+              {isCapstone ? (
+                <Trophy className="size-4" />
+              ) : isCompleted ? (
                 <Check className="size-4 stroke-[2.75]" />
               ) : isLocked ? (
                 <Lock className="size-3.5" />
@@ -155,6 +168,12 @@ export function NodeInspectorPanel({
                 {node.label}
               </h3>
               <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                {isCapstone && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-100 px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-amber-800 dark:border-amber-400/40 dark:bg-amber-500/15 dark:text-amber-300">
+                    <Trophy className="size-2.5" />
+                    Capstone
+                  </span>
+                )}
                 <span
                   className={`inline-flex items-center rounded-full px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${
                     isCompleted
@@ -427,10 +446,13 @@ export function NodeInspectorPanel({
                 {tasks.map((task: any, idx: number) => {
                   const taskLocked = task.status === "locked"
                   const taskDone = task.status === "completed"
+                  const isTaskOpening = openingTaskId === task.id
                   const taskHref = buildWorkspaceUrl(node.id, task)
-                  const rowClass = `group flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 transition-colors ${
+                  const rowClass = `group flex w-full text-left items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 transition-colors ${
                     taskLocked
                       ? "border-[#C5DCEF]/70 bg-[#F1F5F9]/70 opacity-65 dark:border-[#292e42] dark:bg-[#16161e]/40 cursor-not-allowed"
+                      : isTaskOpening
+                      ? "border-[#1D6FA5] bg-[#F5FAFE] dark:border-[#7aa2f7]/60 dark:bg-[#24283b] opacity-70 cursor-not-allowed pointer-events-none"
                       : "border-[#C5DCEF] bg-[#FFFFFF] hover:border-[#1D6FA5] hover:bg-[#F5FAFE] dark:border-[#292e42] dark:bg-[#16161e]/80 dark:hover:border-[#7aa2f7]/60 dark:hover:bg-[#24283b] cursor-pointer"
                   }`
 
@@ -446,7 +468,9 @@ export function NodeInspectorPanel({
                               : "border border-[#C5DCEF] bg-[#FFFFFF] text-[#6B8DAA] dark:border-[#3b4261] dark:bg-[#1a1b26] dark:text-[#565f89]"
                           }`}
                         >
-                          {taskDone ? (
+                          {isTaskOpening ? (
+                            <Loader2 className="size-3.5 animate-spin" />
+                          ) : taskDone ? (
                             <Check className="size-3.5 stroke-[3]" />
                           ) : taskLocked ? (
                             <Lock className="size-3" />
@@ -456,7 +480,7 @@ export function NodeInspectorPanel({
                         </span>
                         <div className="min-w-0 flex-1 space-y-1">
                           <div className="truncate text-xs font-semibold leading-snug text-[#0F2942] dark:text-[#c0caf5]">
-                            {task.title}
+                            {isTaskOpening ? "Opening..." : task.title}
                           </div>
                           <span
                             className={`inline-flex items-center rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider ${taskTypeBadgeClass(
@@ -468,7 +492,11 @@ export function NodeInspectorPanel({
                         </div>
                       </div>
                       {!taskLocked && (
-                        <ArrowRight className="size-3.5 shrink-0 text-[#6B8DAA] group-hover:translate-x-0.5 group-hover:text-[#1D6FA5] dark:text-slate-500 dark:group-hover:text-[#7aa2f7] transition-all" />
+                        isTaskOpening ? (
+                          <Loader2 className="size-3.5 shrink-0 animate-spin text-[#1D6FA5] dark:text-[#7aa2f7]" />
+                        ) : (
+                          <ArrowRight className="size-3.5 shrink-0 text-[#6B8DAA] group-hover:translate-x-0.5 group-hover:text-[#1D6FA5] dark:text-slate-500 dark:group-hover:text-[#7aa2f7] transition-all" />
+                        )
                       )}
                     </>
                   )
@@ -478,9 +506,18 @@ export function NodeInspectorPanel({
                       {inner}
                     </div>
                   ) : (
-                    <Link key={task.id} href={taskHref} className={rowClass}>
+                    <button
+                      key={task.id}
+                      type="button"
+                      disabled={Boolean(openingTaskId || isEntering)}
+                      onClick={() => {
+                        setOpeningTaskId(task.id)
+                        router.push(taskHref)
+                      }}
+                      className={rowClass}
+                    >
                       {inner}
-                    </Link>
+                    </button>
                   )
                 })}
               </div>
@@ -500,32 +537,24 @@ export function NodeInspectorPanel({
             <span>Complete Prerequisites First</span>
           </button>
         ) : (
-          <button
-            type="button"
-            disabled={isGenerating}
+          <ActionButton
+            isLoading={isGenerating || isEntering}
+            loadingText={isGenerating ? "Generating Lesson..." : "Opening..."}
+            icon={needsLazyGen ? <Sparkles className="size-3.5" /> : undefined}
+            trailingIcon={
+              needsLazyGen ? (
+                <ArrowRight className="size-3.5 stroke-[2.2]" />
+              ) : (
+                <ArrowRight className="size-4 stroke-[2.2]" />
+              )
+            }
             onClick={() =>
               onEnterWorkspace(node, isUngrounded ? "?unverified=1" : "")
             }
-            className="flex h-9 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] px-3 text-xs font-bold text-white shadow-sm transition-all disabled:opacity-60 dark:bg-[#7aa2f7] dark:hover:bg-[#89b4fa] dark:text-[#16161e]"
+            className="flex h-9 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] px-3 text-xs font-bold text-white shadow-sm transition-all dark:bg-[#7aa2f7] dark:hover:bg-[#89b4fa] dark:text-[#16161e]"
           >
-            {isGenerating ? (
-              <>
-                <Loader2 className="size-3.5 animate-spin" />
-                <span>Generating Lesson...</span>
-              </>
-            ) : needsLazyGen ? (
-              <>
-                <Sparkles className="size-3.5" />
-                <span>Generate &amp; Start Lesson</span>
-                <ArrowRight className="size-3.5 stroke-[2.2]" />
-              </>
-            ) : (
-              <>
-                <span>Enter Workspace</span>
-                <ArrowRight className="size-4 stroke-[2.2]" />
-              </>
-            )}
-          </button>
+            <span>{needsLazyGen ? "Generate & Start Lesson" : "Enter Workspace"}</span>
+          </ActionButton>
         )}
       </div>
     </div>

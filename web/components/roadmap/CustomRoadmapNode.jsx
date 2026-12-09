@@ -2,11 +2,13 @@
 
 import * as React from "react"
 import { Handle, Position } from "@xyflow/react"
-import { Check, FileText, Lock, Sparkles } from "lucide-react"
+import { Check, FileText, Lock, Sparkles, Trophy } from "lucide-react"
+import { isCapstoneRoadmapNode } from "@/lib/graphLayout"
 import { formatNodeDifficultyBadge } from "./ragTypes"
 
 function CustomRoadmapNode({ data }) {
   const status = data?.status || "locked"
+  const isCapstone = isCapstoneRoadmapNode(data)
   const isSelected = Boolean(data?.isSelected)
   const isFilterMatch = Boolean(data?.isFilterMatch)
   const isFilterDimmed = Boolean(data?.isFilterDimmed)
@@ -83,23 +85,35 @@ function CustomRoadmapNode({ data }) {
   const ringStroke =
     status === "completed"
       ? "#10b981"
-      : status === "current"
-        ? "#60a5fa"
-        : "#414868"
+      : isCapstone
+        ? status === "current"
+          ? "#f59e0b"
+          : "#78716c"
+        : status === "current"
+          ? "#60a5fa"
+          : "#414868"
 
   const coreStyle =
     status === "completed"
-      ? "border-[2.5px] border-[#059669] bg-[#E6F4EE] text-[#059669] dark:border-[#10b981] dark:bg-[#0d2822] dark:text-[#34d399] shadow-[0_0_12px_rgba(5,150,105,0.2)] dark:shadow-[0_0_12px_rgba(16,185,129,0.25)]"
+      ? isCapstone
+        ? "border-[2.5px] border-amber-500 bg-amber-50 text-amber-600 dark:border-amber-400 dark:bg-amber-500/20 dark:text-amber-300 shadow-[0_0_16px_rgba(245,158,11,0.3)]"
+        : "border-[2.5px] border-[#059669] bg-[#E6F4EE] text-[#059669] dark:border-[#10b981] dark:bg-[#0d2822] dark:text-[#34d399] shadow-[0_0_12px_rgba(5,150,105,0.2)] dark:shadow-[0_0_12px_rgba(16,185,129,0.25)]"
       : status === "current"
-        ? "border-[3px] border-[#4F46E5] bg-[#E0E7FF] text-[#3730A3] dark:border-[#60a5fa] dark:bg-[#172544] dark:text-[#60a5fa] shadow-[0_0_14px_rgba(79,70,229,0.25)] dark:shadow-[0_0_14px_rgba(59,130,246,0.3)]"
-        : "border-2 border-dashed border-[#D1D8E3] bg-[#FFFFFF] text-[#6B7280] dark:border-[#414868] dark:bg-[#1a1b26] dark:text-[#787c99]"
+        ? isCapstone
+          ? "border-[3px] border-amber-500 bg-amber-50 text-amber-700 dark:border-amber-400 dark:bg-amber-500/20 dark:text-amber-300 shadow-[0_0_18px_rgba(245,158,11,0.35)]"
+          : "border-[3px] border-[#4F46E5] bg-[#E0E7FF] text-[#3730A3] dark:border-[#60a5fa] dark:bg-[#172544] dark:text-[#60a5fa] shadow-[0_0_14px_rgba(79,70,229,0.25)] dark:shadow-[0_0_14px_rgba(59,130,246,0.3)]"
+        : isCapstone
+          ? "border-2 border-dashed border-amber-400/70 bg-amber-50/70 text-amber-700/80 dark:border-amber-500/45 dark:bg-[#1f1c18] dark:text-amber-300/70"
+          : "border-2 border-dashed border-[#D1D8E3] bg-[#FFFFFF] text-[#6B7280] dark:border-[#414868] dark:bg-[#1a1b26] dark:text-[#787c99]"
 
   const portColor =
     status === "completed"
       ? "!border-[#059669] !bg-[#E6F4EE] dark:!border-[#10b981] dark:!bg-[#0d2822]"
-      : status === "current"
-        ? "!border-[#4F46E5] !bg-[#E0E7FF] dark:!border-[#60a5fa] dark:!bg-[#172544]"
-        : "!border-[#D1D8E3] !bg-[#FFFFFF] dark:!border-[#414868] dark:!bg-[#1a1b26]"
+      : isCapstone
+        ? "!border-amber-500 !bg-amber-50 dark:!border-amber-400 dark:!bg-[#241e14]"
+        : status === "current"
+          ? "!border-[#4F46E5] !bg-[#E0E7FF] dark:!border-[#60a5fa] dark:!bg-[#172544]"
+          : "!border-[#D1D8E3] !bg-[#FFFFFF] dark:!border-[#414868] dark:!bg-[#1a1b26]"
 
   const complexityColor =
     status === "completed"
@@ -207,13 +221,15 @@ function CustomRoadmapNode({ data }) {
         />
 
         {/* Right Source Port anchored cleanly outside the Right Rim of the Orb */}
-        <Handle
-          type="source"
-          position={Position.Right}
-          isConnectable={false}
-          style={{ top: "50%", right: "-3px" }}
-          className={`!size-2.5 !rounded-full !border-2 ${portColor}`}
-        />
+        {!isCapstone && (
+          <Handle
+            type="source"
+            position={Position.Right}
+            isConnectable={false}
+            style={{ top: "50%", right: "-3px" }}
+            className={`!size-2.5 !rounded-full !border-2 ${portColor}`}
+          />
+        )}
 
         {isSelected ? (
           <span
@@ -265,16 +281,28 @@ function CustomRoadmapNode({ data }) {
             isSelected ? "scale-105" : ""
           }`}
         >
-          {status === "completed" && (
-            <Check className="size-6 text-[#34d399]" strokeWidth={2.5} />
-          )}
-          {status === "current" && (
-            <span className="font-mono text-sm font-bold text-white tracking-tight">
-              {data?.shortCode || "01"}
-            </span>
-          )}
-          {status === "locked" && (
-            <Lock className="size-4.5 text-[#787c99]" strokeWidth={2} />
+          {isCapstone ? (
+            status === "completed" ? (
+              <Trophy className="size-6 text-amber-500 dark:text-amber-300" strokeWidth={2.25} />
+            ) : status === "current" ? (
+              <Trophy className="size-6 text-amber-600 dark:text-amber-300" strokeWidth={2.25} />
+            ) : (
+              <Trophy className="size-5 text-amber-600/70 dark:text-amber-400/65" strokeWidth={2} />
+            )
+          ) : (
+            <>
+              {status === "completed" && (
+                <Check className="size-6 text-[#34d399]" strokeWidth={2.5} />
+              )}
+              {status === "current" && (
+                <span className="font-mono text-sm font-bold text-white tracking-tight">
+                  {data?.shortCode || "01"}
+                </span>
+              )}
+              {status === "locked" && (
+                <Lock className="size-4.5 text-[#787c99]" strokeWidth={2} />
+              )}
+            </>
           )}
         </div>
       </div>
@@ -283,9 +311,17 @@ function CustomRoadmapNode({ data }) {
         className={`relative z-10 mt-2 flex flex-col items-center rounded-lg border bg-white dark:bg-[#1f2335] px-3 py-2 text-center transition-all w-[184px] ${
           isSelected
             ? "border-[#4F46E5] dark:border-[#7aa2f7] ring-2 ring-[#4F46E5]/30 dark:ring-[#7aa2f7]/35 shadow-[0_0_20px_rgba(79,70,229,0.28)] dark:shadow-[0_0_22px_rgba(122,162,247,0.35)]"
-            : "border-[#D1D8E3] dark:border-[#3b4261] shadow-sm dark:shadow-lg"
+            : isCapstone
+              ? "border-amber-400/70 dark:border-amber-500/50 bg-amber-50/40 dark:bg-[#221e28] shadow-sm dark:shadow-[0_0_16px_rgba(245,158,11,0.14)]"
+              : "border-[#D1D8E3] dark:border-[#3b4261] shadow-sm dark:shadow-lg"
         }`}
       >
+        {isCapstone && (
+          <span className="mb-1 inline-flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-100 px-2 py-0.5 font-mono text-[9.5px] font-bold uppercase tracking-wider text-amber-800 dark:border-amber-400/40 dark:bg-amber-500/15 dark:text-amber-300">
+            <Trophy className="size-2.5 shrink-0" />
+            <span>Capstone · Final Review</span>
+          </span>
+        )}
         {hasUpdateAvailable && (
           <span
             title="New document available"

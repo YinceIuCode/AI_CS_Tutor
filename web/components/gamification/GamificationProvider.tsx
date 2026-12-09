@@ -104,13 +104,20 @@ export function GamificationProvider({
       if (Array.isArray(payload.newlyUnlocked) && payload.newlyUnlocked.length > 0) {
         enqueueAchievements(payload.newlyUnlocked)
       }
-      if (payload.nodeCompleted && payload.completedNode) {
+      const isNewlyCompleted = Boolean(
+        payload.newlyCompleted ?? payload.newly_completed ?? payload.nodeCompleted
+      )
+      if (isNewlyCompleted && payload.completedNode) {
         showNodeCleared({
           completedNode: payload.completedNode,
           xpEarned: payload.xpEarned || 0,
           newlyUnlocked: payload.newlyUnlocked || [],
           nextNodes: payload.nextNodes || [],
           nodeEvaluation: payload.nodeEvaluation || null,
+          courseCompleted: Boolean(payload.courseCompleted),
+          capstoneJustUnlocked: Boolean(payload.capstoneJustUnlocked),
+          nextTargetKind: payload.nextTargetKind ?? null,
+          capstoneProgress: payload.capstoneProgress ?? null,
         })
       }
       queryClient.invalidateQueries({ queryKey })

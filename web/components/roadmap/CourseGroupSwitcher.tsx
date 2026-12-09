@@ -13,19 +13,24 @@ import {
   MAX_COURSE_GROUPS,
   type CourseGroup,
 } from "@/components/roadmap/ragTypes"
+import { ActionButton } from "@/components/ui/action-button"
 
 export interface CourseGroupSwitcherProps {
   groups: CourseGroup[]
   activeGroupId: string | null
+  isCreatingGroup?: boolean
+  deletingGroupId?: string | null
   onSelectGroup: (groupId: string) => void
-  onCreateGroup: (name: string) => void
+  onCreateGroup: (name: string) => void | Promise<void>
   onRenameGroup: (groupId: string, nextName: string) => void
-  onDeleteGroup: (groupId: string) => void
+  onDeleteGroup: (groupId: string) => void | Promise<void>
 }
 
 export function CourseGroupSwitcher({
   groups,
   activeGroupId,
+  isCreatingGroup = false,
+  deletingGroupId = null,
   onSelectGroup,
   onCreateGroup,
   onRenameGroup,
@@ -53,10 +58,10 @@ export function CourseGroupSwitcher({
     return () => document.removeEventListener("mousedown", handleOutside)
   }, [])
 
-  const submitNewGroup = () => {
+  const submitNewGroup = async () => {
     const trimmed = newGroupName.trim()
-    if (!trimmed || isAtLimit) return
-    onCreateGroup(trimmed)
+    if (!trimmed || isAtLimit || isCreatingGroup) return
+    await onCreateGroup(trimmed)
     setNewGroupName("")
     setIsCreatingInline(false)
     setIsDropdownOpen(false)
@@ -170,17 +175,19 @@ export function CourseGroupSwitcher({
                       >
                         <Pencil className="size-3" />
                       </button>
-                      <button
-                        type="button"
+                      <ActionButton
+                        isLoading={deletingGroupId === group.id}
+                        disabled={Boolean(deletingGroupId)}
+                        loadingText=""
+                        icon={<Trash2 className="size-3" />}
+                        spinnerClassName="size-3"
                         onClick={(e) => {
                           e.stopPropagation()
-                          onDeleteGroup(group.id)
+                          void onDeleteGroup(group.id)
                         }}
-                        title="Delete group"
-                        className="cursor-pointer rounded p-1 text-[#787c99] hover:bg-red-500/15 hover:text-red-400"
-                      >
-                        <Trash2 className="size-3" />
-                      </button>
+                        title={deletingGroupId === group.id ? "Deleting..." : "Delete group"}
+                        className="inline-flex cursor-pointer items-center justify-center rounded p-1 text-[#787c99] hover:bg-red-500/15 hover:text-red-400"
+                      />
                     </div>
                   </div>
                 )
@@ -203,14 +210,16 @@ export function CourseGroupSwitcher({
                   placeholder="e.g. CS102 - OOP"
                   className="h-8 min-w-0 flex-1 rounded-md border border-[#D1D8E3] dark:border-[#3b4261] bg-[#FFFFFF] dark:bg-[#16161e] px-2.5 text-xs text-[#111827] dark:text-white placeholder:text-[#787c99] focus:border-[#7aa2f7] focus:outline-none"
                 />
-                <button
-                  type="button"
-                  onClick={submitNewGroup}
+                <ActionButton
+                  isLoading={isCreatingGroup}
+                  loadingText="Creating..."
+                  spinnerClassName="size-3"
+                  onClick={() => void submitNewGroup()}
                   disabled={!newGroupName.trim()}
-                  className="h-8 shrink-0 cursor-pointer rounded-md bg-[#4F46E5] dark:bg-[#7aa2f7] px-2.5 text-xs font-bold text-white dark:text-[#16161e] disabled:opacity-45"
+                  className="inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md bg-[#4F46E5] dark:bg-[#7aa2f7] px-2.5 text-xs font-bold text-white dark:text-[#16161e] disabled:opacity-45"
                 >
-                  Add
-                </button>
+                  <span>Add</span>
+                </ActionButton>
               </div>
             ) : (
               <button

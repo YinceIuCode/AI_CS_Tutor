@@ -174,9 +174,18 @@ function mapBackendResponse(action: "run" | "submit", data: any): ExecutionResul
     ...(Array.isArray(data?.newlyUnlocked) ? { newlyUnlocked: data.newlyUnlocked } : {}),
     ...(typeof data?.xpEarned === "number" ? { xpEarned: data.xpEarned } : {}),
     ...(typeof data?.nodeCompleted === "boolean" ? { nodeCompleted: data.nodeCompleted } : {}),
+    ...(typeof (data?.newlyCompleted ?? data?.newly_completed) === "boolean"
+      ? { newlyCompleted: Boolean(data?.newlyCompleted ?? data?.newly_completed) }
+      : {}),
     ...(data?.completedNode ? { completedNode: data.completedNode } : {}),
     ...(Array.isArray(data?.nextNodes) ? { nextNodes: data.nextNodes } : {}),
     ...(data?.nodeEvaluation ? { nodeEvaluation: data.nodeEvaluation } : {}),
+    ...(typeof data?.courseCompleted === "boolean" ? { courseCompleted: data.courseCompleted } : {}),
+    ...(typeof data?.capstoneJustUnlocked === "boolean"
+      ? { capstoneJustUnlocked: data.capstoneJustUnlocked }
+      : {}),
+    ...(data?.nextTargetKind !== undefined ? { nextTargetKind: data.nextTargetKind } : {}),
+    ...(data?.capstoneProgress ? { capstoneProgress: data.capstoneProgress } : {}),
   }
 }
 
@@ -212,14 +221,19 @@ export async function submitCode(
       ...(nodeMetrics ? { nodeMetrics } : {}),
     })
     if (data) {
-      const mapped = mapBackendResponse("submit", data)
+      const mapped = mapBackendResponse("submit", data) as any
       dispatchGamificationRewards({
         newlyUnlocked: mapped.newlyUnlocked,
         xpEarned: mapped.xpEarned,
         nodeCompleted: mapped.nodeCompleted,
+        newlyCompleted: mapped.newlyCompleted,
         completedNode: mapped.completedNode,
         nextNodes: mapped.nextNodes,
         nodeEvaluation: mapped.nodeEvaluation,
+        courseCompleted: mapped.courseCompleted,
+        capstoneJustUnlocked: mapped.capstoneJustUnlocked,
+        nextTargetKind: mapped.nextTargetKind,
+        capstoneProgress: mapped.capstoneProgress,
       })
       return mapped
     }

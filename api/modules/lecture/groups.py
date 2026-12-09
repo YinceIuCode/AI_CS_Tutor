@@ -30,6 +30,7 @@ from services.rag.roadmap_pipeline import (
     evaluate_roadmap_completion,
     generate_group_skeleton,
     generate_node_tasks,
+    get_roadmap_generation_progress,
     is_node_prefetching,
     refresh_ungrounded_nodes_for_group,
     resolve_node_expected_task_types,
@@ -762,6 +763,17 @@ def _format_roadmap_nodes_with_progress(
     return [_format_roadmap_node(n, completed_tasks=completed_tasks) for n in evaluated]
 
 
+@router.get("/{group_id}/roadmap/status")
+def get_group_roadmap_generation_status(
+    group_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    _, err = _require_owned_group(group_id, current_user["id"])
+    if err:
+        return err
+    return success_response(get_roadmap_generation_progress(group_id))
+
+
 @router.get("/{group_id}/roadmap")
 def get_group_roadmap(
     group_id: str,
@@ -902,6 +914,10 @@ def generate_group_roadmap_stream(
                     ),
                     "reused": bool(result.get("reused", False)),
                     "reuse_mode": result.get("reuse_mode") or "generated",
+                    "ready": bool(result.get("ready", True)),
+                    "completedNodes": int(result.get("completedNodes") or len(result.get("nodes") or [])),
+                    "totalNodes": int(result.get("totalNodes") or len(result.get("nodes") or [])),
+                    "backgroundGenerating": bool(result.get("backgroundGenerating", False)),
                 }
             )
         except Exception as exc:

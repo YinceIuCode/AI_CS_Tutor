@@ -7,7 +7,7 @@ import re
 import threading
 import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
 from services.ai.language_policy import (
@@ -28,11 +28,59 @@ logger = logging.getLogger(__name__)
 
 COW_SEMANTIC_THRESHOLD = 0.94
 GROUNDING_THRESHOLD = 0.35
+ROADMAP_CACHE_VERSION = "v3"
 
 _PREFETCH_META_LOCK = threading.Lock()
 _NODE_GEN_LOCKS: dict[str, threading.Lock] = {}
 _QUEUED_PREFETCH_NODES: set[str] = set()
 _PREFETCHING_NODES = _QUEUED_PREFETCH_NODES
+_ROADMAP_GEN_LOCK = threading.Lock()
+_ROADMAP_GEN_PROGRESS: dict[str, dict[str, Any]] = {}
+_NODE_GENERATION_MAX_WORKERS = 4
+_NODE_GENERATION_MAX_RETRIES = 2
+_INITIAL_READY_NODE_COUNT = 2
+
+
+def set_roadmap_generation_progress(
+    group_id: str,
+    *,
+    stage: str,
+    completed_nodes: int = 0,
+    total_nodes: int = 0,
+    current_node: str | None = None,
+    is_ready: bool = False,
+    error: str | None = None,
+) -> dict[str, Any]:
+    snapshot = {
+        "groupId": str(group_id),
+        "stage": stage,
+        "completedNodes": max(0, int(completed_nodes)),
+        "totalNodes": max(0, int(total_nodes)),
+        "currentNode": current_node or "",
+        "isReady": bool(is_ready or stage == "done"),
+        "isGenerating": stage not in ("idle", "done", "error"),
+        "error": error,
+    }
+    with _ROADMAP_GEN_LOCK:
+        _ROADMAP_GEN_PROGRESS[str(group_id)] = snapshot
+    return snapshot
+
+
+def get_roadmap_generation_progress(group_id: str) -> dict[str, Any]:
+    with _ROADMAP_GEN_LOCK:
+        existing = _ROADMAP_GEN_PROGRESS.get(str(group_id))
+        if existing:
+            return dict(existing)
+    return {
+        "groupId": str(group_id),
+        "stage": "idle",
+        "completedNodes": 0,
+        "totalNodes": 0,
+        "currentNode": "",
+        "isReady": True,
+        "isGenerating": False,
+        "error": None,
+    }
 _ACTIVE_PREFETCH_NODE: str | None = None
 _GROUP_GENERATION_EPOCH: dict[str, int] = {}
 _PREFETCH_QUEUE: queue.Queue[tuple[str, str, int]] = queue.Queue()
@@ -315,14 +363,39 @@ def _normalize_level_badge(raw: str, tier: int) -> str:
     return raw.strip()
 
 
+def _select_representative_chunks(
+    file_chunks: list[dict[str, Any]],
+    *,
+    skip_cover: bool = False,
+) -> list[dict[str, Any]]:
+    if not file_chunks or not skip_cover or len(file_chunks) <= 2:
+        return file_chunks
+
+    substantive = [
+        c
+        for c in file_chunks
+        if len(re.sub(r"\s+", " ", str(c.get("content") or "")).strip()) >= 120
+    ]
+    pool = substantive if substantive else file_chunks
+    if len(pool) <= 3:
+        return pool
+
+    mid = len(pool) // 2
+    ordered_indices = list(dict.fromkeys([0, 1, mid, min(len(pool) - 1, mid + 1)]))
+    return [pool[i] for i in ordered_indices]
+
+
 def _extract_doc_preview(
     file_chunks: list[dict[str, Any]],
     cached_text: str,
     budget: int = 500,
+    *,
+    skip_cover: bool = False,
 ) -> str:
+    selected_chunks = _select_representative_chunks(file_chunks, skip_cover=skip_cover)
     raw = (
-        "\n".join(str(c.get("content") or "") for c in file_chunks)
-        if file_chunks
+        "\n".join(str(c.get("content") or "") for c in selected_chunks)
+        if selected_chunks
         else cached_text
     )
     if not raw:
@@ -344,37 +417,109 @@ def _build_outline_text(
     all_docs: list[dict[str, Any]],
 ) -> str:
     sorted_docs = _sort_docs_naturally(all_docs)
-    all_hashes = [str(d.get("file_hash") or "") for d in sorted_docs if d.get("file_hash")]
+    indexed_docs = list(enumerate(sorted_docs, start=1))
+    syllabus_entries = [
+        (idx, d)
+        for idx, d in indexed_docs
+        if str(d.get("role") or "").lower() == "syllabus"
+    ]
+    lecture_entries = [
+        (idx, d)
+        for idx, d in indexed_docs
+        if str(d.get("role") or "").lower() != "syllabus"
+    ]
+    has_syllabus = len(syllabus_entries) > 0
+    has_lectures = len(lecture_entries) > 0
+
     chunks_by_hash: dict[str, list[dict[str, Any]]] = {}
-    if all_hashes:
-        chunk_limit = max(30, len(all_hashes) * 4)
-        rows = DatabaseService.get_chunks_by_file_hashes(all_hashes, limit=chunk_limit)
-        for row in rows:
+
+    syllabus_hashes = [
+        str(d.get("file_hash") or "") for _, d in syllabus_entries if d.get("file_hash")
+    ]
+    if syllabus_hashes:
+        max_syl_chunks = 16
+        syl_rows = DatabaseService.get_chunks_by_file_hashes(
+            syllabus_hashes,
+            limit=max(32, len(syllabus_hashes) * max_syl_chunks),
+        )
+        for row in syl_rows:
             fhash = str(row.get("file_hash") or "")
             if not fhash:
                 continue
             bucket = chunks_by_hash.setdefault(fhash, [])
-            if len(bucket) < 3:
+            if len(bucket) < max_syl_chunks:
+                bucket.append(row)
+
+    lecture_hashes = [
+        str(d.get("file_hash") or "") for _, d in lecture_entries if d.get("file_hash")
+    ]
+    if lecture_hashes:
+        max_lec_chunks = 4 if has_syllabus else (16 if len(lecture_entries) <= 2 else 10)
+        lec_rows = DatabaseService.get_chunks_by_file_hashes(
+            lecture_hashes,
+            limit=max(40, len(lecture_hashes) * max_lec_chunks),
+        )
+        for row in lec_rows:
+            fhash = str(row.get("file_hash") or "")
+            if not fhash:
+                continue
+            bucket = chunks_by_hash.setdefault(fhash, [])
+            if len(bucket) < max_lec_chunks:
                 bucket.append(row)
 
     lines: list[str] = [
         f"Course: {group_name}",
-        f"Total Documents ({len(sorted_docs)}):",
+        f"Total Documents ({len(sorted_docs)}): {len(syllabus_entries)} Syllabus, {len(lecture_entries)} Lecture",
     ]
-    per_file_budget = 500 if len(sorted_docs) <= 10 else 380
 
-    for idx, doc in enumerate(sorted_docs, start=1):
-        doc_name = str(doc.get("name") or f"Document_{idx}.pdf").strip()
-        fhash = str(doc.get("file_hash") or "")
-        file_chunks = chunks_by_hash.get(fhash) or []
-        cached = (get_cached_document_text(fhash) or "") if fhash and not file_chunks else ""
-        preview = _extract_doc_preview(file_chunks, cached, budget=per_file_budget)
-        if preview:
-            lines.append(f"[DOC_{idx}] {doc_name}: {preview}")
+    if has_syllabus:
+        per_syllabus_budget = max(2200, min(4500, 4400 // len(syllabus_entries)))
+        lines.append("\n=== SYLLABUS DOCUMENTS (PRIMARY ROADMAP BACKBONE) ===")
+        for idx, doc in syllabus_entries:
+            doc_name = str(doc.get("name") or f"Syllabus_{idx}.pdf").strip()
+            fhash = str(doc.get("file_hash") or "")
+            file_chunks = chunks_by_hash.get(fhash) or []
+            cached = (get_cached_document_text(fhash) or "") if fhash and not file_chunks else ""
+            preview = _extract_doc_preview(
+                file_chunks,
+                cached,
+                budget=per_syllabus_budget,
+                skip_cover=False,
+            )
+            if preview:
+                lines.append(f"[DOC_{idx}][SYLLABUS] {doc_name}: {preview}")
+            else:
+                lines.append(f"[DOC_{idx}][SYLLABUS] {doc_name}")
+
+    if has_lectures:
+        if has_syllabus:
+            per_lecture_budget = max(260, min(900, 4200 // len(lecture_entries)))
+        elif len(lecture_entries) <= 2:
+            per_lecture_budget = 4200
+        elif len(lecture_entries) <= 5:
+            per_lecture_budget = 1500
         else:
-            lines.append(f"[DOC_{idx}] {doc_name}")
+            per_lecture_budget = max(620, min(900, 8400 // len(lecture_entries)))
 
-    return "\n".join(lines)[:7600]
+        skip_lecture_cover = has_syllabus or len(lecture_entries) > 2
+        lines.append("\n=== LECTURE DOCUMENTS (TOPIC DEPTH & SLIDE MAPPING) ===")
+        for idx, doc in lecture_entries:
+            doc_name = str(doc.get("name") or f"Lecture_{idx}.pdf").strip()
+            fhash = str(doc.get("file_hash") or "")
+            file_chunks = chunks_by_hash.get(fhash) or []
+            cached = (get_cached_document_text(fhash) or "") if fhash and not file_chunks else ""
+            preview = _extract_doc_preview(
+                file_chunks,
+                cached,
+                budget=per_lecture_budget,
+                skip_cover=skip_lecture_cover,
+            )
+            if preview:
+                lines.append(f"[DOC_{idx}][LECTURE] {doc_name}: {preview}")
+            else:
+                lines.append(f"[DOC_{idx}][LECTURE] {doc_name}")
+
+    return "\n".join(lines)[:9200]
 
 
 def _slugify(text: str, fallback: str) -> str:
@@ -570,6 +715,133 @@ def postprocess_tiered_dag(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return ordered_nodes
 
 
+def _is_capstone_node_dict(node: dict[str, Any]) -> bool:
+    if not isinstance(node, dict):
+        return False
+    profile = node.get("socratic_profile") if isinstance(node.get("socratic_profile"), dict) else {}
+    if bool(node.get("is_capstone") or profile.get("is_capstone")):
+        return True
+    if str(node.get("node_type") or profile.get("node_type") or "").lower() == "capstone":
+        return True
+    label_low = str(node.get("label") or "").lower()
+    return any(tok in label_low for tok in ("capstone", "final review", "tổng kết", "ôn tập cuối"))
+
+
+def _append_capstone_node(
+    nodes: list[dict[str, Any]],
+    *,
+    group_id: str,
+    group_name: str,
+    docs: list[dict[str, Any]],
+    vietnamese: bool,
+) -> list[dict[str, Any]]:
+    if len(nodes) < 2:
+        return nodes
+
+    existing_capstone_idx = next(
+        (idx for idx, n in enumerate(nodes) if _is_capstone_node_dict(n)),
+        None,
+    )
+    if existing_capstone_idx is not None:
+        capstone = nodes[existing_capstone_idx]
+        other_nodes = [n for idx, n in enumerate(nodes) if idx != existing_capstone_idx]
+        other_prereq_ids = {
+            str(p) for n in other_nodes for p in (n.get("prerequisites") or []) if p
+        }
+        leaf_ids = [
+            str(n["id"]) for n in other_nodes if str(n["id"]) not in other_prereq_ids
+        ] or [str(other_nodes[-1]["id"])]
+        capstone["prerequisites"] = leaf_ids
+        capstone["target_complexity"] = "Advanced"
+        profile = (
+            dict(capstone.get("socratic_profile"))
+            if isinstance(capstone.get("socratic_profile"), dict)
+            else {}
+        )
+        profile["node_type"] = "capstone"
+        profile["is_capstone"] = True
+        profile["difficulty"] = "Advanced"
+        capstone["socratic_profile"] = profile
+        reordered = [*other_nodes, capstone]
+        for seq_idx, n in enumerate(reordered, start=1):
+            n["sequence_order"] = seq_idx
+            n["short_code"] = f"{seq_idx:02d}"
+        return reordered
+
+    all_prereq_ids = {
+        str(p) for n in nodes for p in (n.get("prerequisites") or []) if p
+    }
+    leaf_ids = [
+        str(n["id"]) for n in nodes if str(n["id"]) not in all_prereq_ids
+    ]
+    if not leaf_ids:
+        leaf_ids = [str(nodes[-1]["id"])]
+
+    used_ids = {str(n["id"]) for n in nodes if n.get("id")}
+    capstone_id = build_group_scoped_id(group_id, "capstone-final-review")
+    if capstone_id in used_ids:
+        capstone_id = f"{capstone_id}-{len(nodes) + 1}"
+
+    clean_course = str(group_name or "Course").strip() or "Course"
+    if vietnamese:
+        capstone_label = f"Tổng kết & Ôn tập: {clean_course}"[:80]
+        capstone_desc = (
+            f"Hệ thống hóa toàn bộ kiến thức cốt lõi môn {clean_course}, "
+            "kết nối các chương trọng tâm và thực hành bài tổng hợp cuối khóa."
+        )
+    else:
+        capstone_label = f"Course Capstone & Final Review: {clean_course}"[:80]
+        capstone_desc = (
+            f"Synthesize core concepts across all modules of {clean_course}, "
+            "review cross-topic connections, and complete an integrative capstone challenge."
+        )
+
+    max_tier = max(
+        (
+            int((n.get("socratic_profile") or {}).get("tier") or 1)
+            for n in nodes
+            if isinstance(n.get("socratic_profile"), dict)
+        ),
+        default=3,
+    )
+    has_coding = any(
+        bool((n.get("socratic_profile") or {}).get("has_coding"))
+        for n in nodes
+        if isinstance(n.get("socratic_profile"), dict)
+    )
+    expected_task_types = ["theory", "quiz", "coding"] if has_coding else ["theory", "quiz"]
+    all_doc_indices = list(range(1, len(docs) + 1))
+    all_doc_hashes = [str(d.get("file_hash") or "") for d in docs if d.get("file_hash")]
+    topic_summary = " ".join(str(n.get("label") or "") for n in nodes[:8]).strip()
+    next_seq = len(nodes) + 1
+
+    capstone_node: dict[str, Any] = {
+        "id": capstone_id,
+        "group_id": group_id,
+        "short_code": f"{next_seq:02d}",
+        "label": capstone_label,
+        "description": capstone_desc,
+        "target_complexity": "Advanced",
+        "sequence_order": next_seq,
+        "prerequisites": leaf_ids,
+        "socratic_profile": {
+            "conceptArchetype": capstone_label,
+            "node_type": "capstone",
+            "is_capstone": True,
+            "difficulty": "Advanced",
+            "retrieval_query": f"{clean_course} {topic_summary}".strip(),
+            "tier": max_tier + 1,
+            "source_doc_indices": all_doc_indices,
+            "source_file_hashes": all_doc_hashes,
+            "has_coding": has_coding,
+            "expected_task_types": expected_task_types,
+        },
+        "grounding_status": "ungrounded",
+    }
+
+    return [*nodes, capstone_node]
+
+
 def _normalize_generated_nodes(
     raw_nodes: Any,
     group_id: str,
@@ -668,7 +940,14 @@ def _normalize_generated_nodes(
             }
         )
 
-    return postprocess_tiered_dag(normalized)
+    processed_dag = postprocess_tiered_dag(normalized)
+    return _append_capstone_node(
+        processed_dag,
+        group_id=group_id,
+        group_name=group_name,
+        docs=sorted_docs,
+        vietnamese=vietnamese,
+    )
 
 
 def _auto_pin_documents_for_generated_nodes(
@@ -970,9 +1249,13 @@ def generate_group_skeleton(
 
     all_docs = _sort_docs_naturally(all_docs)
     syllabus_docs = [d for d in all_docs if str(d.get("role") or "").lower() == "syllabus"]
-    primary_syllabus_hash = (
+    raw_syllabus_hash = (
         str(syllabus_docs[0].get("file_hash") or "") if syllabus_docs else None
     ) or None
+    versioned_syllabus_hash = (
+        f"{ROADMAP_CACHE_VERSION}:{raw_syllabus_hash}" if raw_syllabus_hash else None
+    )
+    total_valid_chunks = sum(int(d.get("chunks_count") or 0) for d in all_docs)
 
     _emit(
         {
@@ -981,29 +1264,31 @@ def generate_group_skeleton(
         }
     )
 
-    if primary_syllabus_hash:
+    if versioned_syllabus_hash and total_valid_chunks > 0:
         reusable = DatabaseService.find_reusable_group_by_hash(
-            primary_syllabus_hash,
+            versioned_syllabus_hash,
             exclude_group_id=group_id,
         )
         if reusable and reusable.get("id"):
-            DatabaseService.clone_roadmap_to_group(str(reusable["id"]), group_id)
-            DatabaseService.update_group_syllabus_metadata(
-                group_id,
-                source_syllabus_hash=primary_syllabus_hash,
-            )
-            try:
-                evaluate_group_grounding(group_id, only_ungrounded=False, emit=emit)
-            except Exception:
-                logger.warning("Grounding check skipped after exact-hash CoW for group=%s", group_id)
-            final_nodes = DatabaseService.get_roadmap_nodes_by_group(group_id)
-            _auto_pin_documents_for_generated_nodes(group_id, all_docs, final_nodes)
-            return {
-                "courseTitle": group.get("name") or "Course Roadmap",
-                "nodes": final_nodes,
-                "reused": True,
-                "reuse_mode": "exact_hash",
-            }
+            reusable_nodes = DatabaseService.get_roadmap_nodes_by_group(str(reusable["id"]))
+            if len(reusable_nodes) >= 3:
+                DatabaseService.clone_roadmap_to_group(str(reusable["id"]), group_id)
+                DatabaseService.update_group_syllabus_metadata(
+                    group_id,
+                    source_syllabus_hash=versioned_syllabus_hash,
+                )
+                try:
+                    evaluate_group_grounding(group_id, only_ungrounded=False, emit=emit)
+                except Exception:
+                    logger.warning("Grounding check skipped after exact-hash CoW for group=%s", group_id)
+                final_nodes = DatabaseService.get_roadmap_nodes_by_group(group_id)
+                _auto_pin_documents_for_generated_nodes(group_id, all_docs, final_nodes)
+                return {
+                    "courseTitle": group.get("name") or "Course Roadmap",
+                    "nodes": final_nodes,
+                    "reused": True,
+                    "reuse_mode": "exact_hash",
+                }
 
     outline_text = _build_outline_text(
         str(group.get("name") or "Course"),
@@ -1013,20 +1298,34 @@ def generate_group_skeleton(
     outline_embedding: list[float] | None = None
     try:
         outline_embedding = embed_batch([outline_text[:2500]])[0]
-        semantic_matches = DatabaseService.match_reusable_syllabus_group(
-            outline_embedding,
-            threshold=COW_SEMANTIC_THRESHOLD,
+        semantic_matches = (
+            DatabaseService.match_reusable_syllabus_group(
+                outline_embedding,
+                threshold=COW_SEMANTIC_THRESHOLD,
+            )
+            if outline_embedding and total_valid_chunks > 0
+            else []
         )
         for match in semantic_matches:
             candidate_gid = str(match.get("group_id") or match.get("id") or "")
             if not candidate_gid or candidate_gid == str(group_id):
                 continue
+            candidate_group = DatabaseService.get_group_by_id(candidate_gid) or {}
+            cand_hash = str(candidate_group.get("source_syllabus_hash") or "")
+            if not cand_hash.startswith(f"{ROADMAP_CACHE_VERSION}:"):
+                continue
+            cur_name_norm = re.sub(r"[^a-z0-9]+", " ", str(group.get("name") or "").lower()).strip()
+            cand_name_norm = re.sub(r"[^a-z0-9]+", " ", str(candidate_group.get("name") or "").lower()).strip()
+            same_hash = bool(versioned_syllabus_hash and cand_hash == versioned_syllabus_hash)
+            same_course_name = bool(cur_name_norm and cand_name_norm and cur_name_norm == cand_name_norm)
+            if not (same_hash or same_course_name):
+                continue
             existing_nodes = DatabaseService.get_roadmap_nodes_by_group(candidate_gid)
-            if existing_nodes:
+            if len(existing_nodes) >= 3:
                 DatabaseService.clone_roadmap_to_group(candidate_gid, group_id)
                 DatabaseService.update_group_syllabus_metadata(
                     group_id,
-                    source_syllabus_hash=primary_syllabus_hash,
+                    source_syllabus_hash=versioned_syllabus_hash,
                     outline_embedding=outline_embedding,
                 )
                 try:
@@ -1057,10 +1356,11 @@ def generate_group_skeleton(
     system_prompt = (
         "You are a Computer Science curriculum architect building a clean, crossing-free Skill Tree (Strict Tree).\n"
         "HARD RULES:\n"
-        "1. FULL COVERAGE & SPECIFIC LABELS: Every [DOC_i] in the numbered list MUST be mapped into at least one "
-        "node's 'source_doc_indices'. Use concrete topic labels from the actual slides (e.g. 'Biểu diễn Số nguyên & "
-        "Số chấm động', 'Mạch số', 'Kiến trúc LEGv8'). NEVER create generic duplicate nodes (e.g. both 'Kiến trúc "
-        "Máy tính' and 'Kiến trúc CPU').\n"
+        "1. DUAL-ROLE CURRICULUM DESIGN & FULL COVERAGE: Every [DOC_i] in the numbered list MUST be mapped into at least one "
+        "node's 'source_doc_indices'. When [SYLLABUS] documents are present, treat [SYLLABUS] as the PRIMARY curriculum backbone "
+        "for module structure and learning progression, and map matching [LECTURE] documents into those nodes. When ONLY [LECTURE] "
+        "documents are provided, synthesize coherent, well-grouped curriculum modules covering all slides cleanly. Use concrete topic "
+        "labels from the actual documents (NEVER create generic duplicate nodes).\n"
         "2. STRICT TREE STRUCTURE (NO CONVERGING MULTI-PARENT EDGES):\n"
         "   - Root node '01' (tier 1) MUST have prerequisites=[].\n"
         "   - EVERY other node (tier 2..4) MUST have EXACTLY 1 slug in 'prerequisites' (its single most direct, "
@@ -1114,6 +1414,7 @@ def generate_group_skeleton(
         time.perf_counter() - t_skeleton_start,
     )
 
+    used_fallback_skeleton = not (isinstance(raw_nodes, list) and len(raw_nodes) >= 3)
     normalized_nodes = _normalize_generated_nodes(
         raw_nodes,
         group_id=group_id,
@@ -1127,11 +1428,25 @@ def generate_group_skeleton(
     DatabaseService.delete_roadmap_nodes_by_group(group_id)
     DatabaseService.create_roadmap_nodes(normalized_nodes)
     _auto_pin_documents_for_generated_nodes(group_id, all_docs, normalized_nodes)
-    DatabaseService.update_group_syllabus_metadata(
-        group_id,
-        source_syllabus_hash=primary_syllabus_hash,
-        outline_embedding=outline_embedding,
-    )
+    if (
+        not used_fallback_skeleton
+        and len(normalized_nodes) >= 3
+        and total_valid_chunks > 0
+        and versioned_syllabus_hash
+    ):
+        DatabaseService.update_group_syllabus_metadata(
+            group_id,
+            source_syllabus_hash=versioned_syllabus_hash,
+            outline_embedding=outline_embedding,
+        )
+    else:
+        logger.info(
+            "Skipping CoW cache metadata save for group=%s (fallback=%s, nodes=%d, chunks=%d)",
+            group_id,
+            used_fallback_skeleton,
+            len(normalized_nodes),
+            total_valid_chunks,
+        )
 
     try:
         evaluate_group_grounding(group_id, only_ungrounded=False, emit=emit)
@@ -1139,22 +1454,209 @@ def generate_group_skeleton(
         logger.warning("Post-generation grounding check failed for group=%s", group_id)
 
     final_nodes = DatabaseService.get_roadmap_nodes_by_group(group_id)
+    background_generating = False
+    completed_nodes = 0
+    total_nodes = len(final_nodes)
+
     if final_nodes:
-        root_node = next(
-            (n for n in final_nodes if not (n.get("prerequisites") or [])),
-            final_nodes[0],
+        ordered_nodes = sorted(
+            final_nodes,
+            key=lambda n: (int(n.get("sequence_order") or 999), str(n.get("short_code") or "")),
         )
-        root_id = str(root_node["id"]) if root_node and root_node.get("id") else ""
-        if root_id:
-            bfs_order = compute_bfs_prefetch_order(final_nodes, root_id)
-            prefetch_ids = [root_id, *[nid for nid in bfs_order if nid != root_id]]
-            schedule_node_prefetch(group_id, prefetch_ids, max_nodes=None)
+        ordered_ids = [str(n["id"]) for n in ordered_nodes if n.get("id")]
+        label_by_id = {
+            str(n["id"]): str(n.get("label") or n["id"])
+            for n in ordered_nodes
+            if n.get("id")
+        }
+        total_nodes = len(ordered_ids)
+        ready_target = min(_INITIAL_READY_NODE_COUNT, total_nodes)
+        initial_ids = ordered_ids[:ready_target]
+        remaining_ids = ordered_ids[ready_target:]
+        expected_epoch = get_group_generation_epoch(group_id)
+
+        set_roadmap_generation_progress(
+            group_id,
+            stage="generating_nodes",
+            completed_nodes=0,
+            total_nodes=total_nodes,
+            current_node=label_by_id.get(initial_ids[0], "") if initial_ids else "",
+            is_ready=False,
+        )
+        if emit:
+            emit(
+                {
+                    "stage": "generating_nodes",
+                    "completed_nodes": 0,
+                    "total_nodes": total_nodes,
+                    "ready_target": ready_target,
+                    "current_node": label_by_id.get(initial_ids[0], "") if initial_ids else "",
+                    "message": f"Preparing starter lessons: 0/{ready_target} nodes ({total_nodes} total)...",
+                }
+            )
+
+        def _generate_single_node_with_retry(nid: str) -> tuple[str, bool]:
+            last_err: Exception | None = None
+            for attempt in range(_NODE_GENERATION_MAX_RETRIES + 1):
+                if get_group_generation_epoch(group_id) != expected_epoch:
+                    return nid, False
+                try:
+                    res = generate_node_tasks(
+                        group_id,
+                        nid,
+                        force=False,
+                        expected_epoch=expected_epoch,
+                        user_id=user_id,
+                    )
+                    expected_types = set(res.get("expectedTaskTypes") or ["theory", "quiz"])
+                    saved_types = {
+                        str(t.get("task_type") or "").lower()
+                        for t in (res.get("tasks") or [])
+                        if t.get("task_type")
+                    }
+                    missing = expected_types - saved_types
+                    if missing:
+                        raise RuntimeError(
+                            f"Incomplete node tasks for node={nid}, missing={sorted(missing)}"
+                        )
+                    return nid, True
+                except Exception as exc:
+                    last_err = exc
+                    if attempt < _NODE_GENERATION_MAX_RETRIES:
+                        backoff = 1.5 * (attempt + 1)
+                        logger.warning(
+                            "Node generation retry %d/%d for node=%s after error: %s",
+                            attempt + 1,
+                            _NODE_GENERATION_MAX_RETRIES,
+                            nid,
+                            exc,
+                        )
+                        time.sleep(backoff)
+            logger.error(
+                "Node generation failed after %d retries for node=%s: %s",
+                _NODE_GENERATION_MAX_RETRIES,
+                nid,
+                last_err,
+            )
+            return nid, False
+
+        with ThreadPoolExecutor(
+            max_workers=min(_NODE_GENERATION_MAX_WORKERS, max(1, len(initial_ids)))
+        ) as pool:
+            futures = {
+                pool.submit(_generate_single_node_with_retry, nid): nid
+                for nid in initial_ids
+            }
+            for future in as_completed(futures):
+                nid = futures[future]
+                try:
+                    future.result()
+                except Exception as exc:
+                    logger.warning("Unexpected error waiting for node=%s: %s", nid, exc)
+                completed_nodes += 1
+                node_label = label_by_id.get(nid, nid)
+                set_roadmap_generation_progress(
+                    group_id,
+                    stage="generating_nodes",
+                    completed_nodes=completed_nodes,
+                    total_nodes=total_nodes,
+                    current_node=node_label,
+                    is_ready=completed_nodes >= ready_target,
+                )
+                if emit:
+                    emit(
+                        {
+                            "stage": "generating_nodes",
+                            "completed_nodes": completed_nodes,
+                            "total_nodes": total_nodes,
+                            "ready_target": ready_target,
+                            "current_node": node_label,
+                            "message": f"Preparing starter lessons: {completed_nodes}/{ready_target} nodes ({total_nodes} total)...",
+                        }
+                    )
+
+        final_nodes = DatabaseService.get_roadmap_nodes_by_group(group_id)
+
+        if remaining_ids:
+            background_generating = True
+            set_roadmap_generation_progress(
+                group_id,
+                stage="background_generating",
+                completed_nodes=completed_nodes,
+                total_nodes=total_nodes,
+                current_node=label_by_id.get(remaining_ids[0], ""),
+                is_ready=True,
+            )
+
+            def _run_remaining_nodes_bg(start_completed: int) -> None:
+                done_so_far = start_completed
+                try:
+                    with ThreadPoolExecutor(
+                        max_workers=min(_NODE_GENERATION_MAX_WORKERS, max(1, len(remaining_ids)))
+                    ) as bg_pool:
+                        bg_futures = {
+                            bg_pool.submit(_generate_single_node_with_retry, nid): nid
+                            for nid in remaining_ids
+                        }
+                        for fut in as_completed(bg_futures):
+                            nid = bg_futures[fut]
+                            if get_group_generation_epoch(group_id) != expected_epoch:
+                                return
+                            try:
+                                fut.result()
+                            except Exception as exc:
+                                logger.warning("Background node generation error for node=%s: %s", nid, exc)
+                            done_so_far += 1
+                            set_roadmap_generation_progress(
+                                group_id,
+                                stage="background_generating",
+                                completed_nodes=done_so_far,
+                                total_nodes=total_nodes,
+                                current_node=label_by_id.get(nid, nid),
+                                is_ready=True,
+                            )
+                    if get_group_generation_epoch(group_id) == expected_epoch:
+                        set_roadmap_generation_progress(
+                            group_id,
+                            stage="done",
+                            completed_nodes=total_nodes,
+                            total_nodes=total_nodes,
+                            is_ready=True,
+                        )
+                except Exception as exc:
+                    logger.exception("Background roadmap node generation crashed for group=%s", group_id)
+                    set_roadmap_generation_progress(
+                        group_id,
+                        stage="done",
+                        completed_nodes=done_so_far,
+                        total_nodes=total_nodes,
+                        is_ready=True,
+                        error=str(exc),
+                    )
+
+            threading.Thread(
+                target=_run_remaining_nodes_bg,
+                args=(completed_nodes,),
+                daemon=True,
+            ).start()
+        else:
+            set_roadmap_generation_progress(
+                group_id,
+                stage="done",
+                completed_nodes=total_nodes,
+                total_nodes=total_nodes,
+                is_ready=True,
+            )
 
     return {
         "courseTitle": group.get("name") or "Course Roadmap",
         "nodes": final_nodes,
         "reused": False,
         "reuse_mode": "generated",
+        "ready": True,
+        "completedNodes": completed_nodes,
+        "totalNodes": total_nodes,
+        "backgroundGenerating": background_generating,
     }
 
 
@@ -1562,6 +2064,8 @@ def generate_node_tasks(
     expected_epoch: int | None = None,
     user_id: str | None = None,
     preserve_completed: bool = False,
+    only_task_type: str | None = None,
+    avoid_previous: bool = False,
 ) -> dict[str, Any]:
     with _get_node_lock(node_id):
         return _generate_node_tasks_locked(
@@ -1572,7 +2076,52 @@ def generate_node_tasks(
             expected_epoch=expected_epoch,
             user_id=user_id,
             preserve_completed=preserve_completed,
+            only_task_type=only_task_type,
+            avoid_previous=avoid_previous,
         )
+
+
+def regenerate_single_node_task(
+    node_id: str,
+    task_type: str,
+    user_id: str,
+) -> dict[str, Any]:
+    normalized_type = str(task_type or "").strip().lower()
+    if normalized_type not in ("quiz", "coding"):
+        raise ValueError("task_type must be 'quiz' or 'coding'.")
+
+    node = DatabaseService.get_roadmap_node_by_id(node_id)
+    if not node:
+        raise ValueError("Roadmap node not found.")
+
+    group_id = str(node.get("group_id") or "")
+    if not group_id:
+        raise ValueError("This roadmap node is not linked to a course group.")
+
+    result = generate_node_tasks(
+        group_id=group_id,
+        node_id=node_id,
+        force=True,
+        user_id=user_id,
+        preserve_completed=True,
+        only_task_type=normalized_type,
+        avoid_previous=True,
+    )
+    tasks = result.get("tasks") or []
+    regenerated_task = next(
+        (t for t in tasks if str(t.get("task_type") or "").lower() == normalized_type),
+        None,
+    )
+    if not regenerated_task:
+        raise RuntimeError(f"Failed to regenerate {normalized_type} task for node={node_id}.")
+
+    return {
+        "nodeId": node_id,
+        "taskType": normalized_type,
+        "task": regenerated_task,
+        "isPracticeMode": bool(result.get("isPracticeMode")),
+        "isCapstone": _is_capstone_node_dict(node),
+    }
 
 
 def _generate_node_tasks_locked(
@@ -1583,6 +2132,8 @@ def _generate_node_tasks_locked(
     expected_epoch: int | None = None,
     user_id: str | None = None,
     preserve_completed: bool = False,
+    only_task_type: str | None = None,
+    avoid_previous: bool = False,
 ) -> dict[str, Any]:
     def _emit(event: dict[str, Any]) -> None:
         if emit:
@@ -1604,7 +2155,7 @@ def _generate_node_tasks_locked(
     existing_types = set(existing_by_type.keys())
 
     completed_task_ids: set[str] = set()
-    if preserve_completed and user_id:
+    if (preserve_completed or only_task_type) and user_id:
         try:
             user_prog = DatabaseService.get_user_progress(user_id)
             raw_completed = (user_prog or {}).get("completed_tasks")
@@ -1613,7 +2164,16 @@ def _generate_node_tasks_locked(
         except Exception:
             completed_task_ids = set()
 
+    target_only = str(only_task_type or "").strip().lower() or None
+    is_practice_mode = False
+    if target_only:
+        existing_target = existing_by_type.get(target_only) or {}
+        existing_target_id = str(existing_target.get("id") or "")
+        is_practice_mode = bool(existing_target_id and existing_target_id in completed_task_ids)
+
     def _should_generate_type(task_type: str) -> bool:
+        if target_only:
+            return task_type == target_only
         if task_type not in existing_types:
             return True
         if not force:
@@ -1623,10 +2183,46 @@ def _generate_node_tasks_locked(
         if preserve_completed and existing_tid and existing_tid in completed_task_ids:
             return False
         return True
+
+    previous_quiz_avoidance = ""
+    previous_coding_avoidance = ""
+    if avoid_previous:
+        prev_quiz = existing_by_type.get("quiz") or {}
+        prev_quiz_content = prev_quiz.get("content") if isinstance(prev_quiz.get("content"), dict) else {}
+        prev_qs = prev_quiz_content.get("questions") if isinstance(prev_quiz_content.get("questions"), list) else []
+        prev_stems = [
+            re.sub(r"\s+", " ", str(q.get("question") or "")).strip()[:160]
+            for q in prev_qs
+            if isinstance(q, dict) and str(q.get("question") or "").strip()
+        ]
+        if prev_stems:
+            stems_list = "\n".join(f"- {s}" for s in prev_stems[:15])
+            previous_quiz_avoidance = (
+                "ANTI-DUPLICATION REQUIREMENT (NEW PRACTICE QUIZ): The student has ALREADY seen the previous quiz questions below. "
+                "You MUST generate completely fresh questions with DIFFERENT scenarios, code snippets, edge cases, and angles. "
+                "NEVER repeat or trivially paraphrase any question below:\n"
+                f"{stems_list}\n\n"
+            )
+
+        prev_coding = existing_by_type.get("coding") or {}
+        prev_coding_content = prev_coding.get("content") if isinstance(prev_coding.get("content"), dict) else {}
+        prev_title = str(prev_coding.get("title") or "").strip()
+        prev_stmt = re.sub(r"\s+", " ", str(prev_coding_content.get("problemStatement") or "")).strip()[:500]
+        if prev_title or prev_stmt:
+            previous_coding_avoidance = (
+                "ANTI-DUPLICATION REQUIREMENT (NEW PRACTICE PROBLEM): The student has ALREADY seen the previous coding problem below. "
+                "Design a COMPLETELY NEW problem with a different scenario, different input/output structure, different function/class design, "
+                "and fresh test cases while still testing this module's core concepts. NEVER repeat or trivially rename the old problem:\n"
+                f"- Previous Title: {prev_title}\n"
+                f"- Previous Problem Summary: {prev_stmt}\n\n"
+            )
+
     initial_has_coding, initial_expected_types = resolve_node_expected_task_types(
         node, existing_tasks=existing
     )
-    if not force and set(initial_expected_types).issubset(existing_types):
+    if target_only == "coding":
+        initial_has_coding = True
+    if not force and not target_only and set(initial_expected_types).issubset(existing_types):
         return {
             "nodeId": node_id,
             "source": "database",
@@ -1645,30 +2241,125 @@ def _generate_node_tasks_locked(
     )
 
     docs = DatabaseService.get_documents_by_group(group_id)
+    group_row = DatabaseService.get_group_by_id(group_id) or {}
+    course_name = str(group_row.get("name") or "Course").strip()
+    valid_group_hashes = {
+        str(d.get("file_hash")) for d in docs if d.get("file_hash")
+    }
+    lecture_hashes = {
+        str(d.get("file_hash"))
+        for d in docs
+        if d.get("file_hash") and str(d.get("role") or "").lower() != "syllabus"
+    }
+    syllabus_hashes_set = {
+        str(d.get("file_hash"))
+        for d in docs
+        if d.get("file_hash") and str(d.get("role") or "").lower() == "syllabus"
+    }
     hash_to_name = {
-        str(d.get("file_hash")): str(d.get("name") or "Lecture.pdf")
+        str(d.get("file_hash")): str(d.get("name") or "Document.pdf")
         for d in docs
         if d.get("file_hash")
     }
 
+    label = str(node.get("label") or node_id)
+    description = str(node.get("description") or "")
     profile = node.get("socratic_profile") if isinstance(node.get("socratic_profile"), dict) else {}
+    is_capstone = _is_capstone_node_dict(node)
+    prior_module_labels: list[str] = []
+    if is_capstone:
+        try:
+            all_group_nodes_for_cap = DatabaseService.get_roadmap_nodes_by_group(group_id) or []
+            prior_sorted = sorted(
+                (n for n in all_group_nodes_for_cap if str(n.get("id") or "") != str(node_id)),
+                key=lambda n: int(n.get("sequence_order") or 999),
+            )
+            prior_module_labels = [
+                f"{n.get('short_code') or idx:02d}. {str(n.get('label') or '').strip()}"
+                if isinstance(n.get("short_code"), int)
+                else f"{str(n.get('short_code') or f'{idx:02d}')}. {str(n.get('label') or '').strip()}"
+                for idx, n in enumerate(prior_sorted, start=1)
+                if str(n.get("label") or "").strip()
+            ]
+        except Exception:
+            prior_module_labels = []
+    prior_modules_block = (
+        "\n".join(f"- {title}" for title in prior_module_labels)
+        if prior_module_labels
+        else ""
+    )
     query = str(
         profile.get("retrieval_query")
-        or f"{node.get('label', '')} {node.get('description', '')}"
+        or f"{course_name} {label} {description}"
     ).strip()
 
     matched_chunks: list[dict[str, Any]] = []
+    used_syllabus_fallback = False
+    context_mode = "ungrounded"
     try:
         query_vec = embed_batch([query])[0]
-        matched_chunks = DatabaseService.match_group_chunks(
-            group_id=group_id,
-            query_embedding=query_vec,
-            threshold=GROUNDING_THRESHOLD,
-            match_count=8,
-            node_id=node_id,
-        )
+        if query_vec:
+            raw_matched = DatabaseService.match_group_chunks(
+                group_id=group_id,
+                query_embedding=query_vec,
+                threshold=GROUNDING_THRESHOLD,
+                match_count=12,
+                node_id=node_id,
+            )
+            group_scoped = [
+                c
+                for c in (raw_matched or [])
+                if not valid_group_hashes or str(c.get("file_hash") or "") in valid_group_hashes
+            ]
+            lecture_matches = [
+                c for c in group_scoped if str(c.get("file_hash") or "") in lecture_hashes
+            ]
+            syllabus_matches = [
+                c for c in group_scoped if str(c.get("file_hash") or "") in syllabus_hashes_set
+            ]
+            if lecture_matches:
+                matched_chunks = lecture_matches[:8]
+                if len(matched_chunks) < 3 and syllabus_matches:
+                    matched_chunks.extend(syllabus_matches[: max(0, 6 - len(matched_chunks))])
+                context_mode = "lecture_grounded"
+            elif syllabus_matches:
+                matched_chunks = syllabus_matches[:8]
+                used_syllabus_fallback = True
+                context_mode = "syllabus_only"
+            elif group_scoped:
+                matched_chunks = group_scoped[:8]
+                context_mode = "lecture_grounded"
     except Exception:
-        logger.warning("RAG retrieval failed for node=%s, continuing ungrounded", node_id)
+        logger.warning("RAG retrieval failed for node=%s, checking syllabus fallback", node_id)
+
+    if not matched_chunks and valid_group_hashes:
+        fallback_hashes = list(syllabus_hashes_set) or list(valid_group_hashes)
+        is_syllabus_source = bool(syllabus_hashes_set)
+        try:
+            fallback_rows = DatabaseService.get_chunks_by_file_hashes(
+                fallback_hashes, limit=20
+            )
+            if fallback_rows:
+                query_tokens = {
+                    tok
+                    for tok in re.findall(r"[a-zA-Z0-9\u00C0-\u024F\u1E00-\u1EFF]{3,}", f"{label} {description}".lower())
+                }
+                scored_rows = sorted(
+                    fallback_rows,
+                    key=lambda row: (
+                        -sum(
+                            1
+                            for tok in query_tokens
+                            if tok in str(row.get("content") or "").lower()
+                        ),
+                        int(row.get("chunk_index") or 0),
+                    ),
+                )
+                matched_chunks = scored_rows[:6]
+                used_syllabus_fallback = is_syllabus_source
+                context_mode = "syllabus_only" if is_syllabus_source else "lecture_grounded"
+        except Exception:
+            logger.warning("Syllabus chunk fallback failed for node=%s", node_id)
 
     matched_slides = len(
         {str(c.get("file_hash") or "") for c in matched_chunks if c.get("file_hash")}
@@ -1676,11 +2367,15 @@ def _generate_node_tasks_locked(
     _emit(
         {
             "stage": "retrieving",
-            "message": "Searching relevant slide chunks (RAG)...",
+            "message": "Searching relevant course documents (RAG)...",
             "detail": (
-                f"Matched {len(matched_chunks)} chunks from {matched_slides} slide{'s' if matched_slides != 1 else ''}"
-                if matched_chunks
-                else "No matching slides found — using CS fundamentals"
+                f"Using {len(matched_chunks)} syllabus excerpts for {course_name}"
+                if used_syllabus_fallback and matched_chunks
+                else (
+                    f"Matched {len(matched_chunks)} chunks from {matched_slides} slide{'s' if matched_slides != 1 else ''}"
+                    if matched_chunks
+                    else f"No matching slides found — grounding on {course_name} syllabus topic"
+                )
             ),
             "chunks": len(matched_chunks),
             "slides": matched_slides,
@@ -1690,34 +2385,42 @@ def _generate_node_tasks_locked(
     is_grounded = len(matched_chunks) > 0
     grounding_status = "grounded" if is_grounded else "ungrounded"
 
-    label = str(node.get("label") or node_id)
-    description = str(node.get("description") or "")
     raw_chunks_sample = "\n".join(str(chunk.get("content") or "") for chunk in matched_chunks[:8])
-    source_language = detect_source_language(raw_chunks_sample or f"{label} {description}")
+    source_language = detect_source_language(raw_chunks_sample or f"{course_name} {label} {description}")
     page_label = "Trang" if source_language == "Vietnamese" else "Page"
     content_lang_policy = build_content_language_policy(source_language)
 
     context_blocks: list[str] = []
     citations: list[str] = []
     for chunk in matched_chunks[:8]:
-        fname = hash_to_name.get(str(chunk.get("file_hash") or ""), "Lecture.pdf")
+        fname = hash_to_name.get(str(chunk.get("file_hash") or ""), "Document.pdf")
         page = chunk.get("page_number") or 1
         cite = f"[{fname} - {page_label} {page}]"
         if cite not in citations:
             citations.append(cite)
         context_blocks.append(f"{cite}\n{str(chunk.get('content') or '')}")
 
-    rag_context = (
-        "\n\n".join(context_blocks)[:3200]
-        if context_blocks
-        else "UNGROUNDED: No matching lecture slides found. Use standard CS knowledge and clearly note Ungrounded."
-    )
+    if context_blocks and used_syllabus_fallback:
+        rag_context = (
+            f"SYLLABUS CONTEXT FOR COURSE '{course_name}' (No lecture slides uploaded yet; "
+            f"stay 100% faithful to this course and module topic '{label}', NEVER drift to another subject):\n\n"
+            + "\n\n".join(context_blocks)
+        )[:3400]
+    elif context_blocks:
+        rag_context = "\n\n".join(context_blocks)[:3400]
+    else:
+        rag_context = (
+            f"UNGROUNDED: No matching slides found. Strictly focus ONLY on course '{course_name}' "
+            f"and module '{label}: {description}'. NEVER substitute topics from another course."
+        )
 
     include_coding, expected_task_types = resolve_node_expected_task_types(
         node, rag_context=rag_context, existing_tasks=existing
     )
+    if target_only == "coding":
+        include_coding = True
 
-    if not force and set(expected_task_types).issubset(existing_types):
+    if not force and not target_only and set(expected_task_types).issubset(existing_types):
         return {
             "nodeId": node_id,
             "source": "database",
@@ -1736,6 +2439,72 @@ def _generate_node_tasks_locked(
         }
     )
 
+    if context_mode == "lecture_grounded":
+        grounding_policy_theory = (
+            "GROUNDING MODE (LECTURE_GROUNDED): Anchor definitions, terminology, formulas, and examples directly in the retrieved "
+            f"lecture slide excerpts and cite them inline as [File - {page_label} X]. Synthesize the slide material into coherent, "
+            "flowing pedagogical explanations — NEVER copy fragmented bullet points verbatim from slides.\n"
+        )
+        grounding_policy_quiz = (
+            "GROUNDING MODE (LECTURE_GROUNDED): Base questions directly on concepts, mechanisms, and edge cases covered in the "
+            "retrieved lecture slides and Theory lesson. Avoid generic trivia outside the course scope.\n"
+        )
+        grounding_policy_coding = (
+            "- GROUNDING MODE (LECTURE_GROUNDED): Align problem terminology, constraints, and data representations with the retrieved "
+            "lecture slides for this module.\n"
+        )
+    elif context_mode == "syllabus_only":
+        grounding_policy_theory = (
+            f"GROUNDING MODE (SYLLABUS_ONLY): Treat the retrieved syllabus topics and learning outcomes as the strict curriculum frame "
+            f"for Course '{course_name}' and Module '{label}'. Proactively elaborate with deep, academically rigorous explanations, "
+            "clear intuition, and concrete examples tailored to this course — NEVER drift to another subject.\n"
+        )
+        grounding_policy_quiz = (
+            f"GROUNDING MODE (SYLLABUS_ONLY): Test the learning outcomes and core concepts defined for '{label}' in the '{course_name}' "
+            "syllabus with thoughtful conceptual and applied questions — NEVER drift to another subject.\n"
+        )
+        grounding_policy_coding = (
+            f"- GROUNDING MODE (SYLLABUS_ONLY): Use the '{course_name}' syllabus scope for '{label}' as the exact target; craft a complete, "
+            "academically solid C++17 exercise with clear examples matching this module's learning outcomes.\n"
+        )
+    else:
+        grounding_policy_theory = (
+            f"GROUNDING MODE (UNGROUNDED): No matching document chunks were retrieved. Strictly focus ONLY on Course '{course_name}' "
+            f"and Module '{label}' using standard CS academic fundamentals — NEVER substitute topics from another course.\n"
+        )
+        grounding_policy_quiz = (
+            f"GROUNDING MODE (UNGROUNDED): Strictly focus all questions on Course '{course_name}' and Module '{label}' using standard "
+            "CS fundamentals — NEVER substitute topics from another course.\n"
+        )
+        grounding_policy_coding = (
+            f"- GROUNDING MODE (UNGROUNDED): Strictly align the coding task with Course '{course_name}' and Module '{label}'.\n"
+        )
+
+    if is_capstone:
+        capstone_theory_rule = (
+            "CAPSTONE / FINAL REVIEW MODE: This is the culminating final review node for the entire course. "
+            "Synthesize the big picture across ALL prior modules listed below, explain how key chapters connect and build on each other, "
+            "highlight common exam pitfalls/trade-offs, and conclude with a concise structured Final Exam / Mastery Review Checklist.\n"
+        )
+        capstone_quiz_rule = (
+            "CAPSTONE / FINAL REVIEW MODE: Create an integrative final-review quiz that mixes questions across MULTIPLE prior modules "
+            "(testing cross-chapter connections, trade-offs, and end-to-end reasoning rather than isolated single-chapter trivia).\n"
+        )
+        capstone_coding_rule = (
+            "- CAPSTONE / MINI-PROJECT MODE: Design a cohesive integrative C++17 mini-project / capstone coding challenge that combines "
+            "multiple core concepts from the prior modules of this course into one clean, testable program.\n"
+        )
+        capstone_modules_context = (
+            f"All Prior Course Modules Covered Before This Capstone:\n{prior_modules_block}\n\n"
+            if prior_modules_block
+            else ""
+        )
+    else:
+        capstone_theory_rule = ""
+        capstone_quiz_rule = ""
+        capstone_coding_rule = ""
+        capstone_modules_context = ""
+
     def _is_stale() -> bool:
         if expected_epoch is None:
             return False
@@ -1752,6 +2521,8 @@ def _generate_node_tasks_locked(
             if _should_generate_type("theory"):
                 theory_sys = (
                     "You are an expert Computer Science tutor writing a clear, concise Theory lesson.\n"
+                    f"{grounding_policy_theory}"
+                    f"{capstone_theory_rule}"
                     "Return ONLY valid JSON with keys:\n"
                     "- 'title': string\n"
                     f"- 'markdownContent': string (valid structured Markdown using standard JSON newlines '\\n' — NEVER double-escape newlines as '\\\\n'; include citations like [File - {page_label} X] when provided; DO NOT repeat a 'Key Takeaways' section at the end of 'markdownContent' because 'keyTakeaways' is displayed in a separate card)\n"
@@ -1761,10 +2532,13 @@ def _generate_node_tasks_locked(
                     "When writing LaTeX math inside JSON strings, ALWAYS escape backslashes as '\\\\' (e.g. '\\\\frac', '\\\\nabla')."
                 )
                 theory_user = (
+                    f"Course: {course_name}\n"
                     f"Module: {label}\nDescription: {description}\n"
                     f"Required Output Language: {source_language}\n"
-                    f"Grounding Status: {grounding_status}\n\n"
+                    f"Grounding Status: {grounding_status} ({context_mode})\n\n"
+                    f"{capstone_modules_context}"
                     f"Reference Context:\n{rag_context}\n\n"
+                    f"Strictly align the Theory lesson with Course '{course_name}' and Module '{label}'. "
                     f"Return ONLY the valid JSON object for the Theory lesson in {source_language}."
                 )
                 t_theory_start = time.perf_counter()
@@ -1842,38 +2616,150 @@ def _generate_node_tasks_locked(
             if _should_generate_type("quiz"):
                 if _is_stale():
                     return
-                q_count = "3 to 4" if include_coding else "5 to 6"
-                quiz_sys = (
-                    "You are an expert Computer Science tutor creating a self-contained multiple-choice Quiz.\n"
-                    f"Generate {q_count} rich questions grounded on the Theory lesson and slides. "
-                    "Avoid Yes/No filler questions and avoid synonymous distractors.\n"
-                    "Return ONLY valid JSON with keys:\n"
-                    "- 'title': string\n"
-                    "- 'questions': list of objects with 'question' (str), "
-                    "'options': [{'id':'A'..'D','text':str,'isCorrect':bool}], 'explanation': str\n"
-                    f"{content_lang_policy}\n"
-                    "MANDATORY MATH FORMATTING: Wrap EVERY mathematical formula, symbol, or LaTeX expression in questions, options, and explanations inside $ ... $ (inline) or $$ ... $$ (block) — NEVER output bare LaTeX without $ delimiters.\n"
-                    "When writing LaTeX math inside JSON strings, ALWAYS escape backslashes as '\\\\'."
-                )
-                quiz_user = (
-                    f"Module: {label}\nDescription: {description}\n"
-                    f"Required Output Language: {source_language}\n\n"
-                    f"Theory Summary:\n{theory_md[:2400]}\n\n"
-                    f"Reference Context:\n{rag_context[:1600]}\n\n"
-                    f"Return ONLY the valid JSON object for the Quiz, written 100% in {source_language}."
-                )
                 t_quiz_start = time.perf_counter()
-                quiz_raw = await acall_llm_json(
-                    quiz_sys,
-                    quiz_user,
-                    temperature=0.25,
-                    route="fast",
-                    disable_thinking=True,
-                    max_tokens=2048,
-                )
+
+                def _build_quiz_sys(count_instruction: str, extra_focus: str = "") -> str:
+                    return (
+                        "You are an expert Computer Science tutor creating a self-contained multiple-choice Quiz.\n"
+                        f"{grounding_policy_quiz}"
+                        f"{capstone_quiz_rule}"
+                        f"{extra_focus}"
+                        f"Generate {count_instruction} rich questions grounded on the Theory lesson and slides, "
+                        "balanced across recall, conceptual understanding, and practical application / code tracing. "
+                        "Avoid Yes/No filler questions and avoid synonymous distractors. "
+                        "Keep each 'explanation' concise (1-2 sentences) so the JSON stays compact.\n"
+                        "Return ONLY valid JSON with keys:\n"
+                        "- 'title': string\n"
+                        "- 'questions': list of objects with 'question' (str), "
+                        "'options': [{'id':'A'..'D','text':str,'isCorrect':bool}], 'explanation': str (1-2 concise sentences)\n"
+                        f"{content_lang_policy}\n"
+                        "MANDATORY MATH FORMATTING: Wrap EVERY mathematical formula, symbol, or LaTeX expression in questions, options, and explanations inside $ ... $ (inline) or $$ ... $$ (block) — NEVER output bare LaTeX without $ delimiters.\n"
+                        "When writing LaTeX math inside JSON strings, ALWAYS escape backslashes as '\\\\'."
+                    )
+
+                if is_capstone:
+                    mid = max(1, (len(prior_module_labels) + 1) // 2)
+                    first_half = prior_module_labels[:mid]
+                    second_half = prior_module_labels[mid:] or prior_module_labels
+                    first_half_block = "\n".join(f"- {m}" for m in first_half)
+                    second_half_block = "\n".join(f"- {m}" for m in second_half)
+
+                    batch1_sys = _build_quiz_sys(
+                        "exactly 8",
+                        "CAPSTONE BATCH 1 (8 QUESTIONS): Focus on synthesizing foundational and early-to-mid course chapters.\n",
+                    )
+                    batch1_user = (
+                        f"Course: {course_name}\n"
+                        f"Module: {label}\nDescription: {description}\n"
+                        f"Required Output Language: {source_language}\n"
+                        f"Grounding Status: {grounding_status} ({context_mode})\n\n"
+                        f"{previous_quiz_avoidance}"
+                        f"Target Chapters for Batch 1 (First Half of Course):\n{first_half_block or prior_modules_block}\n\n"
+                        f"Theory Summary:\n{theory_md[:2400]}\n\n"
+                        f"Reference Context:\n{rag_context[:1600]}\n\n"
+                        f"Generate exactly 8 distinct multiple-choice questions for Batch 1 strictly aligned with Course '{course_name}'. "
+                        f"Return ONLY the valid JSON object in {source_language}."
+                    )
+
+                    batch2_sys = _build_quiz_sys(
+                        "exactly 7",
+                        "CAPSTONE BATCH 2 (7 QUESTIONS): Focus on synthesizing later/advanced course chapters AND cross-chapter integrative questions connecting earlier and later topics.\n",
+                    )
+                    batch2_user = (
+                        f"Course: {course_name}\n"
+                        f"Module: {label}\nDescription: {description}\n"
+                        f"Required Output Language: {source_language}\n"
+                        f"Grounding Status: {grounding_status} ({context_mode})\n\n"
+                        f"{previous_quiz_avoidance}"
+                        f"Target Chapters for Batch 2 (Second Half & Cross-Chapter Integration):\n{second_half_block or prior_modules_block}\n\n"
+                        f"Earlier Chapters for Cross-Topic Connections:\n{first_half_block}\n\n"
+                        f"Theory Summary:\n{theory_md[:2400]}\n\n"
+                        f"Reference Context:\n{rag_context[:1600]}\n\n"
+                        f"Generate exactly 7 distinct multiple-choice questions for Batch 2 strictly aligned with Course '{course_name}'. "
+                        f"Return ONLY the valid JSON object in {source_language}."
+                    )
+
+                    batch_results = await asyncio.gather(
+                        acall_llm_json(
+                            batch1_sys,
+                            batch1_user,
+                            temperature=0.25,
+                            route="fast",
+                            disable_thinking=True,
+                            max_tokens=3500,
+                        ),
+                        acall_llm_json(
+                            batch2_sys,
+                            batch2_user,
+                            temperature=0.25,
+                            route="fast",
+                            disable_thinking=True,
+                            max_tokens=3500,
+                        ),
+                        return_exceptions=True,
+                    )
+
+                    merged_questions: list[dict[str, Any]] = []
+                    resolved_title = f"{label}: Final Comprehensive Quiz"
+                    first_err: Exception | None = None
+                    for b_idx, b_res in enumerate(batch_results, start=1):
+                        if isinstance(b_res, Exception):
+                            if first_err is None:
+                                first_err = b_res
+                            logger.warning(
+                                "Capstone quiz batch %d failed for node=%s: %s",
+                                b_idx,
+                                node_id,
+                                b_res,
+                            )
+                            continue
+                        if isinstance(b_res, dict):
+                            if b_idx == 1 and b_res.get("title"):
+                                resolved_title = str(b_res.get("title"))
+                            elif not resolved_title and b_res.get("title"):
+                                resolved_title = str(b_res.get("title"))
+                            raw_qs = b_res.get("questions")
+                            if isinstance(raw_qs, list):
+                                merged_questions.extend(
+                                    q for q in raw_qs if isinstance(q, dict)
+                                )
+
+                    if not merged_questions:
+                        raise first_err or RuntimeError(
+                            f"Both capstone quiz batches failed for node={node_id}"
+                        )
+
+                    quiz_raw: dict[str, Any] = {
+                        "title": resolved_title,
+                        "questions": merged_questions[:15],
+                    }
+                else:
+                    quiz_sys = _build_quiz_sys("exactly 6")
+                    quiz_user = (
+                        f"Course: {course_name}\n"
+                        f"Module: {label}\nDescription: {description}\n"
+                        f"Required Output Language: {source_language}\n"
+                        f"Grounding Status: {grounding_status} ({context_mode})\n\n"
+                        f"{previous_quiz_avoidance}"
+                        f"Theory Summary:\n{theory_md[:2400]}\n\n"
+                        f"Reference Context:\n{rag_context[:1600]}\n\n"
+                        f"Generate exactly 6 questions strictly aligned with Course '{course_name}' and Module '{label}'. "
+                        f"Return ONLY the valid JSON object for the Quiz, written 100% in {source_language}."
+                    )
+                    quiz_raw = await acall_llm_json(
+                        quiz_sys,
+                        quiz_user,
+                        temperature=0.25,
+                        route="fast",
+                        disable_thinking=True,
+                        max_tokens=3072,
+                    )
+
                 logger.info(
-                    "[perf] quiz node=%s elapsed=%.2fs",
+                    "[perf] quiz node=%s capstone=%s count=%d elapsed=%.2fs",
                     node_id,
+                    is_capstone,
+                    len(quiz_raw.get("questions") or []) if isinstance(quiz_raw, dict) else 0,
                     time.perf_counter() - t_quiz_start,
                 )
                 if _is_stale():
@@ -1941,28 +2827,66 @@ def _generate_node_tasks_locked(
             prereq_str = ", ".join(prereq_labels) if prereq_labels else "None (Foundational module)"
             future_str = ", ".join(future_topics[:10]) if future_topics else "None"
 
-            coding_sys = (
-                "You are an expert Computer Science tutor designing a practical C++17 coding challenge.\n"
-                "HARD RULES for problem design & curriculum scope:\n"
-                "- FORBID trivial definition-lookup, string-classification via if/else (e.g. mapping 'Direct' -> 'Direct'), "
-                "or echo-input problems.\n"
-                "- STRICT CURRICULUM SCOPE: ONLY use concepts, data structures, and algorithms taught in THIS module and its prerequisites. "
-                "NEVER require algorithms or data structures from later/future modules that the student has NOT learned yet.\n"
-                "- DIFFICULTY ALIGNMENT: Match the module's difficulty level strictly. "
+            topic_haystack = f"{course_name} {label} {description}".lower()
+            is_dsa_topic = any(
+                kw in topic_haystack
+                for kw in (
+                    "dsa",
+                    "data structure",
+                    "algorithm",
+                    "big-o",
+                    "complexity",
+                    "recursion",
+                    "linked list",
+                    "sorting",
+                    "binary tree",
+                    "bst",
+                    "avl",
+                    "heap",
+                    "graph",
+                    "dynamic programming",
+                    "hash table",
+                    "stack",
+                    "queue",
+                    "cấu trúc dữ liệu",
+                    "giải thuật",
+                    "đệ quy",
+                )
+            )
+            dsa_specific_rules = (
+                "- DIFFICULTY ALIGNMENT (Algorithms/DSA): Match the module's difficulty level strictly. "
                 "For Beginner or Big-O / Algorithm Efficiency / Complexity Analysis modules, STRICTLY FORBID advanced algorithms such as "
                 "Merge Sort, Quick Sort, Counting Inversions, Dynamic Programming, Segment Trees, Fenwick Trees, Graph Traversal (BFS/DFS/Dijkstra), or Divide-and-Conquer. "
                 "Instead, design a clean Beginner-level problem appropriate to Big-O/Efficiency (e.g., optimizing an O(N^2) check to O(N) linear scan, prefix sum, frequency counting, finding max/min/range, or counting elementary operations).\n"
-                "- REQUIRE a real algorithmic or data-structure implementation matching the module topic and difficulty.\n"
-                "HARD RULES for starterCode & library constraints:\n"
-                "- Choose a pedagogically appropriate C++ library 'constraints' object for this node "
+                "- LIBRARY CONSTRAINTS (Algorithms/DSA): Choose a pedagogically appropriate C++ library 'constraints' object for this node "
                 "(e.g., for Recursion, Linked List, Basic Sorting, or Pointer/Array fundamentals, forbid <vector>, <algorithm>, <list>, <bits/stdc++.h> and keywords like 'std::sort', 'vector<'; for Graph/DP/STL nodes, allow the relevant STL headers).\n"
+                if is_dsa_topic
+                else (
+                    f"- SUBJECT ALIGNMENT ({course_name}): Design a practical C++17 coding challenge that directly tests the concepts of '{label}' in '{course_name}' "
+                    "(e.g., classes, constructors, encapsulation, inheritance, polymorphism, operator overloading, or templates for OOP; never drift into unrelated DSA/sorting problems).\n"
+                    "- LIBRARY CONSTRAINTS: Provide a clean 'constraints' object allowing the standard C++ headers needed for this module (such as '<iostream>', '<string>', '<vector>') and only forbid headers/keywords if pedagogically required by this specific topic.\n"
+                )
+            )
+
+            coding_sys = (
+                f"You are an expert Computer Science tutor for the course '{course_name}' designing a practical C++17 coding challenge.\n"
+                "HARD RULES for problem design & curriculum scope:\n"
+                f"{grounding_policy_coding}"
+                f"{capstone_coding_rule}"
+                "- FORBID trivial definition-lookup, string-classification via if/else (e.g. mapping 'Direct' -> 'Direct'), "
+                "or echo-input problems.\n"
+                "- STRICT CURRICULUM SCOPE: ONLY use concepts taught in THIS course/module and its prerequisites. "
+                "NEVER require concepts or algorithms from later/future modules or from unrelated courses.\n"
+                f"{dsa_specific_rules}"
+                "- REQUIRE a real hands-on C++17 implementation matching the course, module topic, and difficulty.\n"
+                "HARD RULES for starterCode & library constraints:\n"
                 "- BOTH 'starterCode' AND 'referenceSolution' MUST STRICTLY OBEY your generated 'constraints' (NEVER #include a forbidden header or use a forbidden keyword in starterCode or referenceSolution).\n"
                 "- Include all required #include headers (all within allowed_headers when allowed_headers is non-empty).\n"
                 "- NEVER use VLAs (int arr[n]); use fixed-size arrays (e.g. int arr[1005]) when <vector> is forbidden, or std::vector when <vector> is allowed.\n"
                 "- Use std::getline when inputs contain spaces.\n"
-                "- Put the target function signature(s) with an EMPTY body containing ONLY '// TODO: Your code here' "
+                "- Put the target function/class signature(s) with an EMPTY body containing ONLY '// TODO: Your code here' "
                 "and 1 default return statement if non-void (e.g. 'return 0;', 'return false;', 'return \"\";', 'return {};').\n"
-                "- Put only stdin/stdout I/O and the function call inside main().\n"
+                "- Put only stdin/stdout I/O and the function/class usage inside main().\n"
                 "- ABSOLUTELY NO solution logic inside starterCode (NO business-logic if/else, NO solution loops, NO recursive solution calls, NO std::transform).\n"
                 "- Put the full working solution ONLY in the separate 'referenceSolution' key, NEVER in 'starterCode'.\n"
                 "Return ONLY valid JSON with keys: 'title', 'language' ('C++'), 'problemStatement', "
@@ -1973,17 +2897,20 @@ def _generate_node_tasks_locked(
                 "When writing LaTeX math inside JSON strings, ALWAYS escape backslashes as '\\\\'."
             )
             coding_user = (
+                f"Course: {course_name}\n"
                 f"Module: {label}\nDescription: {description}\n"
                 f"Required Output Language: {source_language}\n"
                 f"Difficulty Level: {difficulty_level}\n"
                 f"Target Complexity: {target_complexity or 'N/A'}\n"
                 f"Prerequisites Already Learned: {prereq_str}\n"
                 f"Future Topics NOT YET LEARNED (DO NOT USE THESE): {future_str}\n"
-                f"Grounding Status: {grounding_status}\n\n"
+                f"Grounding Status: {grounding_status} ({context_mode})\n\n"
+                f"{previous_coding_avoidance}"
+                f"{capstone_modules_context}"
                 f"Reference Context:\n{rag_context}\n\n"
-                "Design a C++17 problem strictly within this module's difficulty level and curriculum scope "
-                "(never using algorithms from Future Topics, and never a string-echo or concept-label classifier) "
-                "with an empty '// TODO: Your code here' function body in starterCode.\n"
+                f"Design a C++17 problem strictly aligned with Course '{course_name}' and Module '{label}' "
+                "(never using topics from Future Topics or unrelated courses, and never a string-echo or concept-label classifier) "
+                "with an empty '// TODO: Your code here' body in starterCode.\n"
                 f"Return ONLY the valid JSON object for the Coding challenge, written 100% in {source_language}."
             )
             t_coding_start = time.perf_counter()
@@ -2064,7 +2991,16 @@ def _generate_node_tasks_locked(
             await asyncio.to_thread(DatabaseService.create_tasks, [coding_task])
             saved_tasks.append(coding_task)
 
-        if include_coding:
+        if target_only == "coding":
+            (coding_err,) = await asyncio.gather(
+                _branch_coding(),
+                return_exceptions=True,
+            )
+            if isinstance(coding_err, Exception):
+                raise coding_err
+            return saved_tasks
+
+        if include_coding and target_only != "quiz":
             branch_results = await asyncio.gather(
                 _branch_theory_and_quiz(),
                 _branch_coding(),
@@ -2096,7 +3032,9 @@ def _generate_node_tasks_locked(
         overwritten_ids = [
             str(t.get("id"))
             for t in saved_rows
-            if t.get("id") and (force or str(t.get("id")) in existing_ids)
+            if t.get("id")
+            and (force or str(t.get("id")) in existing_ids)
+            and not ((preserve_completed or target_only) and str(t.get("id")) in completed_task_ids)
         ]
         if overwritten_ids:
             try:
@@ -2126,6 +3064,7 @@ def _generate_node_tasks_locked(
         "groundingStatus": grounding_status,
         "hasCoding": include_coding,
         "expectedTaskTypes": expected_task_types,
+        "isPracticeMode": is_practice_mode,
         "tasks": persisted or saved_rows,
     }
 

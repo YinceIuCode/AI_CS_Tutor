@@ -39,6 +39,18 @@ export interface LayoutRoadmapOptions {
   selectedNodeId?: string | null
 }
 
+export function isCapstoneRoadmapNode(node: any): boolean {
+  if (!node || typeof node !== "object") return false
+  const profile = node.socratic_profile || node.socraticProfile || {}
+  if (Boolean(node.is_capstone || node.isCapstone || profile.is_capstone || profile.isCapstone)) {
+    return true
+  }
+  const nodeType = String(
+    node.node_type || node.nodeType || profile.node_type || profile.nodeType || ""
+  ).toLowerCase()
+  return nodeType === "capstone"
+}
+
 function resolveEdgeState(sourceStatus?: string, targetStatus?: string): EdgeVisualState {
   if (sourceStatus === "completed" && targetStatus === "completed") {
     return "completed"
@@ -78,22 +90,28 @@ function computeHierarchicalTreeLayout(
     return indexById.get(n?.id) ?? 0
   }
 
+  const regularNodes = roadmapNodes.filter((n) => !isCapstoneRoadmapNode(n))
+  const capstoneNodes = roadmapNodes.filter((n) => isCapstoneRoadmapNode(n))
+  const regularIds = new Set<string>(regularNodes.map((n) => n.id))
+
   const primaryRoot =
-    roadmapNodes.find((n) => {
+    regularNodes.find((n) => {
       const prereqs: string[] = Array.isArray(n.prerequisites) ? n.prerequisites : []
-      return prereqs.filter((p) => p !== n.id && nodeIds.has(p)).length === 0
-    }) || roadmapNodes[0]
+      return prereqs.filter((p) => p !== n.id && regularIds.has(p)).length === 0
+    }) ||
+    regularNodes[0] ||
+    roadmapNodes[0]
 
   const childrenMap = new Map<string, any[]>()
-  roadmapNodes.forEach((n) => childrenMap.set(n.id, []))
+  regularNodes.forEach((n) => childrenMap.set(n.id, []))
 
   const parentOf = new Map<string, string | null>()
   parentOf.set(primaryRoot.id, null)
 
-  roadmapNodes.forEach((n) => {
+  regularNodes.forEach((n) => {
     if (n.id === primaryRoot.id) return
     const prereqs: string[] = Array.isArray(n.prerequisites) ? n.prerequisites : []
-    const valid = prereqs.filter((p) => p !== n.id && nodeIds.has(p))
+    const valid = prereqs.filter((p) => p !== n.id && regularIds.has(p))
     const chosenParent = valid.length > 0 ? valid[0] : primaryRoot.id
     parentOf.set(n.id, chosenParent)
     const siblings = childrenMap.get(chosenParent) || []
@@ -128,11 +146,39 @@ function computeHierarchicalTreeLayout(
 
   assignSubtree(primaryRoot.id, 0)
 
-  roadmapNodes.forEach((n) => {
+  regularNodes.forEach((n) => {
     if (!visited.has(n.id)) {
       assignSubtree(n.id, 0)
     }
   })
+
+  if (capstoneNodes.length > 0) {
+    const maxRegularCol = regularNodes.reduce(
+      (maxCol, n) => Math.max(maxCol, colById.get(n.id) ?? 0),
+      0
+    )
+    const capstoneCol = regularNodes.length > 0 ? maxRegularCol + 1 : 0
+    const allRegularRows = regularNodes
+      .map((n) => rowById.get(n.id))
+      .filter((r): r is number => typeof r === "number")
+    const fallbackMidRow =
+      allRegularRows.length > 0
+        ? (Math.min(...allRegularRows) + Math.max(...allRegularRows)) / 2
+        : 0
+
+    capstoneNodes.forEach((cap, capIdx) => {
+      const prereqs: string[] = Array.isArray(cap.prerequisites) ? cap.prerequisites : []
+      const parentRows = prereqs
+        .map((pid) => rowById.get(pid))
+        .filter((r): r is number => typeof r === "number")
+      const centeredRow =
+        parentRows.length > 0
+          ? (Math.min(...parentRows) + Math.max(...parentRows)) / 2
+          : fallbackMidRow
+      colById.set(cap.id, capstoneCol)
+      rowById.set(cap.id, centeredRow + capIdx * 1.2)
+    })
+  }
 
   const byCol = new Map<number, any[]>()
   roadmapNodes.forEach((n) => {
@@ -194,13 +240,18 @@ export function buildLayoutedRoadmapGraph(
 
       const sourceNode = nodeMap.get(sourceId)
       const edgeState = resolveEdgeState(sourceNode?.status, targetNode?.status)
+      const targetIsCapstone = isCapstoneRoadmapNode(targetNode)
 
       const strokeColor =
         edgeState === "completed"
           ? "#10b981"
           : edgeState === "active"
-            ? "#60a5fa"
-            : "#414868"
+            ? targetIsCapstone
+              ? "#f59e0b"
+              : "#60a5fa"
+            : targetIsCapstone
+              ? "#645a46"
+              : "#414868"
 
       const strokeOpacity =
         edgeState === "completed" ? 0.9 : edgeState === "active" ? 0.95 : 0.75

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import copy
 import logging
 from typing import Annotated, Any
@@ -567,7 +568,7 @@ def get_task_detail(task_id: str):
 def evaluate_quiz(request: QuizEvaluateRequest):
     task = DatabaseService.get_task_by_id(request.taskId)
     if not task:
-        return error_response("Task không tồn tại.", status_code=status.HTTP_404_NOT_FOUND)
+        return error_response("Task not found.", status_code=status.HTTP_404_NOT_FOUND)
 
     content = task.get("content") if isinstance(task.get("content"), dict) else {}
     questions = content.get("questions") if isinstance(content.get("questions"), list) else []
@@ -814,11 +815,94 @@ def update_user_progress(
     )
 
 
+async def _handle_regenerate_single_task(
+    node_id: str,
+    task_type: str,
+    current_user: dict[str, Any],
+):
+    from services.rag.roadmap_pipeline import regenerate_single_node_task
+
+    try:
+        node = DatabaseService.get_roadmap_node_by_id(node_id)
+    except DatabaseError as exc:
+        return _handle_db_error(exc, f"regenerate_node_{task_type}.get_node")
+
+    if not node:
+        return error_response(
+            "Roadmap node not found.",
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+
+    group_id = str(node.get("group_id") or "")
+    if group_id and current_user.get("role") not in ("admin", "tutor"):
+        try:
+            group = DatabaseService.get_group_by_id(group_id)
+        except DatabaseError as exc:
+            return _handle_db_error(exc, f"regenerate_node_{task_type}.get_group")
+        if not group or str(group.get("user_id")) != str(current_user["id"]):
+            return error_response(
+                "Access denied for this course group.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+    try:
+        result = await asyncio.to_thread(
+            regenerate_single_node_task,
+            node_id,
+            task_type,
+            current_user["id"],
+        )
+    except ValueError as exc:
+        return error_response(str(exc), status_code=status.HTTP_400_BAD_REQUEST)
+    except Exception as exc:
+        return error_response(
+            f"Failed to generate a new {task_type}: {exc}",
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        )
+
+    raw_task = result.get("task") if isinstance(result, dict) else None
+    if isinstance(raw_task, dict):
+        sanitized_content = _sanitize_task_content(task_type, raw_task.get("content"))
+        formatted_task: dict[str, Any] = dict(sanitized_content)
+        formatted_task["id"] = raw_task.get("id")
+        formatted_task["nodeId"] = raw_task.get("node_id") or node_id
+        formatted_task["node_id"] = raw_task.get("node_id") or node_id
+        formatted_task["title"] = raw_task.get("title") or sanitized_content.get("title") or ""
+        formatted_task["description"] = raw_task.get("description") or sanitized_content.get("description")
+        formatted_task["type"] = task_type
+        formatted_task["taskType"] = task_type
+        formatted_task["sequenceOrder"] = raw_task.get("sequence_order")
+        formatted_task["content"] = sanitized_content
+        formatted_task["updatedAt"] = raw_task.get("updated_at")
+        result["task"] = formatted_task
+
+    return success_response(
+        data=result,
+        message=f"Generated new {task_type} practice set.",
+    )
+
+
+async def regenerate_node_quiz_endpoint(
+    node_id: str,
+    current_user: Annotated[dict[str, Any], Depends(get_current_user)],
+):
+    return await _handle_regenerate_single_task(node_id, "quiz", current_user)
+
+
+async def regenerate_node_coding_endpoint(
+    node_id: str,
+    current_user: Annotated[dict[str, Any], Depends(get_current_user)],
+):
+    return await _handle_regenerate_single_task(node_id, "coding", current_user)
+
+
 legacy_router = APIRouter(prefix="/api", tags=["Lecture"])
 legacy_router.add_api_route("/roadmap/generate", generate_roadmap_tier1, methods=["POST"])
 legacy_router.add_api_route("/roadmap/modules/{module_id}/generate", generate_module_detail_tier2, methods=["POST"])
 legacy_router.add_api_route("/roadmap", get_roadmap, methods=["GET"])
 legacy_router.add_api_route("/roadmap/nodes/{node_id}", get_roadmap_node_detail, methods=["GET"])
+legacy_router.add_api_route("/nodes/{node_id}/quiz/regenerate", regenerate_node_quiz_endpoint, methods=["POST"])
+legacy_router.add_api_route("/nodes/{node_id}/coding/regenerate", regenerate_node_coding_endpoint, methods=["POST"])
 legacy_router.add_api_route("/tasks/{task_id}", get_task_detail, methods=["GET"])
 legacy_router.add_api_route("/quiz/evaluate", evaluate_quiz, methods=["POST"])
 legacy_router.add_api_route("/progress/{user_id}", get_user_progress_legacy, methods=["GET"])

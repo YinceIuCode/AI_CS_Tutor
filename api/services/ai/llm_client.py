@@ -45,6 +45,7 @@ LLM_NUM_CTX = 4096
 FAST_LLM_MAX_RETRIES = 3
 STRONG_API_CONCURRENCY = max(1, int(os.getenv("STRONG_LLM_CONCURRENCY", "2").strip() or "2"))
 _UNSUPPORTED_THINKING_ENDPOINTS: set[str] = set()
+_UNSUPPORTED_JSON_FORMAT_ENDPOINTS: set[str] = set()
 
 
 def _build_openai_payload(
@@ -57,6 +58,7 @@ def _build_openai_payload(
     use_stream: bool,
     disable_thinking: bool = False,
     max_tokens: int | None = None,
+    response_format_json: bool = False,
 ) -> tuple[dict[str, Any], bool]:
     payload: dict[str, Any] = {
         "model": model,
@@ -69,6 +71,8 @@ def _build_openai_payload(
     }
     if max_tokens is not None and max_tokens > 0:
         payload["max_tokens"] = int(max_tokens)
+    if response_format_json and endpoint not in _UNSUPPORTED_JSON_FORMAT_ENDPOINTS:
+        payload["response_format"] = {"type": "json_object"}
     sent_thinking_flag = False
     if disable_thinking and endpoint not in _UNSUPPORTED_THINKING_ENDPOINTS:
         payload["chat_template_kwargs"] = {"enable_thinking": False}
@@ -390,11 +394,21 @@ def parse_llm_json(raw: str) -> dict[str, Any]:
         repaired = _repair_json_text(candidate)
         for attempt in (repaired, candidate):
             try:
-                parsed = json.loads(attempt)
+                parsed = json.loads(attempt, strict=False)
                 if isinstance(parsed, dict):
                     return _restore_corrupted_latex_controls(parsed)
             except json.JSONDecodeError as exc:
                 last_error = exc
+
+        try:
+            import json_repair  # type: ignore
+
+            for attempt in (candidate, repaired):
+                repaired_obj = json_repair.loads(attempt)
+                if isinstance(repaired_obj, dict) and repaired_obj:
+                    return _restore_corrupted_latex_controls(repaired_obj)
+        except Exception as exc:
+            last_error = exc
 
     logger.warning(
         "Failed to parse LLM JSON (len=%d, error=%s). Head=%r | Tail=%r",
@@ -1117,23 +1131,66 @@ def call_llm_json(
     )
     try:
         return parse_llm_json(text)
-    except ValueError as exc:
-        if provider == "external" and cfg["fallback_to_ollama"]:
-            print(
-                f"[LLM] WARNING: external API returned invalid JSON ({exc}), falling back to Ollama ({cfg['fast_model']})",
-                flush=True,
-            )
-            fallback_raw = _call_ollama_chat(
-                model=cfg["fast_model"],
+    except ValueError as first_exc:
+        logger.warning(
+            "[LLM] Invalid JSON on 1st attempt (route=%s, provider=%s): %s — retrying once",
+            route,
+            provider,
+            first_exc,
+        )
+        strict_prompt = (
+            f"{user_prompt}\n\n"
+            "CRITICAL: Your previous output had a JSON syntax error. "
+            "Return ONLY a single valid JSON object. Escape all double quotes inside strings as '\\\"' and newlines as '\\n'."
+        )
+        try:
+            retry_text, _ = call_llm_text(
                 system_prompt=system_prompt,
-                user_prompt=user_prompt,
-                temperature=temperature,
-                timeout=max(timeout or 0.0, 180.0),
-                response_format_json=True,
+                user_prompt=strict_prompt,
+                temperature=0.1,
+                timeout=timeout,
                 on_progress=on_progress,
+                response_format_json=True,
+                route=route,
+                disable_thinking=disable_thinking,
+                max_tokens=max_tokens,
             )
-            return parse_llm_json(fallback_raw)
-        raise
+            return parse_llm_json(retry_text)
+        except ValueError as exc:
+            if route == "fast" and cfg["use_external"] and cfg["external_base_url"] and cfg["external_api_key"]:
+                logger.warning(
+                    "[LLM] Fast model returned invalid JSON twice (%s), falling back to strong model (%s)",
+                    exc,
+                    cfg["strong_model"],
+                )
+                strong_text, _ = call_llm_text(
+                    system_prompt=system_prompt,
+                    user_prompt=strict_prompt,
+                    temperature=0.1,
+                    timeout=timeout,
+                    on_progress=on_progress,
+                    response_format_json=True,
+                    route="strong",
+                    disable_thinking=disable_thinking,
+                    max_tokens=max_tokens,
+                )
+                return parse_llm_json(strong_text)
+            if provider == "external" and cfg["fallback_to_ollama"]:
+                print(
+                    f"[LLM] WARNING: external API returned invalid JSON ({exc}), falling back to Ollama ({cfg['fast_model']})",
+                    flush=True,
+                )
+                fallback_raw = _call_ollama_chat(
+                    model=cfg["fast_model"],
+                    system_prompt=system_prompt,
+                    user_prompt=strict_prompt,
+                    temperature=0.1,
+                    timeout=max(timeout or 0.0, 180.0),
+                    response_format_json=True,
+                    on_progress=on_progress,
+                )
+                return parse_llm_json(fallback_raw)
+            raise
 
 
 async def acall_llm_json(
@@ -1160,20 +1217,63 @@ async def acall_llm_json(
     )
     try:
         return parse_llm_json(text)
-    except ValueError as exc:
-        if provider == "external" and cfg["fallback_to_ollama"]:
-            print(
-                f"[LLM] WARNING: external API returned invalid JSON ({exc}), falling back to Ollama ({cfg['fast_model']})",
-                flush=True,
-            )
-            fallback_raw = await _acall_ollama_chat(
-                model=cfg["fast_model"],
+    except ValueError as first_exc:
+        logger.warning(
+            "[LLM] Invalid JSON on 1st async attempt (route=%s, provider=%s): %s — retrying once",
+            route,
+            provider,
+            first_exc,
+        )
+        strict_prompt = (
+            f"{user_prompt}\n\n"
+            "CRITICAL: Your previous output had a JSON syntax error. "
+            "Return ONLY a single valid JSON object. Escape all double quotes inside strings as '\\\"' and newlines as '\\n'."
+        )
+        try:
+            retry_text, _ = await acall_llm_text(
                 system_prompt=system_prompt,
-                user_prompt=user_prompt,
-                temperature=temperature,
-                timeout=max(timeout or 0.0, 180.0),
-                response_format_json=True,
+                user_prompt=strict_prompt,
+                temperature=0.1,
+                timeout=timeout,
                 on_progress=on_progress,
+                response_format_json=True,
+                route=route,
+                disable_thinking=disable_thinking,
+                max_tokens=max_tokens,
             )
-            return parse_llm_json(fallback_raw)
-        raise
+            return parse_llm_json(retry_text)
+        except ValueError as exc:
+            if route == "fast" and cfg["use_external"] and cfg["external_base_url"] and cfg["external_api_key"]:
+                logger.warning(
+                    "[LLM] Fast model returned invalid JSON twice (%s), falling back to strong model (%s)",
+                    exc,
+                    cfg["strong_model"],
+                )
+                strong_text, _ = await acall_llm_text(
+                    system_prompt=system_prompt,
+                    user_prompt=strict_prompt,
+                    temperature=0.1,
+                    timeout=timeout,
+                    on_progress=on_progress,
+                    response_format_json=True,
+                    route="strong",
+                    disable_thinking=disable_thinking,
+                    max_tokens=max_tokens,
+                )
+                return parse_llm_json(strong_text)
+            if provider == "external" and cfg["fallback_to_ollama"]:
+                print(
+                    f"[LLM] WARNING: external API returned invalid JSON ({exc}), falling back to Ollama ({cfg['fast_model']})",
+                    flush=True,
+                )
+                fallback_raw = await _acall_ollama_chat(
+                    model=cfg["fast_model"],
+                    system_prompt=system_prompt,
+                    user_prompt=strict_prompt,
+                    temperature=0.1,
+                    timeout=max(timeout or 0.0, 180.0),
+                    response_format_json=True,
+                    on_progress=on_progress,
+                )
+                return parse_llm_json(fallback_raw)
+            raise

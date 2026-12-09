@@ -369,6 +369,7 @@ export type RoadmapStreamStage =
   | "cow_check"
   | "generating"
   | "grounding"
+  | "generating_nodes"
   | "preparing_first_node"
   | "done"
   | "error"
@@ -379,6 +380,10 @@ export interface RoadmapStreamEvent {
   chars?: number
   current?: number
   total?: number
+  completed_nodes?: number
+  total_nodes?: number
+  ready_target?: number
+  current_node?: string
   node_label?: string
   groupId?: string
   courseTitle?: string
@@ -386,6 +391,36 @@ export interface RoadmapStreamEvent {
   reused?: boolean
   reuse_mode?: string
   reuseMode?: string
+  ready?: boolean
+  completedNodes?: number
+  totalNodes?: number
+  backgroundGenerating?: boolean
+}
+
+export interface RoadmapGenerationStatus {
+  groupId: string
+  stage: string
+  completedNodes: number
+  totalNodes: number
+  currentNode: string
+  isReady?: boolean
+  isGenerating: boolean
+  error?: string | null
+}
+
+export async function fetchGroupRoadmapStatus(
+  groupId: string
+): Promise<RoadmapGenerationStatus | null> {
+  try {
+    const res = await apiClient.get<any>(
+      `/api/groups/${encodeURIComponent(groupId)}/roadmap/status`
+    )
+    const data = res?.data ?? res
+    if (data && typeof data.stage === "string") {
+      return data as RoadmapGenerationStatus
+    }
+  } catch {}
+  return null
 }
 
 export type NodeTaskStreamStage = "retrieving" | "generating" | "saving" | "done" | "error"

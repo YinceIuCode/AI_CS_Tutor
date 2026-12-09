@@ -44,6 +44,7 @@ import {
   X,
 } from "lucide-react"
 import { UserProfileMenu } from "@/components/user-profile-menu"
+import { ActionButton } from "@/components/ui/action-button"
 import { useTheme } from "next-themes"
 import themeConfig from "@/config/theme.config.json"
 import { SocraticTutorPanel } from "@/components/workspace/SocraticTutorPanel"
@@ -65,11 +66,14 @@ import {
   fetchNodeWithTasks,
   fetchTaskDetail,
   generateNodeTasks,
+  regenerateNodeQuiz,
+  regenerateNodeCoding,
   evaluateQuizAnswer,
   syncTaskProgressToSupabase,
   updateUserProgress,
   type ExecutionResult,
 } from "@/services"
+import { isCapstoneRoadmapNode } from "@/lib/graphLayout"
 import type { ZeroCodingContext, ZeroQuizContext } from "@/services/tutorService"
 import { useAuth, useUserProgress, useCodeRunner, useNodeVitality } from "@/hooks"
 import { cn } from "@/lib"
@@ -491,7 +495,7 @@ function WorkspaceViewInner({
     return () => {
       isCancelled = true
     }
-  }, [hasLoadedRealNode, node.id, activeTask?.id])
+  }, [hasLoadedRealNode, node.id, activeTask?.id, nodeRetryNonce])
 
   const taskDetail = dynamicTaskDetail || fallbackTaskDetail
 
@@ -1742,24 +1746,27 @@ function WorkspaceViewInner({
       if (wrongCount === 0) {
         vitality.resetConsecutiveFailures()
       }
-      const nextMetrics = {
-        ...vitality.nodeMetrics,
-        heartsLeft: wrongCount > 0 ? Math.max(0, vitality.hearts - 1) : vitality.hearts,
-        heartsLost: vitality.heartsLostTotal + (wrongCount > 0 ? 1 : 0),
-        quizAccuracy:
-          quizQuestions.length > 0
-            ? Math.round((correctCount / quizQuestions.length) * 100)
-            : 100,
+      const wasQuizAlreadyDone = isTaskCompleted(activeTask.id, activeTask.status)
+      if (!wasQuizAlreadyDone) {
+        const nextMetrics = {
+          ...vitality.nodeMetrics,
+          heartsLeft: wrongCount > 0 ? Math.max(0, vitality.hearts - 1) : vitality.hearts,
+          heartsLost: vitality.heartsLostTotal + (wrongCount > 0 ? 1 : 0),
+          quizAccuracy:
+            quizQuestions.length > 0
+              ? Math.round((correctCount / quizQuestions.length) * 100)
+              : 100,
+        }
+        const isFinalTaskOfNode = node.tasks.every(
+          (t) =>
+            t.id === activeTask.id ||
+            isTaskCompleted(t.id, t.status, (t as any).completed)
+        )
+        if (!isFinalTaskOfNode) {
+          triggerTaskCelebration()
+        }
+        completeTask(activeTask.id, { questionsMap: nextMap }, nextMetrics)
       }
-      const isFinalTaskOfNode = node.tasks.every(
-        (t) =>
-          t.id === activeTask.id ||
-          isTaskCompleted(t.id, t.status, (t as any).completed)
-      )
-      if (!isFinalTaskOfNode) {
-        triggerTaskCelebration()
-      }
-      completeTask(activeTask.id, { questionsMap: nextMap }, nextMetrics)
       setHasNewHintAlert(false)
     } else {
       setHasNewHintAlert(activeTool !== "tutor")
@@ -1786,6 +1793,150 @@ function WorkspaceViewInner({
     }
     void executeSubmitQuiz()
   }, [isQuizSubmitted, isEvaluatingQuiz, unansweredQuizIndices.length, executeSubmitQuiz])
+
+  const [isRegeneratingQuiz, setIsRegeneratingQuiz] = React.useState(false)
+  const [isRegeneratingCoding, setIsRegeneratingCoding] = React.useState(false)
+  const [practiceError, setPracticeError] = React.useState<string | null>(null)
+  const [isPracticeModeQuiz, setIsPracticeModeQuiz] = React.useState(false)
+  const [isPracticeModeCoding, setIsPracticeModeCoding] = React.useState(false)
+  const [quizVersion, setQuizVersion] = React.useState(0)
+
+  const isCurrentNodeCapstone = React.useMemo(
+    () => isCapstoneRoadmapNode(dynamicNode || node),
+    [dynamicNode, node]
+  )
+
+  const syncRegeneratedTaskIntoNodeState = React.useCallback(
+    (nextTaskPayload: any) => {
+      if (!nextTaskPayload) return
+      const normalizedDetail = {
+        ...(typeof nextTaskPayload.content === "object" && nextTaskPayload.content
+          ? nextTaskPayload.content
+          : {}),
+        ...nextTaskPayload,
+        updatedAt: nextTaskPayload.updatedAt || new Date().toISOString(),
+      }
+      setDynamicTaskDetail(normalizedDetail)
+      setDynamicNode((prev: any) => {
+        if (!prev || !Array.isArray(prev.tasks)) return prev
+        const targetId = String(normalizedDetail.id || activeTask.id || "")
+        const targetType = String(normalizedDetail.type || normalizedDetail.taskType || "").toLowerCase()
+        const updatedTasks = prev.tasks.map((t: any) => {
+          const matches =
+            (targetId && String(t?.id || "") === targetId) ||
+            (targetType && String(t?.type || t?.task_type || "").toLowerCase() === targetType)
+          if (!matches) return t
+          return {
+            ...t,
+            title: normalizedDetail.title || t.title,
+            description: normalizedDetail.description ?? t.description,
+            content: normalizedDetail.content || normalizedDetail,
+            updatedAt: normalizedDetail.updatedAt,
+          }
+        })
+        const nextNode = { ...prev, tasks: updatedTasks }
+        setCachedWorkspaceNode(currentUser?.id, resolvedNodeId, nextNode)
+        return nextNode
+      })
+    },
+    [activeTask.id, currentUser?.id, resolvedNodeId]
+  )
+
+  React.useEffect(() => {
+    setPracticeError(null)
+  }, [activeTask.id, activeMode])
+
+  const handleGenerateNewQuiz = React.useCallback(async () => {
+    if (isRegeneratingQuiz || isEvaluatingQuiz) return
+    setPracticeError(null)
+    setIsRegeneratingQuiz(true)
+    const wasCompleted = isTaskCompleted(activeTask.id, activeTask.status)
+    try {
+      const res = await regenerateNodeQuiz(node.id)
+      const freshTask = res?.task
+      syncRegeneratedTaskIntoNodeState(freshTask)
+      setQuizQuestionsMap({})
+      setQuizQuestionIndex(0)
+      setIsQuizSubmitted(false)
+      setShowUnansweredConfirm(false)
+      setHasNewHintAlert(false)
+      setQuizShuffleNonce((prev) => prev + 1)
+      setQuizVersion((prev) => prev + 1)
+      saveQuizAnswer(activeTask.id, {
+        questionsMap: {},
+        selectedOption: null,
+        isSubmitted: false,
+        quizSubmitted: false,
+        contentVersion: String(Date.now()),
+      } as any)
+      setIsPracticeModeQuiz(Boolean(res?.isPracticeMode || wasCompleted))
+    } catch (err: any) {
+      setPracticeError(err?.message || "Failed to generate a new quiz. Please try again.")
+    } finally {
+      setIsRegeneratingQuiz(false)
+    }
+  }, [
+    isRegeneratingQuiz,
+    isEvaluatingQuiz,
+    isTaskCompleted,
+    activeTask.id,
+    activeTask.status,
+    node.id,
+    syncRegeneratedTaskIntoNodeState,
+    saveQuizAnswer,
+  ])
+
+  const handleGenerateNewCoding = React.useCallback(async () => {
+    if (isRegeneratingCoding || executionStatus === "running") return
+    setPracticeError(null)
+    setIsRegeneratingCoding(true)
+    const wasCompleted = isTaskCompleted(activeTask.id, activeTask.status)
+    try {
+      const res = await regenerateNodeCoding(node.id)
+      const freshTask = res?.task
+      const newStarter =
+        typeof freshTask?.starterCode === "string"
+          ? freshTask.starterCode
+          : typeof freshTask?.content?.starterCode === "string"
+          ? freshTask.content.starterCode
+          : ""
+      syncRegeneratedTaskIntoNodeState(freshTask)
+      setExecutionResult(null)
+      setExecutionStatus("idle")
+      setTraceError(null)
+      setActiveTrace(null)
+      setIsTraceStale(false)
+      setIsOutdated(false)
+      executedCodeRef.current = ""
+      if (codingMode === "visualize") {
+        setCodingMode("code")
+      }
+      if (newStarter) {
+        setCode(newStarter)
+        saveCodeDraft(activeTask.id, {
+          code: newStarter,
+          language: freshTask?.language || freshTask?.content?.language || taskDetail?.language || "C++",
+          contentVersion: String(Date.now()),
+        } as any)
+      }
+      setIsPracticeModeCoding(Boolean(res?.isPracticeMode || wasCompleted))
+    } catch (err: any) {
+      setPracticeError(err?.message || "Failed to generate a new problem. Please try again.")
+    } finally {
+      setIsRegeneratingCoding(false)
+    }
+  }, [
+    isRegeneratingCoding,
+    executionStatus,
+    isTaskCompleted,
+    activeTask.id,
+    activeTask.status,
+    node.id,
+    syncRegeneratedTaskIntoNodeState,
+    codingMode,
+    saveCodeDraft,
+    taskDetail?.language,
+  ])
 
   const handleRegenerateNodeTasks = React.useCallback(async () => {
     const groupId = (dynamicNode?.groupId || (node as any)?.groupId || "") as string
@@ -1995,13 +2146,25 @@ function WorkspaceViewInner({
     currentUser?.id,
   ])
 
+  const [isCompletingTheory, setIsCompletingTheory] = React.useState(false)
+  const [isAdvancingFromQuiz, setIsAdvancingFromQuiz] = React.useState(false)
+  const [navigatingTaskId, setNavigatingTaskId] = React.useState<string | null>(null)
+
+  React.useEffect(() => {
+    setIsCompletingTheory(false)
+    setIsAdvancingFromQuiz(false)
+    setNavigatingTaskId(null)
+  }, [activeTask.id])
+
   const handleSelectTask = React.useCallback(
     (targetTaskId: string) => {
+      if (targetTaskId === activeTask.id) return
+      setNavigatingTaskId(targetTaskId)
       const targetTask =
         node.tasks.find((t) => t.id === targetTaskId) || targetTaskId
       router.push(buildWorkspaceUrl(node.id, targetTask))
     },
-    [router, node.id, node.tasks]
+    [router, node.id, node.tasks, activeTask.id]
   )
 
   // TÃ¬m Task káº¿ tiáº¿p trong cÃ¹ng Node Ä‘á»ƒ Ä‘iá»u hÆ°á»›ng khi báº¥m nÃºt "Next: Take Quiz" hoáº·c "Submit"
@@ -2016,24 +2179,33 @@ function WorkspaceViewInner({
   const isTask1Completed = isTaskCompleted(node.tasks[0]?.id || "", node.tasks[0]?.status)
 
   const handleCompleteTask1AndProceed = React.useCallback(async () => {
+    if (isCompletingTheory) return
+    setIsCompletingTheory(true)
     const isFinalTaskOfNode = node.tasks.every(
       (t) =>
         t.id === activeTask.id ||
         isTaskCompleted(t.id, t.status, (t as any).completed)
     )
+    let didNavigate = false
     try {
       await completeTask(activeTask.id)
       markCachedWorkspaceTaskCompleted(currentUser?.id, node.id, activeTask.id)
       if (!isFinalTaskOfNode) {
         triggerTaskCelebration()
       }
+      if (nextTask) {
+        didNavigate = true
+        handleCompleteAndAdvance(nextTask.id)
+      }
     } catch {
       return
-    }
-    if (nextTask) {
-      handleCompleteAndAdvance(nextTask.id)
+    } finally {
+      if (!didNavigate) {
+        setIsCompletingTheory(false)
+      }
     }
   }, [
+    isCompletingTheory,
     activeTask.id,
     currentUser?.id,
     node.id,
@@ -2044,15 +2216,25 @@ function WorkspaceViewInner({
     handleCompleteAndAdvance,
   ])
 
-  const handleCompleteQuizAndOpenCode = React.useCallback(() => {
-    if (!isQuizFullyCompleted) return
-    completeTask(activeTask.id, { questionsMap: quizQuestionsMap })
-    markCachedWorkspaceTaskCompleted(currentUser?.id, node.id, activeTask.id)
-    if (nextTask) {
-      handleCompleteAndAdvance(nextTask.id)
+  const handleCompleteQuizAndOpenCode = React.useCallback(async () => {
+    if (!isQuizFullyCompleted || isAdvancingFromQuiz) return
+    setIsAdvancingFromQuiz(true)
+    let didNavigate = false
+    try {
+      await completeTask(activeTask.id, { questionsMap: quizQuestionsMap })
+      markCachedWorkspaceTaskCompleted(currentUser?.id, node.id, activeTask.id)
+      if (nextTask) {
+        didNavigate = true
+        handleCompleteAndAdvance(nextTask.id)
+      }
+    } finally {
+      if (!didNavigate) {
+        setIsAdvancingFromQuiz(false)
+      }
     }
   }, [
     isQuizFullyCompleted,
+    isAdvancingFromQuiz,
     activeTask.id,
     currentUser?.id,
     node.id,
@@ -2287,22 +2469,25 @@ function WorkspaceViewInner({
   return (
     <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#EEF1F6] dark:bg-[#0b0d14] font-sans text-[#111827] dark:text-slate-300 selection:bg-indigo-500/30 selection:text-white">
       {/* ==================== 1. UNIFIED STICKY TOPBAR (STICKY TOP-0 Z-40) ==================== */}
-      <header className="flex h-14 w-full shrink-0 items-center justify-between border-b border-[#D1D8E3] dark:border-slate-800/80 bg-[#F8FAFC]/95 dark:bg-[#0b0d14]/90 px-4 sm:px-6 z-40 backdrop-blur-md">
+      <header className="flex h-14 w-full shrink-0 items-center justify-between gap-3 lg:gap-4 border-b border-[#D1D8E3] dark:border-slate-800/80 bg-[#F8FAFC]/95 dark:bg-[#0b0d14]/90 px-4 sm:px-6 z-40 backdrop-blur-md">
         {/* Left cluster */}
         <div className="flex items-center gap-3 min-w-0">
           <Link
             href={WORKSPACE_LINKS.backToSkillTree}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#D1D8E3] dark:border-slate-800 bg-[#FFFFFF] dark:bg-[#121520] px-2.5 text-xs font-semibold text-[#111827] dark:text-slate-300 transition-colors hover:border-[#CBD5E1] dark:hover:border-slate-700 hover:text-black dark:hover:text-white hover:bg-[#F1F5F9] dark:hover:bg-[#181d2c]"
+            className="inline-flex h-8 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg border border-[#D1D8E3] dark:border-slate-800 bg-[#FFFFFF] dark:bg-[#121520] px-2.5 text-xs font-semibold text-[#111827] dark:text-slate-300 transition-colors hover:border-[#CBD5E1] dark:hover:border-slate-700 hover:text-black dark:hover:text-white hover:bg-[#F1F5F9] dark:hover:bg-[#181d2c]"
             title="Back to Learning Roadmap"
           >
             <ArrowLeft className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />
             <span className="hidden sm:inline">Roadmap</span>
           </Link>
 
-          <div className="h-4 w-px bg-[#D1D8E3] dark:bg-slate-800 hidden sm:block" />
+          <div className="h-4 w-px shrink-0 bg-[#D1D8E3] dark:bg-slate-800 hidden sm:block" />
 
           <div className="flex items-center gap-2 min-w-0">
-            <span className="truncate text-xs sm:text-sm font-bold text-[#111827] dark:text-slate-100" title={node.label}>
+            <span
+              className="max-w-[180px] xl:max-w-[240px] truncate text-xs sm:text-sm font-bold text-[#111827] dark:text-slate-100"
+              title={`${node.shortCode ? `${node.shortCode} ` : ""}${node.label}`}
+            >
               {node.shortCode ? `${node.shortCode} ` : ""}{node.label}
             </span>
             <span className="rounded-full bg-[#EEF2FF] border border-[#C7D2FE] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#4F46E5] dark:bg-indigo-500/10 dark:border-indigo-500/30 dark:text-indigo-400 shrink-0">
@@ -2312,7 +2497,7 @@ function WorkspaceViewInner({
         </div>
 
         {/* Center cluster (3-Step Segmented Stepper) */}
-        <div className="hidden md:flex items-center rounded-xl border border-[#D1D8E3] dark:border-slate-800 bg-[#E4E9F2] dark:bg-[#0d0f17] p-1 gap-1">
+        <div className="hidden md:flex shrink-0 items-center rounded-xl border border-[#D1D8E3] dark:border-slate-800 bg-[#E4E9F2] dark:bg-[#0d0f17] p-1 gap-1">
           {stepperTasks.map((st) => (
             <button
               key={st.id}
@@ -2328,7 +2513,7 @@ function WorkspaceViewInner({
                 handleSelectTask(st.id)
               }}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold transition-all",
+                "inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold transition-all",
                 st.isActive
                   ? "border border-[#C7D2FE] bg-[#FFFFFF] text-[#4F46E5] shadow-xs font-bold dark:border-indigo-500/50 dark:bg-indigo-500/20 dark:text-white"
                   : st.isDone
@@ -2389,7 +2574,7 @@ function WorkspaceViewInner({
           <div className="h-4 w-px bg-[#D1D8E3] dark:bg-slate-800 hidden sm:block" />
 
           <ThemeToggleButton />
-          <UserProfileMenu />
+          <UserProfileMenu xpCompact hideUserMetaBelow2xl />
         </div>
       </header>
 
@@ -2553,25 +2738,27 @@ function WorkspaceViewInner({
 
                           {isTask1Completed ? (
                             nextTask && (
-                              <button
-                                type="button"
+                              <ActionButton
+                                isLoading={navigatingTaskId === nextTask.id}
+                                loadingText="Opening..."
+                                trailingIcon={<ArrowRight className="size-4" />}
                                 onClick={() => handleSelectTask(nextTask.id)}
                                 className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] text-xs font-bold text-[#4F46E5] shadow-xs transition-all hover:bg-[#E0E7FF] dark:border-indigo-500/40 dark:bg-indigo-500/20 dark:text-indigo-300 dark:hover:bg-indigo-500/30 active:scale-[0.99]"
                               >
                                 <span>Continue to Task 2: Quiz</span>
-                                <ArrowRight className="size-4" />
-                              </button>
+                              </ActionButton>
                             )
                           ) : (
                             nextTask && (
-                              <button
-                                type="button"
+                              <ActionButton
+                                isLoading={isCompletingTheory}
+                                loadingText="Saving..."
+                                trailingIcon={<ArrowRight className="size-4" />}
                                 onClick={handleCompleteTask1AndProceed}
                                 className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#4F46E5] text-xs font-bold text-white shadow-md shadow-[#4F46E5]/30 transition-all hover:bg-[#4338CA] active:scale-[0.99]"
                               >
-                                <span>Mark as Completed & Take Quiz</span>
-                                <ArrowRight className="size-4" />
-                              </button>
+                                <span>Mark as Completed &amp; Take Quiz</span>
+                              </ActionButton>
                             )
                           )}
                         </div>
@@ -2603,15 +2790,15 @@ function WorkspaceViewInner({
                         <span>Back to Roadmap</span>
                       </Link>
                       {(dynamicNode?.groupId || (node as any)?.groupId) && (
-                        <button
-                          type="button"
-                          disabled={isRegeneratingNodeTasks}
+                        <ActionButton
+                          isLoading={isRegeneratingNodeTasks}
+                          loadingText="Regenerating..."
+                          icon={<RotateCcw className="size-3.5" />}
                           onClick={handleRegenerateNodeTasks}
-                          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-[#4F46E5] px-4 text-xs font-bold text-white hover:bg-[#4338CA] disabled:opacity-50 transition-colors"
+                          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-[#4F46E5] px-4 text-xs font-bold text-white hover:bg-[#4338CA] transition-colors"
                         >
-                          <RotateCcw className={cn("size-3.5", isRegeneratingNodeTasks && "animate-spin")} />
-                          <span>{isRegeneratingNodeTasks ? "Regenerating..." : "Regenerate Tasks"}</span>
-                        </button>
+                          <span>Regenerate Tasks</span>
+                        </ActionButton>
                       )}
                     </div>
                   </div>
@@ -2621,13 +2808,64 @@ function WorkspaceViewInner({
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
                     {/* Cá»™t TrÃ¡i (lg:col-span-8) â€” Active Question Stage */}
                     <div className="lg:col-span-8 space-y-5">
+                      {isQuizSubmitted && (
+                        isQuizFullyCompleted ? (
+                          <div className="flex items-start gap-3 rounded-xl border border-emerald-300 border-l-4 border-l-emerald-500 bg-emerald-50 px-4 py-3.5 shadow-sm dark:border-emerald-500/40 dark:border-l-emerald-400 dark:bg-emerald-500/15">
+                            <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-700 dark:bg-emerald-500/25 dark:text-emerald-300">
+                              <CheckCircle2 className="size-4" />
+                            </span>
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold text-emerald-950 dark:text-emerald-200">
+                                Quiz Passed — Score {correctQuizQuestionsCount}/{quizQuestions.length} ({Math.round((correctQuizQuestionsCount / quizQuestions.length) * 100)}%)
+                              </p>
+                              <p className="mt-0.5 text-xs sm:text-sm text-emerald-900/90 dark:text-emerald-100/90">
+                                {nextTask
+                                  ? "Great work! Coding is now unlocked. Review your answers or proceed below."
+                                  : "Great work! You passed this quiz. Review your answers or complete the module below."}
+                              </p>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-start gap-3 rounded-xl border border-amber-300 border-l-4 border-l-amber-500 bg-amber-50 px-4 py-3.5 shadow-sm dark:border-amber-500/40 dark:border-l-amber-400 dark:bg-amber-500/15">
+                            <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-amber-500/20 text-amber-700 dark:bg-amber-500/25 dark:text-amber-300">
+                              <AlertTriangle className="size-4" />
+                            </span>
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold text-amber-950 dark:text-amber-200">
+                                Quiz Not Passed — Score {correctQuizQuestionsCount}/{quizQuestions.length} ({Math.round((correctQuizQuestionsCount / quizQuestions.length) * 100)}%)
+                              </p>
+                              <p className="mt-0.5 text-xs sm:text-sm text-amber-900/90 dark:text-amber-100/90">
+                                {isPracticeModeQuiz || isTaskCompleted(activeTask.id, activeTask.status)
+                                  ? "Practice attempt finished — score below 75%. Review your answers or try again."
+                                  : `Need at least 75% to unlock ${nextTask ? "Coding" : "completion"}. Review your answers or retry.`}
+                              </p>
+                            </div>
+                          </div>
+                        )
+                      )}
+
+                      {practiceError && (
+                        <div className="flex items-start gap-2.5 rounded-xl border border-rose-300 border-l-4 border-l-rose-500 bg-rose-50 px-4 py-3 text-xs text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-200">
+                          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-rose-500 dark:text-rose-400" />
+                          <span>{practiceError}</span>
+                        </div>
+                      )}
+
                       {/* Question Prompt Card */}
-                      <div className="rounded-xl border border-[#D1D8E3] dark:border-slate-800/80 bg-[#FFFFFF] dark:bg-[#121520] p-5 sm:p-6 shadow-sm space-y-3">
+                      <div
+                        key={`quiz-card-${quizVersion}-${quizQuestionIndex}`}
+                        className="rounded-xl border border-[#D1D8E3] dark:border-slate-800/80 bg-[#FFFFFF] dark:bg-[#121520] p-5 sm:p-6 shadow-sm space-y-3"
+                      >
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-2">
                             <span className="rounded-md border border-[#C7D2FE] bg-[#EEF2FF] px-2 py-0.5 font-mono text-[10.5px] font-bold text-[#4F46E5] dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-400 uppercase tracking-wider">
                               Question {quizQuestionIndex + 1} of {quizQuestions.length}
                             </span>
+                            {isPracticeModeQuiz && (
+                              <span className="rounded-md border border-amber-400/50 bg-amber-50 px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:border-amber-400/40 dark:bg-amber-500/15 dark:text-amber-300">
+                                Practice Mode
+                              </span>
+                            )}
                             <span className="font-mono text-[11px] text-[#4B5563] dark:text-slate-400">
                               Select the best answer below
                             </span>
@@ -2735,15 +2973,38 @@ function WorkspaceViewInner({
                         })}
                       </div>
 
-                      {isQuizSubmitted && !isCurrentQCorrect && (
-                        <div className="flex items-center gap-2 rounded-xl border border-rose-300/70 bg-rose-50/70 px-4 py-3 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
-                          <AlertTriangle className="size-4 shrink-0 text-rose-500" />
-                          <span>
-                            {currentQSelectedOption
-                              ? "Incorrect selection. Try reviewing Theory or asking Zero for a hint before retrying."
-                              : "This question was left unanswered. Try reviewing Theory or asking Zero for a hint before retrying."}
-                          </span>
-                        </div>
+                      {isQuizSubmitted && (
+                        isCurrentQCorrect ? (
+                          <div className="flex items-start gap-3 rounded-xl border border-emerald-300 border-l-4 border-l-emerald-500 bg-emerald-50 px-4 py-3 text-xs sm:text-sm shadow-xs dark:border-emerald-500/40 dark:border-l-emerald-400 dark:bg-emerald-500/15">
+                            <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-300" />
+                            <p className="leading-relaxed">
+                              <span className="font-semibold text-emerald-950 dark:text-emerald-200">
+                                Correct:{" "}
+                              </span>
+                              <span className="text-emerald-900/90 dark:text-emerald-100/90">
+                                {currentQ.explanation ? (
+                                  <TheoryInlineText text={String(currentQ.explanation)} />
+                                ) : (
+                                  "Great job! You selected the right answer."
+                                )}
+                              </span>
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="flex items-start gap-3 rounded-xl border border-rose-300 border-l-4 border-l-rose-500 bg-rose-50 px-4 py-3 text-xs sm:text-sm shadow-xs dark:border-rose-500/40 dark:border-l-rose-500 dark:bg-rose-500/15">
+                            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                            <p className="leading-relaxed">
+                              <span className="font-semibold text-rose-950 dark:text-rose-200">
+                                {currentQSelectedOption ? "Incorrect: " : "Unanswered: "}
+                              </span>
+                              <span className="text-rose-900/90 dark:text-rose-100/90">
+                                {currentQSelectedOption
+                                  ? "Try reviewing Theory or asking Zero for a hint before retrying."
+                                  : "This question was left unanswered. Review Theory or ask Zero for a hint before retrying."}
+                              </span>
+                            </p>
+                          </div>
+                        )
                       )}
 
                       {showUnansweredConfirm && (
@@ -2769,23 +3030,15 @@ function WorkspaceViewInner({
                             >
                               Complete Remaining
                             </button>
-                            <button
-                              type="button"
+                            <ActionButton
+                              isLoading={isEvaluatingQuiz}
+                              loadingText="Submitting..."
                               onClick={() => void executeSubmitQuiz()}
-                              className="inline-flex h-8 cursor-pointer items-center rounded-lg border border-amber-400/70 bg-white px-3.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-[#121520] dark:text-amber-200 dark:hover:bg-amber-500/20 transition-colors"
+                              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-400/70 bg-white px-3.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-[#121520] dark:text-amber-200 dark:hover:bg-amber-500/20 transition-colors"
                             >
-                              Submit Anyway
-                            </button>
+                              <span>Submit Anyway</span>
+                            </ActionButton>
                           </div>
-                        </div>
-                      )}
-
-                      {isQuizFailed && (
-                        <div className="flex items-center gap-2 rounded-xl border border-amber-400/50 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200">
-                          <AlertTriangle className="size-4 shrink-0 text-amber-500" />
-                          <span>
-                            Score {correctQuizQuestionsCount}/{quizQuestions.length} ({Math.round((correctQuizQuestionsCount / quizQuestions.length) * 100)}%) — Need at least 75% to unlock {nextTask ? "Coding" : "completion"}.
-                          </span>
                         </div>
                       )}
 
@@ -2814,48 +3067,87 @@ function WorkspaceViewInner({
                           </button>
                         </div>
 
-                        <div className="flex items-center gap-2.5">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          {(isQuizSubmitted || isTaskCompleted(activeTask.id, activeTask.status)) && (
+                            <ActionButton
+                              isLoading={isRegeneratingQuiz}
+                              disabled={isEvaluatingQuiz}
+                              loadingText={
+                                isCurrentNodeCapstone
+                                  ? "Generating 15 new questions..."
+                                  : "Generating new quiz..."
+                              }
+                              icon={<Sparkles className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />}
+                              onClick={() => void handleGenerateNewQuiz()}
+                              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-3.5 text-xs font-semibold text-[#4F46E5] hover:bg-[#E0E7FF] dark:border-indigo-500/40 dark:bg-indigo-500/15 dark:text-indigo-300 dark:hover:bg-indigo-500/25 transition-colors"
+                            >
+                              <span>New Quiz</span>
+                            </ActionButton>
+                          )}
                           {isQuizFullyCompleted ? (
                             <>
                               <button
                                 type="button"
+                                disabled={isRegeneratingQuiz}
                                 onClick={handleRetryQuiz}
-                                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-[#D1D8E3] dark:border-slate-700 bg-[#F8FAFC] dark:bg-[#161a29] px-3.5 text-xs font-semibold text-[#374151] dark:text-slate-200 hover:border-[#4F46E5] dark:hover:border-indigo-500/60 transition-colors"
+                                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-[#D1D8E3] dark:border-slate-700 bg-[#F8FAFC] dark:bg-[#161a29] px-3.5 text-xs font-semibold text-[#374151] dark:text-slate-200 hover:border-[#4F46E5] dark:hover:border-indigo-500/60 disabled:opacity-50 transition-colors"
                               >
                                 <RotateCcw className="size-3.5" />
                                 <span>Retry Quiz</span>
                               </button>
-                              <button
-                                type="button"
-                                onClick={handleCompleteQuizAndOpenCode}
+                              <ActionButton
+                                isLoading={isAdvancingFromQuiz}
+                                disabled={isRegeneratingQuiz}
+                                loadingText="Opening..."
+                                trailingIcon={<ArrowRight className="size-3.5 stroke-[2.5]" />}
+                                onClick={() => {
+                                  if (
+                                    !nextTask &&
+                                    node.tasks.length > 0 &&
+                                    node.tasks.every((t) =>
+                                      isTaskCompleted(t.id, t.status, (t as any).completed)
+                                    )
+                                  ) {
+                                    setIsAdvancingFromQuiz(true)
+                                    router.push("/roadmap")
+                                    return
+                                  }
+                                  void handleCompleteQuizAndOpenCode()
+                                }}
                                 className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl bg-[#059669] px-4 text-xs font-bold text-white shadow-md shadow-[#059669]/20 transition-all hover:bg-[#047857] active:scale-[0.99] dark:bg-emerald-500 dark:text-[#0b0d14] dark:hover:bg-emerald-400"
                               >
                                 <span>
                                   {nextTask
                                     ? `Proceed to Coding (${correctQuizQuestionsCount}/${quizQuestions.length})`
+                                    : node.tasks.length > 0 &&
+                                      node.tasks.every((t) =>
+                                        isTaskCompleted(t.id, t.status, (t as any).completed)
+                                      )
+                                    ? "Back to Roadmap"
                                     : `Complete Module (${correctQuizQuestionsCount}/${quizQuestions.length})`}
                                 </span>
-                                <ArrowRight className="size-3.5 stroke-[2.5]" />
-                              </button>
+                              </ActionButton>
                             </>
                           ) : isQuizFailed ? (
                             <button
                               type="button"
+                              disabled={isRegeneratingQuiz}
                               onClick={handleRetryQuiz}
-                              className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl bg-[#4F46E5] px-5 text-xs font-bold text-white shadow-md shadow-[#4F46E5]/30 transition-all hover:bg-[#4338CA] active:scale-[0.99]"
+                              className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl bg-[#4F46E5] px-5 text-xs font-bold text-white shadow-md shadow-[#4F46E5]/30 transition-all hover:bg-[#4338CA] disabled:opacity-50 active:scale-[0.99]"
                             >
                               <RotateCcw className="size-3.5" />
                               <span>Retry Quiz</span>
                             </button>
                           ) : quizQuestionIndex === quizQuestions.length - 1 || allQuizQuestionsSelected ? (
-                            <button
-                              type="button"
-                              disabled={isEvaluatingQuiz}
+                            <ActionButton
+                              isLoading={isEvaluatingQuiz}
+                              disabled={isRegeneratingQuiz}
+                              loadingText="Submitting..."
                               onClick={handleRequestSubmitQuiz}
-                              className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl bg-[#4F46E5] px-5 text-xs font-bold text-white shadow-md shadow-[#4F46E5]/30 transition-all hover:bg-[#4338CA] disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.99]"
+                              className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl bg-[#4F46E5] px-5 text-xs font-bold text-white shadow-md shadow-[#4F46E5]/30 transition-all hover:bg-[#4338CA] active:scale-[0.99]"
                             >
-                              <span>{isEvaluatingQuiz ? "Submitting..." : "Submit Quiz"}</span>
-                            </button>
+                              <span>Submit Quiz</span>
+                            </ActionButton>
                           ) : (
                             <button
                               type="button"
@@ -2923,8 +3215,13 @@ function WorkspaceViewInner({
                           </div>
                         </div>
 
-                        {/* Q1, Q2, Q3 Jump Buttons */}
-                        <div className="grid grid-cols-3 gap-2 pt-1">
+                        {/* Q1..QN Jump Buttons */}
+                        <div
+                          className={cn(
+                            "grid pt-1",
+                            quizQuestions.length >= 10 ? "grid-cols-5 gap-1.5" : "grid-cols-3 gap-2"
+                          )}
+                        >
                           {quizQuestions.map((_: any, idx: number) => {
                             const qKey = `Q${idx + 1}`
                             const qState = quizQuestionsMap[qKey]
@@ -2932,14 +3229,24 @@ function WorkspaceViewInner({
                             const isCorrect = isQuizSubmitted && Boolean(qState?.isCorrect)
                             const isWrong = isQuizSubmitted && !isCorrect
                             const isActive = quizQuestionIndex === idx
+                            const isCompactGrid = quizQuestions.length >= 10
+                            const qStatusText = isQuizSubmitted
+                              ? isCorrect
+                                ? "Correct"
+                                : "Wrong"
+                              : hasSelection
+                              ? "Answered"
+                              : "Open"
 
                             return (
                               <button
                                 key={qKey}
                                 type="button"
+                                title={`${qKey} · ${qStatusText}`}
                                 onClick={() => setQuizQuestionIndex(idx)}
                                 className={cn(
-                                  "relative flex flex-col items-center justify-center rounded-xl p-2.5 transition-all cursor-pointer border shadow-sm",
+                                  "relative flex flex-col items-center justify-center transition-all cursor-pointer border shadow-sm",
+                                  isCompactGrid ? "rounded-lg py-2 px-1" : "rounded-xl p-2.5",
                                   isActive
                                     ? "border-[#4F46E5] bg-[#EEF2FF] text-[#4F46E5] font-bold ring-1 ring-[#4F46E5] dark:border-indigo-500 dark:bg-indigo-500/20 dark:text-white"
                                     : isCorrect
@@ -2951,31 +3258,46 @@ function WorkspaceViewInner({
                                     : "border-[#D1D8E3] bg-[#F1F5F9] text-[#4B5563] hover:border-[#4F46E5] hover:text-[#111827] dark:border-slate-800 dark:bg-[#0d0f17] dark:text-slate-400 dark:hover:text-slate-200"
                                 )}
                               >
-                                <div className="flex items-center gap-1 font-mono text-xs font-bold">
-                                  <span>{qKey}</span>
-                                  {isCorrect && <Check className="size-3 text-[#059669] dark:text-emerald-400 stroke-[3]" />}
-                                  {isWrong && <X className="size-3 text-rose-500 dark:text-rose-400 stroke-[3]" />}
-                                </div>
-                                <span
+                                <div
                                   className={cn(
-                                    "mt-1 font-mono text-[9.5px] uppercase tracking-wider",
-                                    isCorrect
-                                      ? "text-[#059669] dark:text-emerald-400"
-                                      : isWrong
-                                      ? "text-rose-600 dark:text-rose-400"
-                                      : !isQuizSubmitted && hasSelection
-                                      ? "text-[#4F46E5] dark:text-indigo-300"
-                                      : "text-[#4B5563] dark:text-slate-400"
+                                    "flex items-center font-mono font-bold",
+                                    isCompactGrid ? "gap-0.5 text-[11px]" : "gap-1 text-xs"
                                   )}
                                 >
-                                  {isQuizSubmitted
-                                    ? isCorrect
-                                      ? "Correct"
-                                      : "Wrong"
-                                    : hasSelection
-                                    ? "Answered"
-                                    : "Open"}
-                                </span>
+                                  <span>{qKey}</span>
+                                  {isCorrect && (
+                                    <Check
+                                      className={cn(
+                                        "text-[#059669] dark:text-emerald-400 stroke-[3]",
+                                        isCompactGrid ? "size-2.5" : "size-3"
+                                      )}
+                                    />
+                                  )}
+                                  {isWrong && (
+                                    <X
+                                      className={cn(
+                                        "text-rose-500 dark:text-rose-400 stroke-[3]",
+                                        isCompactGrid ? "size-2.5" : "size-3"
+                                      )}
+                                    />
+                                  )}
+                                </div>
+                                {!isCompactGrid && (
+                                  <span
+                                    className={cn(
+                                      "mt-1 font-mono text-[9.5px] uppercase tracking-wider",
+                                      isCorrect
+                                        ? "text-[#059669] dark:text-emerald-400"
+                                        : isWrong
+                                        ? "text-rose-600 dark:text-rose-400"
+                                        : !isQuizSubmitted && hasSelection
+                                        ? "text-[#4F46E5] dark:text-indigo-300"
+                                        : "text-[#4B5563] dark:text-slate-400"
+                                    )}
+                                  >
+                                    {qStatusText}
+                                  </span>
+                                )}
                               </button>
                             )
                           })}
@@ -3047,10 +3369,47 @@ function WorkspaceViewInner({
                     style={{ width: `${problemWidthPx}px` }}
                     className="h-full shrink-0 flex flex-col rounded-xl border border-[#D1D8E3] dark:border-slate-800/80 bg-[#FFFFFF] dark:bg-[#111420] overflow-hidden shadow-sm"
                   >
+                    {(isPracticeModeCoding ||
+                      practiceError ||
+                      (executionStatus === "success" &&
+                        Boolean(
+                          executionResult &&
+                            executionResult.totalCount > 0 &&
+                            executionResult.passedCount >= executionResult.totalCount
+                        ) &&
+                        isTaskCompleted(activeTask.id, activeTask.status))) && (
+                      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[#D1D8E3] dark:border-slate-800/80 bg-[#F8FAFC] dark:bg-[#0d0f17]/90 px-3 py-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {(isPracticeModeCoding || isTaskCompleted(activeTask.id, activeTask.status)) && (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-amber-400/50 bg-amber-50 px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:border-amber-400/40 dark:bg-amber-500/15 dark:text-amber-300">
+                              <Sparkles className="size-2.5" />
+                              <span>Practice Mode</span>
+                            </span>
+                          )}
+                          {executionStatus === "success" &&
+                            Boolean(
+                              executionResult &&
+                                executionResult.totalCount > 0 &&
+                                executionResult.passedCount >= executionResult.totalCount
+                            ) &&
+                            (isPracticeModeCoding || isTaskCompleted(activeTask.id, activeTask.status)) && (
+                              <span className="inline-flex items-center gap-1 rounded-md border border-emerald-400/50 bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300">
+                                <Check className="size-2.5 stroke-[3]" />
+                                <span>All test cases passed! (Practice Mode)</span>
+                              </span>
+                            )}
+                        </div>
+                        {practiceError && (
+                          <span className="truncate text-[11px] font-medium text-rose-600 dark:text-rose-300">
+                            {practiceError}
+                          </span>
+                        )}
+                      </div>
+                    )}
                     <ProblemDescriptionPanel
                       problem={resolvedProblem}
                       taskTitle={activeTask.title}
-                      className="h-full w-full bg-transparent border-none rounded-none"
+                      className="h-full min-h-0 flex-1 w-full bg-transparent border-none rounded-none"
                     />
                   </div>
 
@@ -3106,47 +3465,54 @@ function WorkspaceViewInner({
                           >
                             Attempts: {vitality.heartsLostTotal}/{vitality.maxHearts}
                           </span>
-                          <button
-                            type="button"
-                            disabled={isTracing}
+                          <ActionButton
+                            isLoading={isRegeneratingCoding}
+                            disabled={executionStatus === "running" || isTracing}
+                            loadingText="Generating new problem..."
+                            icon={<Sparkles className="size-3 text-violet-500 dark:text-violet-400" />}
+                            spinnerClassName="size-3"
+                            onClick={() => void handleGenerateNewCoding()}
+                            title="Generate a fresh coding challenge for this module"
+                            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-violet-300/80 bg-violet-50 px-2.5 text-[11px] font-bold text-violet-700 hover:bg-violet-100 disabled:opacity-60 disabled:cursor-not-allowed dark:border-violet-500/40 dark:bg-violet-500/15 dark:text-violet-200 dark:hover:bg-violet-500/25 transition-colors"
+                          >
+                            <span>New Problem</span>
+                          </ActionButton>
+
+                          <ActionButton
+                            isLoading={isTracing}
+                            disabled={isRegeneratingCoding}
+                            loadingText="Tracing..."
+                            icon={<Sparkles className="size-3" />}
+                            spinnerClassName="size-3"
                             onClick={handleStartVisualize}
                             className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-[#C7D2FE] bg-[#EEF2FF] px-2.5 text-[11px] font-bold text-[#4F46E5] hover:bg-[#E0E7FF] disabled:opacity-60 disabled:cursor-not-allowed dark:border-indigo-500/45 dark:bg-indigo-500/18 dark:text-indigo-200 dark:hover:bg-indigo-500/28 transition-colors"
                           >
-                            {isTracing ? (
-                              <Loader2 className="size-3 animate-spin" />
-                            ) : (
-                              <Sparkles className="size-3" />
-                            )}
-                            <span>{isTracing ? "Tracing..." : "Visualize"}</span>
-                          </button>
+                            <span>Visualize</span>
+                          </ActionButton>
 
-                          <button
-                            type="button"
-                            disabled={executionStatus === "running"}
+                          <ActionButton
+                            isLoading={executionStatus === "running" && activeAction === "run"}
+                            disabled={executionStatus === "running" || isRegeneratingCoding}
+                            loadingText="Running..."
+                            icon={<Play className="size-3 text-[#4F46E5] dark:text-indigo-400 fill-[#4F46E5]/20 dark:fill-indigo-400/20" />}
+                            spinnerClassName="size-3"
                             onClick={handleRunCode}
                             className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-[#D1D8E3] dark:border-slate-700 bg-[#FFFFFF] dark:bg-[#141824] px-2.5 text-[11px] font-semibold text-[#111827] dark:text-slate-200 transition-colors hover:border-[#4F46E5] hover:text-[#4F46E5] disabled:cursor-not-allowed disabled:opacity-60"
                           >
-                            <Play className="size-3 text-[#4F46E5] dark:text-indigo-400 fill-[#4F46E5]/20 dark:fill-indigo-400/20" />
-                            <span>
-                              {executionStatus === "running" && activeAction === "run"
-                                ? "Running..."
-                                : "Run"}
-                            </span>
-                          </button>
+                            <span>Run</span>
+                          </ActionButton>
 
-                          <button
-                            type="button"
-                            disabled={executionStatus === "running"}
+                          <ActionButton
+                            isLoading={executionStatus === "running" && activeAction === "submit"}
+                            disabled={executionStatus === "running" || isRegeneratingCoding}
+                            loadingText="Judging..."
+                            icon={<Send className="size-3" />}
+                            spinnerClassName="size-3"
                             onClick={handleSubmitCode}
                             className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] px-3 text-[11px] font-bold text-white shadow-sm transition-all disabled:cursor-not-allowed disabled:opacity-60 active:scale-[0.99]"
                           >
-                            <Send className="size-3" />
-                            <span>
-                              {executionStatus === "running" && activeAction === "submit"
-                                ? "Submitting..."
-                                : "Submit"}
-                            </span>
-                          </button>
+                            <span>Submit</span>
+                          </ActionButton>
                         </div>
                       </div>
 
@@ -3265,25 +3631,29 @@ function WorkspaceViewInner({
                       </button>
 
                       <div className="flex shrink-0 items-center gap-1.5">
-                        <button
-                          type="button"
+                        <ActionButton
+                          isLoading={executionStatus === "running" && activeAction === "run"}
                           disabled={executionStatus === "running"}
+                          loadingText="Running..."
+                          icon={<Play className="size-3 text-[#4F46E5] dark:text-indigo-400 fill-[#4F46E5]/20 dark:fill-indigo-400/20" />}
+                          spinnerClassName="size-3"
                           onClick={handleRunCode}
                           className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-[#D1D8E3] dark:border-slate-700 bg-[#FFFFFF] dark:bg-[#141824] px-2 text-[11px] font-semibold text-[#111827] dark:text-slate-200 hover:border-[#4F46E5] hover:text-[#4F46E5] disabled:opacity-60 transition-colors"
                         >
-                          <Play className="size-3 text-[#4F46E5] dark:text-indigo-400 fill-[#4F46E5]/20 dark:fill-indigo-400/20" />
                           <span>Run</span>
-                        </button>
+                        </ActionButton>
 
-                        <button
-                          type="button"
+                        <ActionButton
+                          isLoading={executionStatus === "running" && activeAction === "submit"}
                           disabled={executionStatus === "running"}
+                          loadingText="Judging..."
+                          icon={<Send className="size-3" />}
+                          spinnerClassName="size-3"
                           onClick={handleSubmitCode}
                           className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] px-2.5 text-[11px] font-bold text-white shadow-sm disabled:opacity-60 transition-colors"
                         >
-                          <Send className="size-3" />
                           <span>Submit</span>
-                        </button>
+                        </ActionButton>
                       </div>
                     </div>
 
@@ -3292,19 +3662,16 @@ function WorkspaceViewInner({
                         <span className="truncate font-medium">
                           Code changed — trace out of sync
                         </span>
-                        <button
-                          type="button"
-                          disabled={isTracing}
+                        <ActionButton
+                          isLoading={isTracing}
+                          loadingText="Tracing..."
+                          icon={<RotateCcw className="size-2.5" />}
+                          spinnerClassName="size-2.5"
                           onClick={handleStartVisualize}
-                          className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-amber-400/60 bg-white dark:bg-[#141824] px-2 py-0.5 font-mono text-[10px] font-bold text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-500/20 disabled:opacity-60 transition-colors"
+                          className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-amber-400/60 bg-white dark:bg-[#141824] px-2 py-0.5 font-mono text-[10px] font-bold text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-500/20 transition-colors"
                         >
-                          {isTracing ? (
-                            <Loader2 className="size-2.5 animate-spin" />
-                          ) : (
-                            <RotateCcw className="size-2.5" />
-                          )}
-                          <span>{isTracing ? "Tracing..." : "Re-visualize"}</span>
-                        </button>
+                          <span>Re-visualize</span>
+                        </ActionButton>
                       </div>
                     )}
 

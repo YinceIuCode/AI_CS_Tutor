@@ -46,6 +46,7 @@ import {
 import { UserProfileMenu } from "@/components/user-profile-menu"
 import { BrandLogo } from "@/components/brand-logo"
 import { ThemeToggleButton } from "@/components/theme-toggle-button"
+import { ActionButton } from "@/components/ui/action-button"
 import { useAuth, useUserProgress, useSmoothProgress } from "@/hooks"
 import {
   clearWorkspaceCacheForGroup,
@@ -63,6 +64,7 @@ import {
   createGroup,
   deleteGroup,
   deleteGroupDocument,
+  fetchGroupRoadmapStatus,
   generateGroupRoadmapStream,
   generateNodeTasks,
   generateNodeTasksStream,
@@ -166,6 +168,18 @@ function RoadmapContent() {
   const [pipelineStage, setPipelineStage] = React.useState<RoadmapStreamStage>("analyzing")
   const [pipelinePercent, setPipelinePercent] = React.useState(0)
   const [pipelineElapsedSec, setPipelineElapsedSec] = React.useState(0)
+  const [nodesGenProgress, setNodesGenProgress] = React.useState<{
+    completed: number
+    total: number
+    readyTarget?: number
+    currentNode?: string
+  } | null>(null)
+  const [bgGenStatus, setBgGenStatus] = React.useState<{
+    groupId: string
+    completedNodes: number
+    totalNodes: number
+    currentNode?: string
+  } | null>(null)
   const [pendingGeneratedRoadmap, setPendingGeneratedRoadmap] = React.useState<{
     groupId: string
     courseTitle: string
@@ -905,13 +919,23 @@ function RoadmapContent() {
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [selectedNodeId])
 
+  const [isCreatingGroup, setIsCreatingGroup] = React.useState(false)
+  const [deletingGroupId, setDeletingGroupId] = React.useState<string | null>(null)
+  const [togglingRoleFileIds, setTogglingRoleFileIds] = React.useState<Set<string>>(() => new Set())
+  const [deletingFileIds, setDeletingFileIds] = React.useState<Set<string>>(() => new Set())
+  const [isResettingGroup, setIsResettingGroup] = React.useState(false)
+  const [isResumingWorkspace, setIsResumingWorkspace] = React.useState(false)
+  const [enteringNodeId, setEnteringNodeId] = React.useState<string | null>(null)
+
   const handleCreateGroup = React.useCallback(
     async (name: string) => {
+      if (isCreatingGroup) return
       if (courseGroups.length >= MAX_COURSE_GROUPS) {
         setUploadError(`Max ${MAX_COURSE_GROUPS}/${MAX_COURSE_GROUPS} course groups reached.`)
         return
       }
       setUploadError(null)
+      setIsCreatingGroup(true)
       try {
         const created = await createGroup(name)
         setCourseGroups((prev) => [...prev, created])
@@ -920,9 +944,11 @@ function RoadmapContent() {
         showToastNotice(`Created course group "${created.name}".`)
       } catch (err: any) {
         setUploadError(err?.message || "Failed to create course group.")
+      } finally {
+        setIsCreatingGroup(false)
       }
     },
-    [courseGroups.length, showToastNotice]
+    [courseGroups.length, isCreatingGroup, showToastNotice]
   )
 
   const handleRenameGroup = React.useCallback((groupId: string, nextName: string) => {
@@ -933,27 +959,30 @@ function RoadmapContent() {
 
   const handleDeleteGroup = React.useCallback(
     async (groupId: string) => {
-      if (isUuid(groupId)) {
-        try {
+      if (deletingGroupId) return
+      setDeletingGroupId(groupId)
+      try {
+        if (isUuid(groupId)) {
           await deleteGroup(groupId)
-        } catch (err: any) {
-          setUploadError(err?.message || "Failed to delete course group.")
-          return
         }
+        setCourseGroups((prev) => {
+          const next = prev.filter((g) => g.id !== groupId)
+          if (activeGroupId === groupId) {
+            setActiveGroupId(next[0]?.id || null)
+            setSelectedNodeId(null)
+          }
+          if (next.length === 0) {
+            saveRoadmapState({ roadmapFlowState: "empty" })
+          }
+          return next
+        })
+      } catch (err: any) {
+        setUploadError(err?.message || "Failed to delete course group.")
+      } finally {
+        setDeletingGroupId(null)
       }
-      setCourseGroups((prev) => {
-        const next = prev.filter((g) => g.id !== groupId)
-        if (activeGroupId === groupId) {
-          setActiveGroupId(next[0]?.id || null)
-          setSelectedNodeId(null)
-        }
-        if (next.length === 0) {
-          saveRoadmapState({ roadmapFlowState: "empty" })
-        }
-        return next
-      })
     },
-    [activeGroupId, saveRoadmapState]
+    [activeGroupId, deletingGroupId, saveRoadmapState]
   )
 
   React.useEffect(() => {
@@ -994,24 +1023,106 @@ function RoadmapContent() {
   const preprocessCompletedFiles = isUploadingBatch
     ? uploadProgress?.completed || 0
     : readyFilesCount
-  const preprocessBackendPercent =
-    preprocessTotalFiles > 0
-      ? Math.round((preprocessCompletedFiles / preprocessTotalFiles) * 90)
-      : 0
 
   const uploadSmooth = useSmoothProgress({
     active: isAnyFileChunking,
     completed: hadPreprocessActivity && !isAnyFileChunking && activeFiles.length > 0,
     totalFiles: preprocessTotalFiles,
-    backendPercent: preprocessBackendPercent,
+    completedFiles: preprocessCompletedFiles,
+    mode: "per_file",
   })
 
+  const [isPipelineCompleting, setIsPipelineCompleting] = React.useState(false)
+  const [readyToCommitRoadmap, setReadyToCommitRoadmap] = React.useState(false)
+  const pendingAutoOpenCommitRef = React.useRef<(() => void) | null>(null)
+
   const pipelineSmooth = useSmoothProgress({
-    active: isGenerating && !pendingGeneratedRoadmap,
-    completed: Boolean(pendingGeneratedRoadmap),
+    active: isGenerating && !isPipelineCompleting && !pendingGeneratedRoadmap,
+    completed: isPipelineCompleting || Boolean(pendingGeneratedRoadmap),
     totalFiles: Math.max(1, activeFiles.length),
-    backendPercent: pipelinePercent,
+    mode: "asymptotic",
+    asymptoticTauSec: 70,
   })
+
+  React.useEffect(() => {
+    if (!isPipelineCompleting || !pipelineSmooth.isFinished || !readyToCommitRoadmap) return
+    const timer = window.setTimeout(() => {
+      const commit = pendingAutoOpenCommitRef.current
+      pendingAutoOpenCommitRef.current = null
+      setReadyToCommitRoadmap(false)
+      commit?.()
+    }, 250)
+    return () => {
+      window.clearTimeout(timer)
+    }
+  }, [isPipelineCompleting, pipelineSmooth.isFinished, readyToCommitRoadmap])
+
+  React.useEffect(() => {
+    if (!activeGroupId || !isUuid(activeGroupId) || isGenerating) return
+    let cancelled = false
+    let timer: number | null = null
+
+    const pollStatus = async () => {
+      const st = await fetchGroupRoadmapStatus(activeGroupId)
+      if (cancelled || !st) return
+      if (st.isGenerating && st.totalNodes > 0 && st.completedNodes < st.totalNodes) {
+        setBgGenStatus({
+          groupId: activeGroupId,
+          completedNodes: st.completedNodes,
+          totalNodes: st.totalNodes,
+          currentNode: st.currentNode,
+        })
+        if (st.completedNodes > 0) {
+          getGroupRoadmap(activeGroupId)
+            .then((rm) => {
+              if (cancelled || !rm?.nodes?.length) return
+              const refreshed = {
+                courseTitle: rm.courseTitle || activeGroup?.name || "Course Roadmap",
+                nodes: rm.nodes,
+              }
+              setCourseGroups((prev) =>
+                prev.map((g) => (g.id === activeGroupId ? { ...g, roadmap: refreshed } : g))
+              )
+              setCachedRoadmap(currentUser?.id, activeGroupId, refreshed)
+            })
+            .catch(() => {})
+        }
+      } else {
+        setBgGenStatus((prev) => (prev?.groupId === activeGroupId ? null : prev))
+        if (st.stage === "done" && st.totalNodes > 0) {
+          getGroupRoadmap(activeGroupId)
+            .then((rm) => {
+              if (cancelled || !rm?.nodes?.length) return
+              const refreshed = {
+                courseTitle: rm.courseTitle || activeGroup?.name || "Course Roadmap",
+                nodes: rm.nodes,
+              }
+              setCourseGroups((prev) =>
+                prev.map((g) => (g.id === activeGroupId ? { ...g, roadmap: refreshed } : g))
+              )
+              setCachedRoadmap(currentUser?.id, activeGroupId, refreshed)
+            })
+            .catch(() => {})
+        }
+        if (timer !== null) {
+          window.clearInterval(timer)
+          timer = null
+        }
+      }
+    }
+
+    void pollStatus()
+    timer = window.setInterval(() => {
+      void pollStatus()
+    }, 4500)
+
+    return () => {
+      cancelled = true
+      if (timer !== null) {
+        window.clearInterval(timer)
+      }
+    }
+  }, [activeGroupId, activeGroup?.name, currentUser?.id, isGenerating])
 
   const handleConfirmPendingRoadmap = React.useCallback(() => {
     if (!pendingGeneratedRoadmap) return
@@ -1051,6 +1162,7 @@ function RoadmapContent() {
       )
     }
     setPendingGeneratedRoadmap(null)
+    setNodesGenProgress(null)
     setIsGenerating(false)
   }, [
     pendingGeneratedRoadmap,
@@ -1063,7 +1175,11 @@ function RoadmapContent() {
   const handleCancelGeneration = React.useCallback(() => {
     pipelineAbortRef.current?.abort()
     pipelineAbortRef.current = null
+    pendingAutoOpenCommitRef.current = null
+    setReadyToCommitRoadmap(false)
     setPendingGeneratedRoadmap(null)
+    setNodesGenProgress(null)
+    setIsPipelineCompleting(false)
     setIsGenerating(false)
     setPipelinePercent(0)
     showToastNotice("Skill Tree generation cancelled.")
@@ -1139,6 +1255,8 @@ function RoadmapContent() {
     invalidateRoadmapCache(currentUser?.id, targetGroupId)
     clearWorkspaceCacheForGroup(currentUser?.id, targetGroupId)
     setIsGenerating(true)
+    setPendingGeneratedRoadmap(null)
+    setNodesGenProgress(null)
     setPipelineStage("analyzing")
     setPipelinePercent(10)
     setGeneratingLabel(
@@ -1191,20 +1309,33 @@ function RoadmapContent() {
         (evt) => {
           if (evt.stage === "analyzing") {
             setPipelineStage("analyzing")
-            setPipelinePercent(15)
+            setPipelinePercent(12)
           } else if (evt.stage === "cow_check") {
             setPipelineStage("cow_check")
-            setPipelinePercent(28)
+            setPipelinePercent(20)
           } else if (evt.stage === "generating") {
             setPipelineStage("generating")
             const chars = Number(evt.chars || 0)
-            setPipelinePercent(Math.min(72, 35 + Math.round(chars / 35)))
+            setPipelinePercent(Math.min(44, 24 + Math.round(chars / 80)))
           } else if (evt.stage === "grounding") {
             setPipelineStage("grounding")
             const current = Number(evt.current || 0)
             const total = Number(evt.total || 0)
             const frac = total > 0 ? current / total : 0
-            setPipelinePercent(Math.min(85, 74 + Math.round(frac * 11)))
+            setPipelinePercent(Math.min(54, 45 + Math.round(frac * 9)))
+          } else if (evt.stage === "generating_nodes") {
+            setPipelineStage("generating_nodes")
+            const completed = Number(evt.completed_nodes || 0)
+            const total = Number(evt.total_nodes || 0)
+            const readyTarget = Math.max(1, Number(evt.ready_target || Math.min(2, total || 2)))
+            setNodesGenProgress({
+              completed,
+              total,
+              readyTarget,
+              currentNode: evt.current_node || evt.node_label,
+            })
+            const frac = Math.min(1, completed / readyTarget)
+            setPipelinePercent(Math.min(95, 55 + Math.round(frac * 40)))
           } else if (evt.stage === "preparing_first_node") {
             setPipelineStage("preparing_first_node")
             const chars = Number(evt.chars || 0)
@@ -1232,22 +1363,71 @@ function RoadmapContent() {
       const nodes = Array.isArray(finalResult.nodes) ? finalResult.nodes : []
       if (controller.signal.aborted) return
 
+      setIsPipelineCompleting(true)
+
       const latestGroups = await listGroups().catch(() => null)
+      if (controller.signal.aborted) return
       const refreshedGroup = latestGroups?.find((g) => g.id === targetGroupId)
-      setPendingGeneratedRoadmap({
-        groupId: targetGroupId,
+      const nextRoadmap = {
         courseTitle: finalResult.courseTitle || courseName,
         nodes,
-        reused: Boolean(finalResult.reused),
-        reuseMode: finalResult.reuseMode || finalResult.reuse_mode || "semantic",
-        filesCount: Math.max(1, (refreshedGroup?.files || filesSnapshot).length),
-        fileName: filesSnapshot[0]?.name || courseName,
-        fileSize: filesSnapshot[0]?.sizeLabel || "2.4 MB",
-        refreshedFiles: refreshedGroup?.files,
-      })
+      }
+      const totalNodesCount = Number(finalResult.totalNodes || nodes.length)
+      const doneNodesCount = Number(finalResult.completedNodes || nodes.length)
+
+      pendingAutoOpenCommitRef.current = () => {
+        loadedRoadmapsRef.current.add(targetGroupId)
+        setCourseGroups((prev) =>
+          prev.map((g) =>
+            g.id === targetGroupId
+              ? {
+                  ...g,
+                  files: refreshedGroup?.files || g.files,
+                  roadmap: nextRoadmap,
+                }
+              : g
+          )
+        )
+        setCachedRoadmap(currentUser?.id, targetGroupId, nextRoadmap)
+        queryClient.invalidateQueries({ queryKey: ["documents"] })
+        queryClient.invalidateQueries({ queryKey: ["courseGroups"] })
+        queryClient.invalidateQueries({ queryKey: ["roadmap"] })
+        setSelectedNodeId(null)
+        saveRoadmapState({
+          roadmapFlowState: "ready",
+          fileName: filesSnapshot[0]?.name || courseName,
+          fileSize: filesSnapshot[0]?.sizeLabel || "2.4 MB",
+        })
+
+        if (finalResult.backgroundGenerating && doneNodesCount < totalNodesCount) {
+          setBgGenStatus({
+            groupId: targetGroupId,
+            completedNodes: doneNodesCount,
+            totalNodes: totalNodesCount,
+          })
+        } else {
+          setBgGenStatus(null)
+        }
+
+        if (finalResult.reused) {
+          const reuseMode = finalResult.reuseMode || finalResult.reuse_mode || "semantic"
+          const modeLabel = reuseMode === "exact_hash" ? "Exact Hash" : "Semantic Match"
+          showToastNotice(`⚡ Reused roadmap via Copy-on-Write (${modeLabel})`)
+        } else {
+          showToastNotice("Roadmap is ready! You can start learning now.")
+        }
+        setPendingGeneratedRoadmap(null)
+        setNodesGenProgress(null)
+        setIsPipelineCompleting(false)
+        setIsGenerating(false)
+      }
+      setReadyToCommitRoadmap(true)
     } catch (err: any) {
       if (controller.signal.aborted || err?.name === "AbortError") return
+      pendingAutoOpenCommitRef.current = null
+      setReadyToCommitRoadmap(false)
       setUploadError(err?.message || "Failed to generate Skill Tree.")
+      setIsPipelineCompleting(false)
       setIsGenerating(false)
     } finally {
       if (pipelineAbortRef.current === controller) {
@@ -1284,6 +1464,7 @@ function RoadmapContent() {
         (!Array.isArray(node.tasks) || node.tasks.length < 2)
 
       if (!needsLazyGen) {
+        setEnteringNodeId(node.id)
         const baseHref = node.workspaceHref || buildWorkspaceUrl(node.id, "theory")
         const suffix = querySuffix
           ? baseHref.includes("?")
@@ -1635,10 +1816,17 @@ function RoadmapContent() {
       )
 
       if (isUuid(activeGroupId) && isUuid(fileId)) {
+        setTogglingRoleFileIds((prev) => new Set(prev).add(fileId))
         try {
           await updateGroupDocument(activeGroupId, fileId, { role: nextRole })
         } catch (err: any) {
           setUploadError(err?.message || "Failed to update document role.")
+        } finally {
+          setTogglingRoleFileIds((prev) => {
+            const next = new Set(prev)
+            next.delete(fileId)
+            return next
+          })
         }
       }
     },
@@ -1703,25 +1891,31 @@ function RoadmapContent() {
 
   const handleDeleteFile = React.useCallback(
     async (fileId: string) => {
-      if (!activeGroupId) return
-      if (isUuid(activeGroupId) && isUuid(fileId)) {
-        try {
+      if (!activeGroupId || deletingFileIds.has(fileId)) return
+      setDeletingFileIds((prev) => new Set(prev).add(fileId))
+      try {
+        if (isUuid(activeGroupId) && isUuid(fileId)) {
           await deleteGroupDocument(activeGroupId, fileId)
-        } catch (err: any) {
-          setUploadError(err?.message || "Failed to delete document.")
-          return
         }
-      }
-      uploadedFileCacheRef.current.delete(fileId)
-      setCourseGroups((prev) =>
-        prev.map((g) =>
-          g.id === activeGroupId
-            ? { ...g, files: g.files.filter((f) => f.id !== fileId) }
-            : g
+        uploadedFileCacheRef.current.delete(fileId)
+        setCourseGroups((prev) =>
+          prev.map((g) =>
+            g.id === activeGroupId
+              ? { ...g, files: g.files.filter((f) => f.id !== fileId) }
+              : g
+          )
         )
-      )
+      } catch (err: any) {
+        setUploadError(err?.message || "Failed to delete document.")
+      } finally {
+        setDeletingFileIds((prev) => {
+          const next = new Set(prev)
+          next.delete(fileId)
+          return next
+        })
+      }
     },
-    [activeGroupId]
+    [activeGroupId, deletingFileIds]
   )
 
   const executeRetryFileInPlace = React.useCallback(
@@ -1870,23 +2064,30 @@ function RoadmapContent() {
     setSelectedNodeId(nodeId)
   }, [])
 
-  const handleResetActiveGroup = () => {
-    if (!activeGroupId) return
+  const handleResetActiveGroup = async () => {
+    if (!activeGroupId || isResettingGroup) return
     const targetGroupId = activeGroupId
-    clearGroupProgressLocal(currentUser, targetGroupId)
-    invalidateRoadmapCache(currentUser?.id, targetGroupId)
-    clearWorkspaceCacheForGroup(currentUser?.id, targetGroupId)
-    loadedRoadmapsRef.current.delete(targetGroupId)
-    if (isUuid(targetGroupId)) {
-      resetGroupRoadmap(targetGroupId).catch(() => {})
-    }
-    setCourseGroups((prev) =>
-      prev.map((g) =>
-        g.id === targetGroupId ? { ...g, files: [], roadmap: null } : g
+    setIsResettingGroup(true)
+    try {
+      clearGroupProgressLocal(currentUser, targetGroupId)
+      invalidateRoadmapCache(currentUser?.id, targetGroupId)
+      clearWorkspaceCacheForGroup(currentUser?.id, targetGroupId)
+      loadedRoadmapsRef.current.delete(targetGroupId)
+      if (isUuid(targetGroupId)) {
+        await resetGroupRoadmap(targetGroupId)
+      }
+      setCourseGroups((prev) =>
+        prev.map((g) =>
+          g.id === targetGroupId ? { ...g, files: [], roadmap: null } : g
+        )
       )
-    )
-    setSelectedNodeId(null)
-    setUpdatedNodesByGroup((prev) => ({ ...prev, [targetGroupId]: [] }))
+      setSelectedNodeId(null)
+      setUpdatedNodesByGroup((prev) => ({ ...prev, [targetGroupId]: [] }))
+    } catch (err: any) {
+      setUploadError(err?.message || "Failed to reset course group.")
+    } finally {
+      setIsResettingGroup(false)
+    }
   }
 
   const completionPercent = isGeneratedReady ? (roadmapData?.completionPercent ?? 0) : 0
@@ -1940,6 +2141,8 @@ function RoadmapContent() {
               <CourseGroupSwitcher
                 groups={courseGroups}
                 activeGroupId={activeGroupId}
+                isCreatingGroup={isCreatingGroup}
+                deletingGroupId={deletingGroupId}
                 onSelectGroup={handleSelectGroup}
                 onCreateGroup={handleCreateGroup}
                 onRenameGroup={handleRenameGroup}
@@ -2004,6 +2207,20 @@ function RoadmapContent() {
                 })}
               </div>
             )}
+            {isGeneratedReady &&
+              bgGenStatus &&
+              bgGenStatus.groupId === activeGroupId &&
+              bgGenStatus.completedNodes < bgGenStatus.totalNodes && (
+                <div className="pointer-events-none absolute top-3 right-3 z-20">
+                  <div className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-indigo-500/35 bg-[#FFFFFF]/92 px-3 py-1.5 font-mono text-[11px] font-semibold text-[#4F46E5] shadow-md backdrop-blur-md dark:border-[#7aa2f7]/35 dark:bg-[#161925]/90 dark:text-[#7aa2f7]">
+                    <Loader2 className="size-3.5 animate-spin shrink-0" />
+                    <span className="whitespace-nowrap">
+                      Generating lessons: {bgGenStatus.completedNodes}/{bgGenStatus.totalNodes} nodes
+                    </span>
+                  </div>
+                </div>
+              )}
+
             {isGeneratedReady && (outdatedNodes.length > 0 || batchSyncProgress !== null) && (
               <div className="pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2">
                 <button
@@ -2215,8 +2432,8 @@ function RoadmapContent() {
                             )}
                             <span>
                               {isAnyFileChunking
-                                ? `Đang xử lý ${preprocessCompletedFiles}/${preprocessTotalFiles} file...`
-                                : `Hoàn tất ${readyFilesCount}/${activeFiles.length} file`}
+                                ? `Processing ${preprocessCompletedFiles}/${preprocessTotalFiles} ${preprocessTotalFiles === 1 ? "file" : "files"}...`
+                                : `Completed ${readyFilesCount}/${activeFiles.length} ${activeFiles.length === 1 ? "file" : "files"}`}
                             </span>
                           </span>
                         )}
@@ -2228,9 +2445,9 @@ function RoadmapContent() {
                             <span className="min-w-0 truncate font-mono text-[#374151] dark:text-[#c0caf5]">
                               {isAnyFileChunking
                                 ? uploadProgress?.currentFile
-                                  ? `Đang xử lý ${preprocessCompletedFiles}/${preprocessTotalFiles} file · ${uploadProgress.currentFile}`
-                                  : `Đang xử lý ${preprocessCompletedFiles}/${preprocessTotalFiles} file...`
-                                : `Hoàn tất ${readyFilesCount}/${activeFiles.length} file trong ${uploadSmooth.elapsedSec.toFixed(1)}s`}
+                                  ? `Processing ${preprocessCompletedFiles}/${preprocessTotalFiles} ${preprocessTotalFiles === 1 ? "file" : "files"} · ${uploadProgress.currentFile}`
+                                  : `Processing ${preprocessCompletedFiles}/${preprocessTotalFiles} ${preprocessTotalFiles === 1 ? "file" : "files"}...`
+                                : `Completed ${readyFilesCount}/${activeFiles.length} ${activeFiles.length === 1 ? "file" : "files"} in ${uploadSmooth.elapsedSec.toFixed(1)}s`}
                             </span>
                             <div className="flex shrink-0 items-center gap-2 font-mono text-[10.5px] tabular-nums">
                               <span className="text-[#6B7280] dark:text-[#787c99]">
@@ -2243,7 +2460,7 @@ function RoadmapContent() {
                           </div>
                           <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#CBD5E1]/70 dark:bg-[#24283b]">
                             <div
-                              className={`h-full rounded-full transition-all duration-150 ease-out ${
+                              className={`relative h-full overflow-hidden rounded-full transition-all duration-300 ease-out ${
                                 !isAnyFileChunking && uploadSmooth.isFinished
                                   ? "bg-emerald-500 dark:bg-emerald-400"
                                   : "bg-gradient-to-r from-[#4F46E5] to-[#7c3aed] dark:from-[#7aa2f7] dark:to-[#bb9af7]"
@@ -2251,13 +2468,18 @@ function RoadmapContent() {
                               style={{
                                 width: `${Math.max(2, Math.min(100, uploadSmooth.displayProgress))}%`,
                               }}
-                            />
+                            >
+                              {isAnyFileChunking && <span className="progress-bar-shimmer" />}
+                            </div>
                           </div>
                         </div>
                       )}
 
                       {(() => {
-                        const stageIngestionEta = getIngestionEtaSummary(activeGroup?.files || [])
+                        const stageIngestionEta = getIngestionEtaSummary(activeGroup?.files || [], {
+                          elapsedSec: uploadSmooth.elapsedSec,
+                          completedCount: preprocessCompletedFiles,
+                        })
                         if (!stageIngestionEta) return null
                         return (
                           <div
@@ -2344,25 +2566,28 @@ function RoadmapContent() {
                                 </div>
 
                                 <div className="flex shrink-0 items-center gap-1.5">
-                                  <button
-                                    type="button"
+                                  <ActionButton
+                                    isLoading={togglingRoleFileIds.has(item.id)}
+                                    loadingText="Updating..."
+                                    spinnerClassName="size-2.5"
                                     onClick={() => handleToggleFileRole(item.id)}
-                                    className={`cursor-pointer rounded-md border px-2 py-0.5 font-mono text-[10px] font-bold uppercase transition-colors ${
+                                    className={`inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px] font-bold uppercase transition-colors ${
                                       isSyllabus
                                         ? "border-[#bb9af7]/50 bg-[#bb9af7]/15 text-[#7c3aed] dark:text-[#bb9af7]"
                                         : "border-[#7aa2f7]/50 bg-[#7aa2f7]/15 text-[#1d4ed8] dark:text-[#7aa2f7]"
                                     }`}
                                   >
-                                    {isSyllabus ? "Syllabus" : "Lecture"}
-                                  </button>
-                                  <button
-                                    type="button"
+                                    <span>{isSyllabus ? "Syllabus" : "Lecture"}</span>
+                                  </ActionButton>
+                                  <ActionButton
+                                    isLoading={deletingFileIds.has(item.id)}
+                                    loadingText=""
+                                    icon={<X className="size-3.5" />}
+                                    spinnerClassName="size-3.5"
                                     onClick={() => handleDeleteFile(item.id)}
                                     aria-label={`Remove ${item.name}`}
-                                    className="cursor-pointer rounded p-1 text-[#4B5563] dark:text-[#565f89] hover:bg-red-500/15 hover:text-red-400"
-                                  >
-                                    <X className="size-3.5" />
-                                  </button>
+                                    className="inline-flex cursor-pointer items-center justify-center rounded p-1 text-[#4B5563] dark:text-[#565f89] hover:bg-red-500/15 hover:text-red-400"
+                                  />
                                 </div>
                               </div>
 
@@ -2456,7 +2681,7 @@ function RoadmapContent() {
                           ) : isGenerating ? (
                             <>
                               <Loader2 className="size-3.5 animate-spin" />
-                              <span>Generating...</span>
+                              <span>Starting...</span>
                             </>
                           ) : (
                             <>
@@ -2474,7 +2699,9 @@ function RoadmapContent() {
 
             {(isGenerating || pendingGeneratedRoadmap !== null) && (() => {
               const displayStage = getPipelineDisplay(pipelineStage, pipelineElapsedSec)
-              const isDone = Boolean(pendingGeneratedRoadmap) && pipelineSmooth.isFinished
+              const isDone =
+                (isPipelineCompleting || Boolean(pendingGeneratedRoadmap)) &&
+                pipelineSmooth.isFinished
               const totalFilesCount = pendingGeneratedRoadmap?.filesCount || Math.max(1, activeFiles.length)
               const smoothPct = Math.round(pipelineSmooth.displayProgress)
               const roadmapEta = estimateRoadmapEta(totalFilesCount)
@@ -2517,8 +2744,10 @@ function RoadmapContent() {
                             className="truncate text-[#c0caf5] animate-[pipelineTickerIn_260ms_ease-out]"
                           >
                             {isDone
-                              ? `Hoàn tất ${totalFilesCount}/${totalFilesCount} file trong ${pipelineSmooth.elapsedSec.toFixed(1)}s`
-                              : `${displayStage.label} (${totalFilesCount} file)`}
+                              ? "Skill tree ready!"
+                              : pipelineStage === "generating_nodes" && nodesGenProgress && nodesGenProgress.total > 0
+                              ? `Preparing starter lessons: ${nodesGenProgress.completed}/${nodesGenProgress.readyTarget || Math.min(2, nodesGenProgress.total)} nodes (${nodesGenProgress.total} total)...`
+                              : `${displayStage.label} (${totalFilesCount} ${totalFilesCount === 1 ? "file" : "files"})`}
                           </span>
                         </div>
                         <span className="shrink-0 font-semibold tabular-nums text-[#7aa2f7]">
@@ -2528,13 +2757,19 @@ function RoadmapContent() {
 
                       <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#24283b]">
                         <div
-                          className={`h-full rounded-full transition-all duration-150 ease-out ${
+                          className={`relative h-full overflow-hidden rounded-full ${
+                            pipelineSmooth.isRamping
+                              ? ""
+                              : "transition-all duration-300 ease-out"
+                          } ${
                             isDone
                               ? "bg-emerald-400"
                               : "bg-gradient-to-r from-[#7aa2f7] to-[#7dcfff]"
                           }`}
                           style={{ width: `${Math.max(2, Math.min(100, pipelineSmooth.displayProgress))}%` }}
-                        />
+                        >
+                          {!isDone && <span className="progress-bar-shimmer" />}
+                        </div>
                       </div>
 
                       {!isDone && (
@@ -2542,9 +2777,9 @@ function RoadmapContent() {
                           <Clock className="mt-0.5 size-3.5 shrink-0 text-[#7dcfff]" />
                           <span>
                             <strong className="font-semibold text-[#c0caf5]">
-                              Estimated time: {roadmapEta}.
+                              Estimated: ~2–3 minutes to unlock your first lessons.
                             </strong>{" "}
-                            Feel free to switch tabs and check back in a moment while Zero builds your roadmap.
+                            Remaining nodes will continue generating in the background.
                           </span>
                         </div>
                       )}
@@ -2607,14 +2842,15 @@ function RoadmapContent() {
             </div>
 
             {isGeneratedReady && (
-              <button
-                type="button"
+              <ActionButton
+                isLoading={isResettingGroup}
+                loadingText="Resetting..."
+                icon={<RotateCcw className="size-3.5 transition-transform duration-200 group-hover:-rotate-45" />}
                 onClick={handleResetActiveGroup}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border-subtle bg-surface px-2.5 py-1 text-[11px] font-medium text-text-muted transition-colors hover:text-text-primary"
+                className="group inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-medium text-rose-600 transition-all hover:border-rose-300 hover:bg-rose-100 dark:border-rose-500/35 dark:bg-rose-500/10 dark:text-rose-300 dark:hover:border-rose-400/70 dark:hover:bg-rose-500/20 dark:hover:text-rose-200"
               >
-                <RotateCcw className="size-3 text-primary" />
                 <span>Reset Group</span>
-              </button>
+              </ActionButton>
             )}
           </div>
         </section>
@@ -2728,6 +2964,7 @@ function RoadmapContent() {
                 .map((f) => ({ id: f.id, name: f.name }))}
               needsLazyGen={inspectedNeedsLazyGen}
               isGenerating={generatingNodeId === inspectedNode.id}
+              isEntering={enteringNodeId === inspectedNode.id}
               nodeGenStage={nodeGenStage}
               nodeGenRagDetail={nodeGenRagDetail}
               nodeGenChars={nodeGenChars}
@@ -2903,16 +3140,21 @@ function RoadmapContent() {
 
           <div className="shrink-0 p-3.5 border-t border-[#D1D8E3] bg-[#F8FAFC] dark:border-[#292e42] dark:bg-[#16161e]/90">
             {isGeneratedReady && targetResumeNode ? (
-              <Link
-                href={getWorkspaceRouteForNode(targetResumeNode)}
-                className="flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] px-3 text-xs font-bold text-white shadow-sm transition-all dark:bg-[#7aa2f7] dark:hover:bg-[#89b4fa] dark:text-[#16161e]"
+              <ActionButton
+                isLoading={isResumingWorkspace}
+                loadingText="Opening..."
+                trailingIcon={<ArrowRight className="size-4 stroke-[2.2] shrink-0" />}
+                onClick={() => {
+                  setIsResumingWorkspace(true)
+                  router.push(getWorkspaceRouteForNode(targetResumeNode))
+                }}
+                className="flex h-9 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] px-3 text-xs font-bold text-white shadow-sm transition-all dark:bg-[#7aa2f7] dark:hover:bg-[#89b4fa] dark:text-[#16161e]"
               >
                 <span className="truncate">
                   Resume: {targetResumeNode.shortCode ? `${targetResumeNode.shortCode} ` : ""}
                   {targetResumeNode.label}
                 </span>
-                <ArrowRight className="size-4 stroke-[2.2] shrink-0" />
-              </Link>
+              </ActionButton>
             ) : (
               <button
                 type="button"
@@ -2957,6 +3199,8 @@ function RoadmapContent() {
         onToggleFileRole={handleToggleFileRole}
         onUpdateFilePins={handleUpdateFilePins}
         onDeleteFile={handleDeleteFile}
+        togglingRoleFileIds={togglingRoleFileIds}
+        deletingFileIds={deletingFileIds}
         onRetryFile={handleRetryFile}
         retryingFileIds={retryingFileIds}
         onSyncRoadmap={handleSyncRoadmap}

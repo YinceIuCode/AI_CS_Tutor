@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation"
 import { ChevronDown, LogOut, Terminal, Cpu, User } from "lucide-react"
 import { useAuth } from "@/hooks"
 import { HeaderXpBadge } from "@/components/gamification/HeaderXpBadge"
+import { ActionButton } from "@/components/ui/action-button"
 
 /**
  * Compute avatar initial(s) from the user's full name.
@@ -28,10 +29,19 @@ function getAvatarInitial(fullName?: string, accountType?: string, role?: string
   return cleaned.substring(0, 2).toUpperCase()
 }
 
-export function UserProfileMenu({ compact = false }: { compact?: boolean } = {}) {
+export function UserProfileMenu({
+  compact = false,
+  xpCompact = false,
+  hideUserMetaBelow2xl = false,
+}: {
+  compact?: boolean
+  xpCompact?: boolean
+  hideUserMetaBelow2xl?: boolean
+} = {}) {
   const router = useRouter()
   const { currentUser, logout } = useAuth()
   const [open, setOpen] = React.useState(false)
+  const [isSigningOut, setIsSigningOut] = React.useState(false)
   const menuRef = React.useRef<HTMLDivElement>(null)
 
   const isGuest = currentUser?.accountType === "guest"
@@ -94,14 +104,15 @@ export function UserProfileMenu({ compact = false }: { compact?: boolean } = {})
   }, [])
 
   const handleLogout = () => {
-    setOpen(false)
+    if (isSigningOut) return
+    setIsSigningOut(true)
     logout()
     router.push("/auth")
   }
 
   return (
     <div className="flex shrink-0 items-center gap-2">
-      <HeaderXpBadge compact={compact} />
+      <HeaderXpBadge compact={xpCompact} />
       <div ref={menuRef} className="relative">
       <button
         type="button"
@@ -111,6 +122,8 @@ export function UserProfileMenu({ compact = false }: { compact?: boolean } = {})
         className={
           compact
             ? "flex cursor-pointer items-center justify-center rounded-full p-0.5 transition-all hover:ring-2 hover:ring-[#7aa2f7]/60"
+            : hideUserMetaBelow2xl
+            ? "flex cursor-pointer items-center gap-1.5 2xl:gap-2.5 rounded-full py-1 pr-1.5 2xl:pr-2.5 pl-1 transition-colors hover:bg-surface/40"
             : "flex cursor-pointer items-center gap-2.5 rounded-full py-1 pr-2.5 pl-1 transition-colors hover:bg-surface/40"
         }
       >
@@ -128,7 +141,7 @@ export function UserProfileMenu({ compact = false }: { compact?: boolean } = {})
         )}
         {!compact && (
           <>
-            <div className="hidden text-left sm:block min-w-0">
+            <div className={hideUserMetaBelow2xl ? "hidden text-left 2xl:block min-w-0" : "hidden text-left sm:block min-w-0"}>
               <div className="text-xs leading-tight font-semibold text-text-primary truncate max-w-[120px]">
                 {displayName}
               </div>
@@ -204,14 +217,15 @@ export function UserProfileMenu({ compact = false }: { compact?: boolean } = {})
               </Link>
             )}
 
-            <button
-              type="button"
+            <ActionButton
+              isLoading={isSigningOut}
+              loadingText="Signing out..."
+              icon={<LogOut className="size-3.5" />}
               onClick={handleLogout}
               className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-semibold text-danger transition-colors hover:bg-danger/12"
             >
-              <LogOut className="size-3.5" />
               <span>Log Out</span>
-            </button>
+            </ActionButton>
           </div>
         </div>
       )}

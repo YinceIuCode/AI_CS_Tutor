@@ -29,6 +29,7 @@ import {
   type RoadmapNodeOption,
 } from "@/components/roadmap/RagGroupsSidebar"
 import { getFileProgressDisplay } from "@/services"
+import { ActionButton } from "@/components/ui/action-button"
 
 export interface RagSourcesModalProps {
   open: boolean
@@ -44,6 +45,8 @@ export interface RagSourcesModalProps {
   onToggleFileRole: (fileId: string) => void
   onUpdateFilePins: (fileId: string, pinnedNodeIds: string[]) => void
   onDeleteFile: (fileId: string) => void
+  togglingRoleFileIds?: Set<string>
+  deletingFileIds?: Set<string>
   onRetryFile?: (fileId: string) => void
   retryingFileIds?: Set<string>
   onSyncRoadmap?: () => void
@@ -237,6 +240,8 @@ export function RagSourcesModal({
   onToggleFileRole,
   onUpdateFilePins,
   onDeleteFile,
+  togglingRoleFileIds,
+  deletingFileIds,
   onRetryFile,
   retryingFileIds,
   onSyncRoadmap,
@@ -375,19 +380,16 @@ export function RagSourcesModal({
                 Core courses: instant · New subjects: ~1–3 min
               </p>
             </div>
-            <button
-              type="button"
-              disabled={isSyncingRoadmap || isProcessing}
+            <ActionButton
+              isLoading={isSyncingRoadmap}
+              disabled={isProcessing}
+              loadingText="Syncing..."
+              icon={<RefreshCw className="size-3.5" />}
               onClick={onSyncRoadmap}
               className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-purple-500/40 bg-purple-500/20 px-3 py-1.5 font-mono text-[11px] font-semibold text-purple-800 hover:bg-purple-500/30 disabled:cursor-not-allowed disabled:opacity-50 dark:text-purple-100 transition-colors"
             >
-              {isSyncingRoadmap ? (
-                <Loader2 className="size-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="size-3.5" />
-              )}
-              <span>{isSyncingRoadmap ? "Syncing..." : "Sync Roadmap"}</span>
-            </button>
+              <span>Sync Roadmap</span>
+            </ActionButton>
           </div>
         )}
 
@@ -550,18 +552,20 @@ export function RagSourcesModal({
                               </span>
                               <span className="text-[#94A3B8] dark:text-slate-600">·</span>
                               {renderStatusMeta(file)}
-                              <button
-                                type="button"
+                              <ActionButton
+                                isLoading={Boolean(togglingRoleFileIds?.has(file.id))}
+                                loadingText="Updating..."
+                                spinnerClassName="size-2.5"
                                 onClick={() => onToggleFileRole(file.id)}
                                 title="Click to toggle Lecture / Syllabus role"
-                                className={`cursor-pointer rounded px-1.5 py-0.5 font-mono text-[9.5px] font-bold uppercase tracking-wider transition-colors ${
+                                className={`inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[9.5px] font-bold uppercase tracking-wider transition-colors ${
                                   file.role === "syllabus"
                                     ? "bg-purple-500/15 text-purple-700 hover:bg-purple-500/25 dark:text-purple-300"
                                     : "bg-sky-500/12 text-[#1D6FA5] hover:bg-sky-500/20 dark:bg-[#7aa2f7]/15 dark:text-[#7dcfff]"
                                 }`}
                               >
-                                {file.role}
-                              </button>
+                                <span>{file.role}</span>
+                              </ActionButton>
                             </div>
                           </div>
                         </div>
@@ -592,15 +596,16 @@ export function RagSourcesModal({
                             </button>
                           )}
 
-                          <button
-                            type="button"
+                          <ActionButton
+                            isLoading={Boolean(deletingFileIds?.has(file.id))}
+                            loadingText=""
+                            icon={<Trash2 className="size-3.5" />}
+                            spinnerClassName="size-3.5"
                             onClick={() => onDeleteFile(file.id)}
                             aria-label={`Delete ${file.name}`}
-                            title="Delete document"
+                            title={deletingFileIds?.has(file.id) ? "Deleting..." : "Delete document"}
                             className="flex size-7 cursor-pointer items-center justify-center rounded-md border border-transparent text-[#64748B] hover:border-red-500/30 hover:bg-red-500/10 hover:text-red-500 dark:text-slate-500 dark:hover:text-red-400 transition-colors"
-                          >
-                            <Trash2 className="size-3.5" />
-                          </button>
+                          />
                         </div>
                       </div>
 

@@ -173,14 +173,17 @@ def _fetch_node_and_rag_chunks_sync(
     if not chunks:
         try:
             docs = DatabaseService.get_documents_by_group(str(group_id))
-            file_hashes = [
+            lecture_hashes = [
                 str(d.get("file_hash"))
                 for d in docs
                 if d.get("file_hash") and str(d.get("role") or "lecture").lower() != "syllabus"
             ]
-            if file_hashes:
+            fallback_hashes = lecture_hashes or [
+                str(d.get("file_hash")) for d in docs if d.get("file_hash")
+            ]
+            if fallback_hashes:
                 chunks = DatabaseService.get_chunks_by_file_hashes(
-                    file_hashes, limit=MAX_RAG_CHUNKS
+                    fallback_hashes, limit=MAX_RAG_CHUNKS
                 )
         except Exception:
             chunks = []

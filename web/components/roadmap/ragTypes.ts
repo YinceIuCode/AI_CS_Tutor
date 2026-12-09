@@ -106,12 +106,38 @@ export function parseSizeLabelToBytes(sizeLabel?: string): number {
   return value
 }
 
-export function estimateIngestionEta(totalBytes: number, fileCount: number): string {
-  const mb = Math.max(0, totalBytes) / (1024 * 1024)
-  if (mb > 35 || fileCount > 10) return "~4–6 minutes"
-  if (mb >= 15 || fileCount >= 6) return "~2–4 minutes"
-  if (mb >= 5 || fileCount >= 3) return "~1–2 minutes"
-  return "~30–60 seconds"
+function formatSecondsRange(lowSec: number, highSec: number): string {
+  const lo = Math.max(5, Math.round(lowSec))
+  const hi = Math.max(lo + 3, Math.round(highSec))
+  if (hi < 90) {
+    return `~${lo}–${hi} seconds`
+  }
+  const loMin = Math.max(1, Math.floor(lo / 60))
+  const hiMin = Math.max(loMin, Math.ceil(hi / 60))
+  if (loMin === hiMin) {
+    return `~${loMin} ${loMin === 1 ? "minute" : "minutes"}`
+  }
+  return `~${loMin}–${hiMin} minutes`
+}
+
+export function estimateIngestionEta(
+  _totalBytes: number,
+  fileCount: number,
+  elapsedSec?: number,
+  completedCount?: number
+): string {
+  const remaining = Math.max(1, fileCount)
+  if (
+    typeof completedCount === "number" &&
+    completedCount >= 1 &&
+    typeof elapsedSec === "number" &&
+    elapsedSec >= 1.5
+  ) {
+    const avgSecPerFile = Math.min(20, Math.max(2, elapsedSec / completedCount))
+    const estRemaining = remaining * avgSecPerFile
+    return formatSecondsRange(estRemaining * 0.85, estRemaining * 1.15)
+  }
+  return formatSecondsRange(remaining * 5, remaining * 8)
 }
 
 export function estimateRoadmapEta(docCount: number): string {
@@ -120,7 +146,10 @@ export function estimateRoadmapEta(docCount: number): string {
   return "~45–90 seconds"
 }
 
-export function getIngestionEtaSummary(files: RagFile[]): {
+export function getIngestionEtaSummary(
+  files: RagFile[],
+  options?: { elapsedSec?: number; completedCount?: number }
+): {
   activeCount: number
   isCacheHit: boolean
   etaLabel: string
@@ -141,7 +170,12 @@ export function getIngestionEtaSummary(files: RagFile[]): {
   return {
     activeCount: active.length,
     isCacheHit,
-    etaLabel: estimateIngestionEta(totalBytes, active.length),
+    etaLabel: estimateIngestionEta(
+      totalBytes,
+      active.length,
+      options?.elapsedSec,
+      options?.completedCount
+    ),
   }
 }
 

@@ -584,6 +584,7 @@ def process_uploaded_pdf_background(
     force_reindex: bool = False,
     file_name: str | None = None,
 ) -> None:
+    normalized_role = "syllabus" if str(role or "").strip().lower() == "syllabus" else "lecture"
     cache_document_bytes(doc_id, file_bytes)
     set_ingestion_progress(doc_id, stage="queued", processed_chunks=0, total_chunks=0)
     with _INGESTION_LOCK:
@@ -594,19 +595,6 @@ def process_uploaded_pdf_background(
             full_text = "\n".join(f"(Page {p}) {txt}" for p, txt in pages)
             if full_text:
                 cache_document_text(file_hash, full_text)
-
-            if role == "syllabus":
-                DatabaseService.update_document(
-                    doc_id,
-                    {
-                        "status": "indexed",
-                        "page_count": page_count,
-                        "chunks_count": 0,
-                    },
-                )
-                clear_cached_document_bytes(doc_id)
-                set_ingestion_progress(doc_id, stage="done", processed_chunks=0, total_chunks=0)
-                return
 
             if force_reindex:
                 try:
@@ -631,7 +619,13 @@ def process_uploaded_pdf_background(
                         processed_chunks=cached_count,
                         total_chunks=cached_count,
                     )
-                    if group_id:
+                    logger.info(
+                        "[Ingestion] file=%s role=%s cached_chunks=%d",
+                        file_name or doc_id,
+                        normalized_role,
+                        cached_count,
+                    )
+                    if group_id and normalized_role == "lecture":
                         from services.rag.roadmap_pipeline import refresh_ungrounded_nodes_for_group
 
                         refresh_ungrounded_nodes_for_group(group_id)
@@ -729,8 +723,9 @@ def process_uploaded_pdf_background(
             )
             clear_cached_document_bytes(doc_id)
             logger.info(
-                "[Ingestion] file=%s total=%d reused=%d embedded=%d",
+                "[Ingestion] file=%s role=%s total=%d reused=%d embedded=%d",
                 file_name or doc_id,
+                normalized_role,
                 total_chunks,
                 reused_count,
                 embedded_count,
@@ -746,7 +741,11 @@ def process_uploaded_pdf_background(
 
                 refresh_ungrounded_nodes_for_group(group_id)
         except Exception as exc:
-            logger.exception("PDF background ingestion failed for doc_id=%s", doc_id)
+            logger.exception(
+                "PDF background ingestion failed for doc_id=%s role=%s",
+                doc_id,
+                normalized_role,
+            )
             error_detail = sanitize_postgres_text(str(exc)).strip()[:800] or "Embedding failed"
             set_ingestion_progress(
                 doc_id,

@@ -18,7 +18,20 @@ export interface NextLevelNode {
   description?: string
   complexity?: string
   firstTaskType?: "theory" | "quiz" | "coding" | string
+  isCapstone?: boolean
 }
+
+export interface CapstoneProgressInfo {
+  completedLeaves: number
+  totalLeaves: number
+}
+
+export type NextTargetKind =
+  | "course_completed"
+  | "capstone"
+  | "child"
+  | "other_branch"
+  | null
 
 export interface CompletedNodeInfo {
   id: string
@@ -43,9 +56,15 @@ export interface GamificationRewardPayload {
   newlyUnlocked?: AchievementItem[]
   xpEarned?: number
   nodeCompleted?: boolean
+  newlyCompleted?: boolean
+  newly_completed?: boolean
   completedNode?: CompletedNodeInfo | null
   nextNodes?: NextLevelNode[]
   nodeEvaluation?: NodeEvaluation | null
+  courseCompleted?: boolean
+  capstoneJustUnlocked?: boolean
+  nextTargetKind?: NextTargetKind
+  capstoneProgress?: CapstoneProgressInfo | null
 }
 
 export interface GamificationSummary {
@@ -84,7 +103,9 @@ export function dispatchGamificationRewards(
   if (typeof window === "undefined" || !payload) return
   const hasBadges = Array.isArray(payload.newlyUnlocked) && payload.newlyUnlocked.length > 0
   const hasXp = typeof payload.xpEarned === "number" && payload.xpEarned > 0
-  const hasNodeClear = Boolean(payload.nodeCompleted)
+  const hasNodeClear = Boolean(
+    payload.newlyCompleted ?? payload.newly_completed ?? payload.nodeCompleted
+  )
   if (!hasBadges && !hasXp && !hasNodeClear) return
   window.dispatchEvent(
     new CustomEvent<GamificationRewardPayload>(GAMIFICATION_REWARD_EVENT, {

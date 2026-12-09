@@ -292,3 +292,39 @@ export async function evaluateQuizAnswer(
     return null
   }
 }
+
+export interface RegenerateNodeTaskResponse {
+  nodeId: string
+  taskType: "quiz" | "coding"
+  task: any
+  isPracticeMode: boolean
+  isCapstone: boolean
+}
+
+export async function regenerateNodeQuiz(
+  nodeId: string
+): Promise<RegenerateNodeTaskResponse> {
+  const res = await apiClient.post<any>(
+    `/api/nodes/${encodeURIComponent(nodeId)}/quiz/regenerate`,
+    {}
+  )
+  const payload = res?.data ?? res
+  if (!payload || !payload.task) {
+    throw new Error(res?.message || "Failed to generate a new quiz.")
+  }
+  return payload as RegenerateNodeTaskResponse
+}
+
+export async function regenerateNodeCoding(
+  nodeId: string
+): Promise<RegenerateNodeTaskResponse> {
+  const res = await apiClient.post<any>(
+    `/api/nodes/${encodeURIComponent(nodeId)}/coding/regenerate`,
+    {}
+  )
+  const payload = res?.data ?? res
+  if (!payload || !payload.task) {
+    throw new Error(res?.message || "Failed to generate a new coding problem.")
+  }
+  return payload as RegenerateNodeTaskResponse
+}

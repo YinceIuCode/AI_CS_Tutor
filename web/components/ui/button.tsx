@@ -1,5 +1,6 @@
 import { Button as ButtonPrimitive } from "@base-ui/react/button"
 import { cva, type VariantProps } from "class-variance-authority"
+import { Loader2 } from "lucide-react"
 import { cn } from "cn"
 
 const buttonVariants = cva(
@@ -43,14 +44,36 @@ function Button({
   className,
   variant = "default",
   size = "default",
+  isLoading = false,
+  loadingText,
+  disabled,
+  children,
   ...props
-}: ButtonPrimitive.Props & VariantProps<typeof buttonVariants>) {
+}: ButtonPrimitive.Props &
+  VariantProps<typeof buttonVariants> & {
+    isLoading?: boolean
+    loadingText?: React.ReactNode
+  }) {
   return (
     <ButtonPrimitive
       data-slot="button"
-      className={cn(buttonVariants({ variant, size, className }))}
+      disabled={Boolean(disabled || isLoading)}
+      aria-busy={isLoading || undefined}
+      className={cn(
+        buttonVariants({ variant, size, className }),
+        isLoading && "opacity-70 cursor-not-allowed pointer-events-none"
+      )}
       {...props}
-    />
+    >
+      {isLoading ? (
+        <>
+          <Loader2 className="size-3.5 animate-spin shrink-0" />
+          {loadingText !== undefined ? loadingText : children}
+        </>
+      ) : (
+        children
+      )}
+    </ButtonPrimitive>
   )
 }
 

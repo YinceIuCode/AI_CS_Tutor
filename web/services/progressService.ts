@@ -288,13 +288,24 @@ export async function syncTaskProgressToSupabase(
       )
       const data = res?.data ?? res
       if (data && typeof data === "object") {
+        const isNewlyCompleted =
+          typeof data.newlyCompleted === "boolean"
+            ? data.newlyCompleted
+            : typeof data.newly_completed === "boolean"
+            ? data.newly_completed
+            : Boolean(data.nodeCompleted)
         rewards = {
           newlyUnlocked: Array.isArray(data.newlyUnlocked) ? data.newlyUnlocked : [],
           xpEarned: typeof data.xpEarned === "number" ? data.xpEarned : 0,
           nodeCompleted: Boolean(data.nodeCompleted),
+          newlyCompleted: isNewlyCompleted,
           completedNode: data.completedNode || null,
           nextNodes: Array.isArray(data.nextNodes) ? data.nextNodes : [],
           nodeEvaluation: data.nodeEvaluation || null,
+          courseCompleted: Boolean(data.courseCompleted),
+          capstoneJustUnlocked: Boolean(data.capstoneJustUnlocked),
+          nextTargetKind: data.nextTargetKind ?? null,
+          capstoneProgress: data.capstoneProgress ?? null,
         }
         dispatchGamificationRewards(rewards)
       }

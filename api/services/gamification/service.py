@@ -292,16 +292,16 @@ def compute_node_evaluation(
 
     if score >= 90:
         rank = "S"
-        feedback = "Xuất sắc! Bạn nắm vững lý thuyết và triển khai cực kỳ chính xác."
+        feedback = "Excellent! You mastered the theory and applied it accurately."
     elif score >= 80:
         rank = "A"
-        feedback = "Rất tốt! Tư duy thuật toán rõ ràng, chỉ còn vài điểm nhỏ cần trau chuốt."
+        feedback = "Great work! Your problem-solving is solid, with only minor details to polish."
     elif score >= 65:
         rank = "B"
-        feedback = "Hoàn thành tốt! Bạn đã nắm cốt lõi, có thể tối ưu thêm để đạt độ chính xác cao hơn."
+        feedback = "Well done! You grasped the core concepts — a bit more practice will sharpen your precision."
     else:
         rank = "C"
-        feedback = "Bạn đã hoàn thành nhưng nền tảng phần này chưa thật vững — nên ôn luyện thêm!"
+        feedback = "Completed, but the fundamentals here still need reinforcement — consider reviewing and retrying."
 
     return {
         "score": score,
@@ -339,9 +339,15 @@ def evaluate_task_completion_rewards(
             "newlyUnlocked": [],
             "xpEarned": 0,
             "nodeCompleted": False,
+            "newlyCompleted": False,
+            "newly_completed": False,
             "completedNode": None,
             "nextNodes": [],
             "nodeEvaluation": None,
+            "courseCompleted": False,
+            "capstoneJustUnlocked": False,
+            "nextTargetKind": None,
+            "capstoneProgress": None,
         }
 
     target_task_id = str(task_id) if task_id and str(task_id) in newly_completed_ids else newly_completed_ids[-1]
@@ -360,6 +366,23 @@ def evaluate_task_completion_rewards(
     completed_node_tasks: list[dict[str, Any]] = []
     next_nodes: list[dict[str, Any]] = []
     evaluated_after: list[dict[str, Any]] = []
+    course_completed = False
+    capstone_just_unlocked = False
+    next_target_kind: str | None = None
+    capstone_progress: dict[str, int] | None = None
+
+    def _is_capstone_node(node_obj: dict[str, Any] | None) -> bool:
+        if not isinstance(node_obj, dict):
+            return False
+        prof = (
+            node_obj.get("socratic_profile")
+            if isinstance(node_obj.get("socratic_profile"), dict)
+            else {}
+        )
+        if bool(node_obj.get("is_capstone") or prof.get("is_capstone")):
+            return True
+        ntype = str(node_obj.get("node_type") or prof.get("node_type") or "").lower()
+        return ntype == "capstone"
 
     if target_node_id:
         try:
@@ -398,13 +421,88 @@ def evaluate_task_completion_rewards(
                         "shortCode": after_target.get("short_code") or "01",
                         "label": after_target.get("label") or target_node_id,
                     }
-                    for candidate in evaluated_after:
-                        cid = str(candidate.get("id") or "")
-                        if not cid or cid == target_node_id:
-                            continue
-                        prereqs = [str(p) for p in (candidate.get("prerequisites") or []) if p]
-                        if target_node_id in prereqs and candidate.get("status") == "current":
-                            next_nodes.append(_serialize_next_node(candidate))
+
+                    capstone_node = next(
+                        (n for n in evaluated_after if _is_capstone_node(n)),
+                        None,
+                    )
+                    if capstone_node:
+                        cap_prereqs = [
+                            str(p)
+                            for p in (capstone_node.get("prerequisites") or [])
+                            if p and str(p) in after_by_id
+                        ]
+                        if cap_prereqs:
+                            completed_leaves = sum(
+                                1
+                                for pid in cap_prereqs
+                                if after_by_id[pid].get("status") == "completed"
+                            )
+                            capstone_progress = {
+                                "completedLeaves": completed_leaves,
+                                "totalLeaves": len(cap_prereqs),
+                            }
+
+                    is_current_capstone = _is_capstone_node(after_target)
+                    all_group_completed = all(
+                        n.get("status") == "completed" for n in evaluated_after
+                    )
+
+                    if is_current_capstone or all_group_completed:
+                        course_completed = True
+                        next_target_kind = "course_completed"
+                        next_nodes = []
+                    else:
+                        cap_id = str(capstone_node.get("id") or "") if capstone_node else ""
+                        cap_before = before_by_id.get(cap_id) if cap_id else None
+                        cap_unlocked_now = bool(
+                            capstone_node
+                            and capstone_node.get("status") == "current"
+                            and (not cap_before or cap_before.get("status") != "current")
+                        )
+                        if cap_unlocked_now and capstone_node:
+                            capstone_just_unlocked = True
+                            next_target_kind = "capstone"
+                            cap_serialized = _serialize_next_node(capstone_node)
+                            cap_serialized["isCapstone"] = True
+                            next_nodes = [cap_serialized]
+                        else:
+                            direct_children = [
+                                c
+                                for c in evaluated_after
+                                if str(c.get("id") or "")
+                                and str(c.get("id") or "") != target_node_id
+                                and not _is_capstone_node(c)
+                                and target_node_id
+                                in [str(p) for p in (c.get("prerequisites") or []) if p]
+                                and c.get("status") == "current"
+                            ]
+                            if direct_children:
+                                next_target_kind = "child"
+                                next_nodes = [
+                                    _serialize_next_node(c) for c in direct_children
+                                ]
+                            else:
+                                other_active = sorted(
+                                    (
+                                        c
+                                        for c in evaluated_after
+                                        if str(c.get("id") or "")
+                                        and str(c.get("id") or "") != target_node_id
+                                        and not _is_capstone_node(c)
+                                        and c.get("status") == "current"
+                                    ),
+                                    key=lambda n: int(n.get("sequence_order") or 999),
+                                )
+                                if other_active:
+                                    next_target_kind = "other_branch"
+                                    next_nodes = [_serialize_next_node(other_active[0])]
+                                elif capstone_node and capstone_node.get("status") == "current":
+                                    capstone_just_unlocked = True
+                                    next_target_kind = "capstone"
+                                    cap_serialized = _serialize_next_node(capstone_node)
+                                    cap_serialized["isCapstone"] = True
+                                    next_nodes = [cap_serialized]
         elif target_node:
             try:
                 node_tasks = DatabaseService.get_tasks_by_node_id(target_node_id) or []
@@ -463,9 +561,15 @@ def evaluate_task_completion_rewards(
         "newlyUnlocked": newly_unlocked,
         "xpEarned": task_xp + badge_xp,
         "nodeCompleted": node_completed,
+        "newlyCompleted": node_completed,
+        "newly_completed": node_completed,
         "completedNode": completed_node_payload,
         "nextNodes": next_nodes,
         "nodeEvaluation": node_evaluation,
+        "courseCompleted": course_completed,
+        "capstoneJustUnlocked": capstone_just_unlocked,
+        "nextTargetKind": next_target_kind,
+        "capstoneProgress": capstone_progress,
     }
 
 

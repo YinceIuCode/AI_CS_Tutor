@@ -24,6 +24,7 @@ import {
   type RagFileRole,
 } from "@/components/roadmap/ragTypes"
 import { getFileProgressDisplay } from "@/services"
+import { ActionButton } from "@/components/ui/action-button"
 
 export interface RoadmapNodeOption {
   id: string
@@ -41,6 +42,8 @@ export interface RagGroupsSidebarProps {
   onToggleFileRole: (fileId: string) => void
   onUpdateFilePins: (fileId: string, pinnedNodeIds: string[]) => void
   onDeleteFile: (fileId: string) => void
+  togglingRoleFileIds?: Set<string>
+  deletingFileIds?: Set<string>
   onRetryFile?: (fileId: string) => void
   retryingFileIds?: Set<string>
   onSyncRoadmap?: () => void
@@ -294,6 +297,8 @@ export function RagGroupsSidebar({
   onToggleFileRole,
   onUpdateFilePins,
   onDeleteFile,
+  togglingRoleFileIds,
+  deletingFileIds,
   onRetryFile,
   retryingFileIds,
   onSyncRoadmap,
@@ -547,27 +552,30 @@ export function RagGroupsSidebar({
                   </div>
 
                   <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
+                    <ActionButton
+                      isLoading={Boolean(togglingRoleFileIds?.has(file.id))}
+                      loadingText="Updating..."
+                      spinnerClassName="size-2.5"
                       onClick={() => onToggleFileRole(file.id)}
                       title="Click to switch between Syllabus and Lecture"
-                      className={`cursor-pointer rounded-md border px-1.5 py-0.5 font-mono text-[9.5px] font-bold uppercase transition-colors ${
+                      className={`inline-flex cursor-pointer items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[9.5px] font-bold uppercase transition-colors ${
                         isSyllabus
                           ? "border-[#bb9af7]/50 bg-[#bb9af7]/15 text-[#7c3aed] dark:text-[#bb9af7]"
                           : "border-[#7aa2f7]/50 bg-[#7aa2f7]/15 text-[#1d4ed8] dark:text-[#7aa2f7]"
                       }`}
                     >
-                      {isSyllabus ? "Syllabus" : "Lecture"}
-                    </button>
+                      <span>{isSyllabus ? "Syllabus" : "Lecture"}</span>
+                    </ActionButton>
 
-                    <button
-                      type="button"
+                    <ActionButton
+                      isLoading={Boolean(deletingFileIds?.has(file.id))}
+                      loadingText=""
+                      icon={<Trash2 className="size-3.5" />}
+                      spinnerClassName="size-3.5"
                       onClick={() => onDeleteFile(file.id)}
-                      title="Remove PDF"
-                      className="cursor-pointer rounded p-1 text-[#4B5563] dark:text-[#565f89] hover:bg-red-500/15 hover:text-red-500 dark:hover:text-red-400 transition-colors"
-                    >
-                      <Trash2 className="size-3.5" />
-                    </button>
+                      title={deletingFileIds?.has(file.id) ? "Deleting..." : "Remove PDF"}
+                      className="inline-flex cursor-pointer items-center justify-center rounded p-1 text-[#4B5563] dark:text-[#565f89] hover:bg-red-500/15 hover:text-red-500 dark:hover:text-red-400 transition-colors"
+                    />
                   </div>
                 </div>
 
