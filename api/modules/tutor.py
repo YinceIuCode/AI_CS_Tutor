@@ -447,7 +447,7 @@ def build_tutor_messages(
             sibling_block = "\n\nOTHER NODES IN THIS ROADMAP:\n" + "\n".join(sibling_lines)
 
     system_prompt = (
-        "You are Zero, a Socratic CS tutor for OffByOne.\n"
+        "You are OffByOne AI, a Socratic CS tutor for OffByOne.\n"
         "Core Rules:\n"
         "- Keep responses concise (max 4-6 sentences).\n"
         f"- {LANGUAGE_POLICY_CHAT}\n"
@@ -735,7 +735,7 @@ async def tutor_chat(
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            err_msg = f"Zero is temporarily unavailable ({type(exc).__name__})."
+            err_msg = f"OffByOne AI is temporarily unavailable ({type(exc).__name__})."
             yield f"event: error\ndata: {json.dumps({'type': 'error', 'content': err_msg})}\n\n"
 
     return StreamingResponse(

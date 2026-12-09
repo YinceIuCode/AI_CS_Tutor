@@ -14,7 +14,7 @@ class AIService:
         socratic_profile: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         system_prompt = (
-            "You are the Socratic AI Tutor for OffByOne, specializing in Computer Science. "
+            "You are OffByOne AI, the Socratic AI Tutor for OffByOne, specializing in Computer Science. "
             "PEDAGOGICAL RULE: Never provide the direct solution code. Instead, analyze the student's code "
             "or question and ask 1-2 thought-provoking guiding questions that lead them to discover the answer "
             "themselves. Match the language of the student's question. Keep your response concise and clear."

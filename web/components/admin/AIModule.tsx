@@ -126,7 +126,7 @@ export function AIModule({ onShowToast }: AIModuleProps) {
                   </div>
                   <div>
                     <p className="text-xs font-bold text-slate-100">Fast LLM</p>
-                    <p className="text-[10.5px] text-slate-400">Theory, Quiz &amp; Zero Fallback</p>
+                    <p className="text-[10.5px] text-slate-400">Theory, Quiz &amp; OffByOne AI Fallback</p>
                   </div>
                 </div>
                 <span className="size-2 rounded-full bg-emerald-400" />
@@ -148,7 +148,7 @@ export function AIModule({ onShowToast }: AIModuleProps) {
                   </div>
                   <div>
                     <p className="text-xs font-bold text-slate-100">Strong Reasoning LLM</p>
-                    <p className="text-[10.5px] text-slate-400">DAG, Coding &amp; Zero Chat</p>
+                    <p className="text-[10.5px] text-slate-400">DAG, Coding &amp; OffByOne AI Chat</p>
                   </div>
                 </div>
                 <span

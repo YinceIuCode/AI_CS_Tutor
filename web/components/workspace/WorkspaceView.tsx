@@ -2552,7 +2552,7 @@ function WorkspaceViewInner({
               }
             }}
             className={cn(
-              "inline-flex h-8 items-center gap-2 rounded-lg border px-3 text-xs font-bold transition-all shadow-xs cursor-pointer",
+              "inline-flex h-8 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold transition-all shadow-xs cursor-pointer",
               (
                 activeMode === "coding" && codingMode === "visualize"
                   ? vizRightTab === "zero"
@@ -2561,14 +2561,14 @@ function WorkspaceViewInner({
                 ? "border-[#4F46E5] bg-[#E0E7FF] text-[#3730A3] dark:border-indigo-400 dark:bg-indigo-500/30 dark:text-white"
                 : "border-[#C7D2FE] bg-[#EEF2FF] text-[#4F46E5] hover:bg-[#E0E7FF] dark:border-indigo-500/40 dark:bg-indigo-500/15 dark:text-indigo-300 dark:hover:bg-indigo-500/25"
             )}
-            title="Toggle Zero Socratic Companion"
+            title="Toggle OffByOne AI Socratic Companion"
           >
             <span className="relative flex size-2 shrink-0">
               <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
               <span className="relative inline-flex size-2 rounded-full bg-emerald-500" />
             </span>
             <Sparkles className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />
-            <span>Zero</span>
+            <span>OffByOne AI</span>
           </button>
 
           <div className="h-4 w-px bg-[#D1D8E3] dark:bg-slate-800 hidden sm:block" />
@@ -2999,8 +2999,8 @@ function WorkspaceViewInner({
                               </span>
                               <span className="text-rose-900/90 dark:text-rose-100/90">
                                 {currentQSelectedOption
-                                  ? "Try reviewing Theory or asking Zero for a hint before retrying."
-                                  : "This question was left unanswered. Review Theory or ask Zero for a hint before retrying."}
+                                  ? "Try reviewing Theory or asking OffByOne for a hint before retrying."
+                                  : "This question was left unanswered. Review Theory or ask OffByOne for a hint before retrying."}
                               </span>
                             </p>
                           </div>
@@ -3346,7 +3346,7 @@ function WorkspaceViewInner({
                           >
                             <span className="flex items-center gap-2">
                               <Bot className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />
-                              <span>Ask Zero for a Hint</span>
+                              <span>Ask OffByOne for a Hint</span>
                             </span>
                             <Sparkles className="size-3 text-[#4F46E5] dark:text-indigo-400" />
                           </button>
@@ -3814,7 +3814,7 @@ function WorkspaceViewInner({
                         [
                           { id: "inspector", label: "Inspector", icon: Layers },
                           { id: "problem", label: "Problem", icon: BookOpen },
-                          { id: "zero", label: "Zero AI", icon: Bot },
+                          { id: "zero", label: "OffByOne AI", icon: Bot },
                         ] as const
                       ).map((tab) => {
                         const Icon = tab.icon
@@ -3900,7 +3900,7 @@ function WorkspaceViewInner({
           <div
             role="separator"
             tabIndex={0}
-            aria-label="Resize Zero AI sidebar divider"
+            aria-label="Resize OffByOne AI sidebar divider"
             title="Drag to resize · Double-click to reset"
             onMouseDown={handleStartResizeZeroCol}
             onDoubleClick={handleResetZeroWidth}
@@ -3927,7 +3927,7 @@ function WorkspaceViewInner({
               />
             )}
             <aside
-              aria-label="Zero Socratic Companion"
+              aria-label="OffByOne AI Socratic Companion"
               style={
                 activeMode === "coding" && isXlViewport
                   ? { width: `${zeroWidthPx}px` }
@@ -3976,9 +3976,9 @@ function WorkspaceViewInner({
         <div className="fixed bottom-4 left-1/2 z-[90] flex -translate-x-1/2 items-center gap-3 rounded-xl border border-amber-500/35 bg-[#111524]/95 px-4 py-2.5 text-xs text-slate-200 shadow-2xl backdrop-blur-md">
           <Lightbulb className="size-4 shrink-0 text-amber-400" />
           <span className="max-w-xs sm:max-w-md">
-            Gặp khó khăn ở phần này? Thử ôn lại{" "}
-            <strong className="text-slate-100">Theory</strong> hoặc nhờ{" "}
-            <strong className="text-indigo-300">Zero AI</strong> gợi ý.
+            Having trouble here? Try reviewing{" "}
+            <strong className="text-slate-100">Theory</strong> or ask{" "}
+            <strong className="text-indigo-300">OffByOne AI</strong> for a hint.
           </span>
           {node.tasks[0] && (
             <button

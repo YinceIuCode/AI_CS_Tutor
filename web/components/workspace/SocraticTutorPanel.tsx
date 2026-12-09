@@ -105,7 +105,7 @@ function ZeroThinkingIndicator({ activeMode }: { activeMode: "theory" | "quiz" |
       ? activeMode === "coding"
         ? "Inspecting your code..."
         : "Scanning lecture context..."
-      : "Zero is thinking..."
+      : "OffByOne AI is thinking..."
 
   return (
     <div className="flex items-center gap-2.5 py-0.5">
@@ -333,7 +333,7 @@ export function SocraticTutorPanel({
                   item.id === assistantItemId
                     ? {
                         ...item,
-                        content: evt.content || "Zero encountered an error while responding.",
+                        content: evt.content || "OffByOne AI encountered an error while responding.",
                         isStreaming: false,
                         isError: true,
                       }
@@ -363,7 +363,7 @@ export function SocraticTutorPanel({
                     item.content ||
                     (aborted
                       ? "Stopped."
-                      : err?.message || "Unable to reach Zero right now."),
+                      : err?.message || "Unable to reach OffByOne AI right now."),
                   isStreaming: false,
                   isError: !aborted && !item.content,
                 }
@@ -491,7 +491,7 @@ export function SocraticTutorPanel({
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <h2 className="text-sm font-bold text-[#111827] dark:text-slate-100 tracking-tight">
-                  Zero
+                  OffByOne AI
                 </h2>
               </div>
               <p className="mt-0.5 truncate text-[10.5px] text-[#4B5563] dark:text-slate-400">
@@ -520,7 +520,7 @@ export function SocraticTutorPanel({
               <button
                 type="button"
                 onClick={onClose}
-                aria-label="Close Zero"
+                aria-label="Close OffByOne AI"
                 className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg border border-[#D1D8E3] bg-[#FFFFFF] text-[#4B5563] transition-colors hover:border-[#CBD5E1] hover:text-[#111827] dark:border-slate-800 dark:bg-[#141824] dark:text-slate-400 dark:hover:border-slate-700 dark:hover:text-slate-200"
               >
                 <X className="size-3.5" />
@@ -575,10 +575,10 @@ export function SocraticTutorPanel({
               <Sparkles className="size-4" />
             </div>
             <p className="text-xs font-semibold text-[#111827] dark:text-slate-200">
-              Zero is ready to guide you
+              OffByOne AI is ready to guide you
             </p>
             <p className="text-[11px] leading-relaxed text-[#4B5563] dark:text-slate-400 max-w-[260px]">
-              Click &ldquo;Ask Zero for a Hint&rdquo; or ask a question below. Zero uses Socratic reasoning without spoiling the solution.
+              Click &ldquo;Ask OffByOne for a Hint&rdquo; or ask a question below. OffByOne AI uses Socratic reasoning without spoiling the solution.
             </p>
           </div>
         ) : (
@@ -744,10 +744,10 @@ export function SocraticTutorPanel({
           onClick={() => void handleRequestHint()}
           title={
             isCodingHintsExhausted
-              ? `Bạn đã dùng hết ${maxCodingHints}/${maxCodingHints} lượt gợi ý AI cho bài Coding này.`
+              ? `You have used all ${maxCodingHints}/${maxCodingHints} AI hints for this Coding task.`
               : isCodingHintLimited
-              ? `Còn ${codingHintsRemaining}/${maxCodingHints} lượt gợi ý AI cho bài Coding này`
-              : "Ask Zero for a Socratic hint"
+              ? `${codingHintsRemaining}/${maxCodingHints} AI hints remaining for this Coding task`
+              : "Ask OffByOne for a Socratic hint"
           }
           className="inline-flex h-8 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-transparent bg-[#4F46E5] hover:bg-[#4338CA] text-xs font-bold text-white shadow-xs transition-all active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50 dark:border-indigo-500/40 dark:bg-indigo-500/20 dark:text-indigo-200 dark:hover:bg-indigo-500/30"
         >
@@ -756,8 +756,8 @@ export function SocraticTutorPanel({
             {isCodingHintsExhausted
               ? `AI Hints Exhausted (0/${maxCodingHints})`
               : isCodingHintLimited
-              ? `Ask Zero for a Hint (${codingHintsRemaining}/${maxCodingHints})`
-              : "Ask Zero for a Hint"}
+              ? `Ask OffByOne for a Hint (${codingHintsRemaining}/${maxCodingHints})`
+              : "Ask OffByOne for a Hint"}
           </span>
         </button>
 
@@ -772,7 +772,7 @@ export function SocraticTutorPanel({
                 void handleSendChat()
               }
             }}
-            placeholder="Reply to Zero or ask a question..."
+            placeholder="Reply to OffByOne AI or ask a question..."
             className="max-h-24 min-h-[36px] flex-1 resize-none rounded-xl border border-[#CBD5E1] dark:border-slate-800 bg-[#FFFFFF] dark:bg-[#121520] px-3 py-2 text-xs text-[#111827] dark:text-slate-100 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
           />
           {isStreaming ? (

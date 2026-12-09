@@ -39,8 +39,8 @@ ACHIEVEMENTS_CATALOG: list[dict[str, Any]] = [
     },
     {
         "id": "zeros_apprentice",
-        "title": "Zero's Apprentice",
-        "description": "Consult Zero AI Tutor and complete a task in that node.",
+        "title": "OffByOne's Apprentice",
+        "description": "Consult OffByOne AI and complete a task in that node.",
         "icon": "bot",
         "xpReward": 75,
     },
