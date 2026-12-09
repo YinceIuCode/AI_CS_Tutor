@@ -292,6 +292,8 @@ class Sandbox:
             ]
         )
 
+        use_bash = Path("/bin/bash").exists()
+        shell_bin = "/bin/bash" if use_bash else "/bin/sh"
         script = _limit_script(
             timeout=timeout,
             memory_mb=memory_mb,
@@ -300,8 +302,9 @@ class Sandbox:
             stdin_path="/io/in",
             stdout_path="/io/out",
             stderr_path="/io/err",
+            use_bash=use_bash,
         )
-        args.extend(["--", "/bin/sh", "-c", script, "judge", *command])
+        args.extend(["--", shell_bin, "-c", script, "judge", *command])
         return args
 
 
@@ -314,17 +317,25 @@ def _limit_script(
     stdin_path: str,
     stdout_path: str,
     stderr_path: str,
+    use_bash: bool = False,
 ) -> str:
     cpu_seconds = max(1, math.ceil(timeout))
     memory_kb = memory_mb * 1024
-    nproc_limit = f"ulimit -u {pids}; " if pids else ""
+    if pids:
+        nproc_limit = (
+            f"ulimit -u {pids} 2>/dev/null || true; "
+            if use_bash
+            else f"ulimit -p {pids} 2>/dev/null || true; "
+        )
+    else:
+        nproc_limit = ""
     return (
-        f"ulimit -t {cpu_seconds}; "
-        f"ulimit -v {memory_kb}; "
-        f"ulimit -f {file_limit_kb}; "
+        f"ulimit -t {cpu_seconds} 2>/dev/null || true; "
+        f"ulimit -v {memory_kb} 2>/dev/null || true; "
+        f"ulimit -f {file_limit_kb} 2>/dev/null || true; "
         f"{nproc_limit}"
-        "ulimit -n 64; "
-        "ulimit -c 0; "
+        "ulimit -n 64 2>/dev/null || true; "
+        "ulimit -c 0 2>/dev/null || true; "
         f'exec "$@" < {stdin_path} > {stdout_path} 2> {stderr_path}'
     )
 

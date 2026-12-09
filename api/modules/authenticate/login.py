@@ -105,16 +105,23 @@ def login(request_data: LoginRequest, request: Request):
     except ConfigurationError as exc:
         return handle_configuration_error(exc)
 
+    hint_tokens = 0
+    try:
+        hint_tokens = DatabaseService.get_user_hint_tokens(str(user_id))
+    except Exception:
+        hint_tokens = 0
+
     user_payload = build_user_payload(
         user_id=user_id,
         email=email,
         full_name=full_name,
         role=role,
         account_type=account_type,
+        hint_tokens=hint_tokens,
     )
 
     json_response = success_response(
-        data={"accessToken": access_token, "user": user_payload},
+        data={"accessToken": access_token, "user": user_payload, "hint_tokens": hint_tokens},
         message="Login successful.",
     )
     set_auth_cookies(
@@ -220,14 +227,24 @@ def get_current_user_profile(
             status_code=status.HTTP_404_NOT_FOUND,
         )
 
+    hint_tokens = 0
+    try:
+        hint_tokens = DatabaseService.get_user_hint_tokens(str(db_user["id"]))
+    except Exception:
+        hint_tokens = 0
+
     user_payload = build_user_payload(
         user_id=db_user["id"],
         email=db_user.get("email"),
         full_name=db_user.get("full_name"),
         role=db_user.get("role", "student"),
         account_type=db_user.get("account_type", "registered"),
+        hint_tokens=hint_tokens,
     )
-    return success_response(data={"user": user_payload}, message="Profile retrieved.")
+    return success_response(
+        data={"user": user_payload, "hint_tokens": hint_tokens},
+        message="Profile retrieved.",
+    )
 
 
 @router.post("/guests")
@@ -277,9 +294,10 @@ def login_as_guest():
         full_name=persisted_full_name,
         role=persisted_role,
         account_type=persisted_account_type,
+        hint_tokens=0,
     )
     json_response = success_response(
-        data={"accessToken": access_token, "user": user_payload},
+        data={"accessToken": access_token, "user": user_payload, "hint_tokens": 0},
         message="Guest session created.",
     )
     set_auth_cookies(json_response, access_token=access_token)

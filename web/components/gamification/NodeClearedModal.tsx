@@ -1,11 +1,12 @@
 "use client"
 
 import * as React from "react"
-import { useRouter } from "next/navigation"
+import { usePathname, useRouter } from "next/navigation"
 import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  Coins,
   Compass,
   Lightbulb,
   Loader2,
@@ -34,6 +35,9 @@ import { useGamification } from "./GamificationProvider"
 export interface NodeClearedModalData {
   completedNode: CompletedNodeInfo
   xpEarned: number
+  tokensEarned?: number
+  levelUp?: boolean
+  newLevel?: number
   newlyUnlocked: AchievementItem[]
   nextNodes: NextLevelNode[]
   nodeEvaluation?: NodeEvaluation | null
@@ -80,13 +84,24 @@ function getRankStyle(rank: "S" | "A" | "B" | "C") {
 
 export function NodeClearedModal({ data, onClose }: NodeClearedModalProps) {
   const router = useRouter()
+  const pathname = usePathname()
   const { currentUser } = useAuth()
   const { summary, openDrawer } = useGamification()
   const [navigatingKey, setNavigatingKey] = React.useState<string | null>(null)
+  const openedPathnameRef = React.useRef<string | null>(null)
 
   React.useEffect(() => {
     setNavigatingKey(null)
-  }, [data?.completedNode.id])
+    openedPathnameRef.current = data ? pathname : null
+  }, [data?.completedNode.id, Boolean(data)])
+
+  React.useEffect(() => {
+    if (!data || !openedPathnameRef.current) return
+    if (pathname !== openedPathnameRef.current) {
+      setNavigatingKey(null)
+      onClose()
+    }
+  }, [pathname, data, onClose])
 
   React.useEffect(() => {
     if (!data) return
@@ -108,6 +123,9 @@ export function NodeClearedModal({ data, onClose }: NodeClearedModalProps) {
   const {
     completedNode,
     xpEarned,
+    tokensEarned = 0,
+    levelUp = false,
+    newLevel,
     newlyUnlocked,
     nextNodes,
     nodeEvaluation,
@@ -122,29 +140,49 @@ export function NodeClearedModal({ data, onClose }: NodeClearedModalProps) {
   const isCourseComplete = Boolean(courseCompleted || nextTargetKind === "course_completed")
   const isOtherBranch = nextTargetKind === "other_branch"
 
-  const handleViewAchievements = () => {
+  const handleClose = () => {
+    setNavigatingKey(null)
     onClose()
+  }
+
+  const handleViewAchievements = () => {
+    handleClose()
     openDrawer()
   }
 
   const handleNavigateToNode = (target: NextLevelNode) => {
     if (navigatingKey) return
     setNavigatingKey(target.id)
-    const url = buildWorkspaceUrl(target.id, target.firstTaskType || "theory")
-    router.push(url)
+    try {
+      const url = buildWorkspaceUrl(target.id, target.firstTaskType || "theory")
+      router.push(url)
+    } finally {
+      setNavigatingKey(null)
+      onClose()
+    }
   }
 
   const handleRetryCurrentNode = () => {
     if (navigatingKey) return
     setNavigatingKey("retry")
-    resetNodeVitalityStorage(currentUser?.id, completedNode.id)
-    router.push(buildWorkspaceUrl(completedNode.id, "theory"))
+    try {
+      resetNodeVitalityStorage(currentUser?.id, completedNode.id)
+      router.push(buildWorkspaceUrl(completedNode.id, "theory"))
+    } finally {
+      setNavigatingKey(null)
+      onClose()
+    }
   }
 
   const handleBackToRoadmap = () => {
     if (navigatingKey) return
     setNavigatingKey("roadmap")
-    router.push("/roadmap")
+    try {
+      router.push("/roadmap")
+    } finally {
+      setNavigatingKey(null)
+      onClose()
+    }
   }
 
   return (
@@ -159,7 +197,7 @@ export function NodeClearedModal({ data, onClose }: NodeClearedModalProps) {
 
         <button
           type="button"
-          onClick={onClose}
+          onClick={handleClose}
           aria-label="Close modal"
           className="absolute top-4 right-4 rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-800/80 hover:text-slate-200 cursor-pointer"
         >
@@ -286,6 +324,29 @@ export function NodeClearedModal({ data, onClose }: NodeClearedModalProps) {
               )}
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-semibold text-emerald-300">
                 100% Mastered
+              </span>
+            </div>
+          )}
+
+          {/* Level Up + Hint Tokens Reward Banner */}
+          {tokensEarned > 0 && (
+            <div className="mt-4 flex items-center justify-between gap-2.5 rounded-xl border border-amber-400/45 bg-gradient-to-r from-amber-500/18 via-yellow-500/12 to-indigo-500/10 px-3.5 py-2.5 shadow-[0_0_20px_rgba(245,158,11,0.16)]">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-amber-400/40 bg-amber-500/20 text-amber-300">
+                  <Coins className="size-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-amber-200">
+                    {levelUp && newLevel ? `Level Up! Reached Lv.${newLevel}` : "Level Up Reward!"}
+                  </p>
+                  <p className="text-[11px] text-amber-100/80">
+                    Added to your Hint Tokens wallet for Quiz &amp; Coding challenges.
+                  </p>
+                </div>
+              </div>
+              <span className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-500/20 px-2.5 py-1 font-mono text-xs font-extrabold text-amber-200">
+                <Coins className="size-3.5" />
+                +{tokensEarned} Hint Tokens
               </span>
             </div>
           )}

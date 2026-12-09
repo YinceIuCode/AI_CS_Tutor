@@ -6,6 +6,7 @@ import {
   BarChart2,
   Bot,
   CheckCircle2,
+  Coins,
   FileText,
   Loader2,
   RotateCcw,
@@ -18,6 +19,7 @@ import {
   X,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { useGamification } from "@/components/gamification/GamificationProvider"
 import { getSocraticTutorProfile } from "@/mocks/socraticTutorData"
 import { TheoryInlineText } from "@/components/workspace/TheoryMarkdownView"
 import {
@@ -64,10 +66,14 @@ export interface SocraticTutorPanelProps {
   } | null
   quizContext?: ZeroQuizContext | null
   theoryContext?: string
-  hintRequestNonce?: number
+  focusInputNonce?: number
   codingHintsRemaining?: number
   maxCodingHints?: number
   onConsumeCodingHint?: () => boolean
+  quizHintsRemaining?: number
+  maxQuizHints?: number
+  onConsumeQuizHint?: () => boolean
+  onSyncChallengeHints?: (mode: "quiz" | "coding", used: number) => void
 }
 
 interface StreamItem {
@@ -159,17 +165,29 @@ export function SocraticTutorPanel({
   quizQuestion,
   quizContext,
   theoryContext,
-  hintRequestNonce = 0,
+  focusInputNonce = 0,
   codingHintsRemaining,
   maxCodingHints = 3,
   onConsumeCodingHint,
+  quizHintsRemaining,
+  maxQuizHints = 3,
+  onConsumeQuizHint,
+  onSyncChallengeHints,
 }: SocraticTutorPanelProps) {
-  const isCodingHintLimited =
-    activeMode === "coding" &&
-    codeRunOutcome !== "passed" &&
-    typeof codingHintsRemaining === "number"
-  const isCodingHintsExhausted =
-    isCodingHintLimited && codingHintsRemaining <= 0
+  const { summary, setHintTokens } = useGamification()
+  const hintTokens = Number(summary.hintTokens ?? 0)
+  const isChallengeLimited =
+    (activeMode === "coding" && typeof codingHintsRemaining === "number") ||
+    (activeMode === "quiz" && typeof quizHintsRemaining === "number")
+  const activeMaxHints = activeMode === "quiz" ? maxQuizHints : maxCodingHints
+  const freeHintsRemaining =
+    activeMode === "quiz"
+      ? (quizHintsRemaining ?? maxQuizHints)
+      : (codingHintsRemaining ?? maxCodingHints)
+  const willSpendToken = isChallengeLimited && freeHintsRemaining <= 0 && hintTokens > 0
+  const isChallengeHintsExhausted = isChallengeLimited && freeHintsRemaining <= 0 && hintTokens <= 0
+  const consumeChallengeHint =
+    activeMode === "quiz" ? onConsumeQuizHint : onConsumeCodingHint
   const sessionKey = `${nodeId}:${activeMode}`
   const profile = React.useMemo(
     () => getSocraticTutorProfile(nodeId, nodeLabel, nodeComplexity),
@@ -183,13 +201,26 @@ export function SocraticTutorPanel({
   const [activeResourceView, setActiveResourceView] = React.useState<"slide" | "dryrun" | null>(null)
 
   const abortRef = React.useRef<AbortController | null>(null)
+  const prevSessionKeyRef = React.useRef<string>(sessionKey)
   const streamEndRef = React.useRef<HTMLDivElement>(null)
+  const inputRef = React.useRef<HTMLTextAreaElement>(null)
 
   React.useEffect(() => {
-    abortRef.current?.abort()
-    abortRef.current = null
-    setIsStreaming(false)
-    setActiveResourceView(null)
+    if (focusInputNonce <= 0) return
+    const timer = window.setTimeout(() => {
+      inputRef.current?.focus()
+    }, 50)
+    return () => window.clearTimeout(timer)
+  }, [focusInputNonce])
+
+  React.useEffect(() => {
+    if (prevSessionKeyRef.current !== sessionKey) {
+      prevSessionKeyRef.current = sessionKey
+      abortRef.current?.abort()
+      abortRef.current = null
+      setIsStreaming(false)
+      setActiveResourceView(null)
+    }
     const existing = getSession(sessionKey)
     setSession((prev) => (prev === existing ? prev : existing))
 
@@ -200,6 +231,16 @@ export function SocraticTutorPanel({
       .then((res) => {
         if (cancelled) return
         hydratedSessionKeys.add(sessionKey)
+        if ((activeMode === "quiz" || activeMode === "coding") && typeof res.hints_used === "number") {
+          onSyncChallengeHints?.(activeMode, res.hints_used)
+        }
+        if (typeof res.hint_tokens === "number") {
+          setHintTokens(res.hint_tokens)
+        }
+        const currentItems = getSession(sessionKey).items
+        if (currentItems.length > 0) {
+          return
+        }
         const hydratedItems: StreamItem[] = (res.messages || []).map((m, idx) => ({
           id: m.id || `hist-${idx}-${Date.now()}`,
           kind: m.role === "user" ? "user" : m.tier ? "hint" : "assistant",
@@ -217,12 +258,6 @@ export function SocraticTutorPanel({
       cancelled = true
     }
   }, [sessionKey, nodeId, activeMode])
-
-  React.useEffect(() => {
-    return () => {
-      abortRef.current?.abort()
-    }
-  }, [])
 
   const updateSession = React.useCallback(
     (updater: (prev: ZeroSessionState) => ZeroSessionState) => {
@@ -326,6 +361,16 @@ export function SocraticTutorPanel({
                 ),
               }))
               scrollToBottom()
+            } else if (evt.type === "done") {
+              if (
+                (activeMode === "quiz" || activeMode === "coding") &&
+                typeof evt.hints_used === "number"
+              ) {
+                onSyncChallengeHints?.(activeMode, evt.hints_used)
+              }
+              if (typeof evt.hint_tokens === "number") {
+                setHintTokens(evt.hint_tokens)
+              }
             } else if (evt.type === "error") {
               updateSession((prev) => ({
                 ...prev,
@@ -353,6 +398,16 @@ export function SocraticTutorPanel({
         }))
       } catch (err: any) {
         const aborted = err?.name === "AbortError" || controller.signal.aborted
+        if (
+          !aborted &&
+          (activeMode === "quiz" || activeMode === "coding") &&
+          (err?.status === 429 ||
+            String(err?.message || "").includes("Out of free hints") ||
+            String(err?.message || "").includes("all 3 AI hints"))
+        ) {
+          onSyncChallengeHints?.(activeMode, activeMaxHints)
+          setHintTokens(0)
+        }
         updateSession((prev) => ({
           ...prev,
           items: prev.items.map((item) =>
@@ -380,53 +435,19 @@ export function SocraticTutorPanel({
     [scrollToBottom, updateSession]
   )
 
-  const handleRequestHint = React.useCallback(async () => {
-    if (isStreaming) return
-    if (isCodingHintLimited) {
-      if (isCodingHintsExhausted || (onConsumeCodingHint && !onConsumeCodingHint())) {
-        return
-      }
-    }
-
-    const itemId = `hint-${Date.now()}`
-    const historySnapshot = session.items
-    updateSession((prev) => ({
-      ...prev,
-      items: [
-        ...prev.items,
-        {
-          id: itemId,
-          kind: "hint",
-          content: "",
-          isStreaming: true,
-        },
-      ],
-    }))
-
-    const payload = buildPayload("hint", { historyItems: historySnapshot })
-    await runStreamRequest(payload, itemId)
-  }, [
-    session.items,
-    isStreaming,
-    isCodingHintLimited,
-    isCodingHintsExhausted,
-    onConsumeCodingHint,
-    updateSession,
-    buildPayload,
-    runStreamRequest,
-  ])
-
-  const lastHandledNonceRef = React.useRef<number>(0)
-  React.useEffect(() => {
-    if (hintRequestNonce > 0 && hintRequestNonce !== lastHandledNonceRef.current) {
-      lastHandledNonceRef.current = hintRequestNonce
-      void handleRequestHint()
-    }
-  }, [hintRequestNonce, handleRequestHint])
-
   const handleSendChat = React.useCallback(async () => {
     const text = inputText.trim()
     if (!text || isStreaming) return
+    if (isChallengeLimited) {
+      if (isChallengeHintsExhausted) return
+      if (freeHintsRemaining > 0) {
+        consumeChallengeHint?.()
+      } else if (hintTokens > 0) {
+        setHintTokens(Math.max(0, hintTokens - 1))
+      } else {
+        return
+      }
+    }
 
     setInputText("")
     const userItemId = `user-${Date.now()}`
@@ -447,6 +468,12 @@ export function SocraticTutorPanel({
   }, [
     inputText,
     isStreaming,
+    isChallengeLimited,
+    isChallengeHintsExhausted,
+    freeHintsRemaining,
+    hintTokens,
+    consumeChallengeHint,
+    setHintTokens,
     session.items,
     updateSession,
     buildPayload,
@@ -578,7 +605,7 @@ export function SocraticTutorPanel({
               OffByOne AI is ready to guide you
             </p>
             <p className="text-[11px] leading-relaxed text-[#4B5563] dark:text-slate-400 max-w-[260px]">
-              Click &ldquo;Ask OffByOne for a Hint&rdquo; or ask a question below. OffByOne AI uses Socratic reasoning without spoiling the solution.
+              Ask a question below. OffByOne AI uses Socratic reasoning without spoiling the solution.
             </p>
           </div>
         ) : (
@@ -738,33 +765,38 @@ export function SocraticTutorPanel({
       </div>
 
       <div className="shrink-0 space-y-2 border-t border-[#D1D8E3] dark:border-slate-800/80 bg-[#F8FAFC] dark:bg-[#0d0f17]/95 p-3">
-        <button
-          type="button"
-          disabled={isStreaming || isCodingHintsExhausted}
-          onClick={() => void handleRequestHint()}
-          title={
-            isCodingHintsExhausted
-              ? `You have used all ${maxCodingHints}/${maxCodingHints} AI hints for this Coding task.`
-              : isCodingHintLimited
-              ? `${codingHintsRemaining}/${maxCodingHints} AI hints remaining for this Coding task`
-              : "Ask OffByOne for a Socratic hint"
-          }
-          className="inline-flex h-8 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-transparent bg-[#4F46E5] hover:bg-[#4338CA] text-xs font-bold text-white shadow-xs transition-all active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50 dark:border-indigo-500/40 dark:bg-indigo-500/20 dark:text-indigo-200 dark:hover:bg-indigo-500/30"
-        >
-          <Sparkles className="size-3.5 text-white dark:text-indigo-400" />
-          <span>
-            {isCodingHintsExhausted
-              ? `AI Hints Exhausted (0/${maxCodingHints})`
-              : isCodingHintLimited
-              ? `Ask OffByOne for a Hint (${codingHintsRemaining}/${maxCodingHints})`
-              : "Ask OffByOne for a Hint"}
-          </span>
-        </button>
+        {isChallengeLimited && (
+          isChallengeHintsExhausted ? (
+            <div className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-2 text-[11px] leading-relaxed text-rose-700 dark:text-rose-200">
+              Out of free hints &amp; Hint Tokens. Level up to earn +3 tokens, or switch to Theory.
+            </div>
+          ) : willSpendToken ? (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-200">
+              <span className="inline-flex items-center gap-1.5">
+                <Coins className="size-3.5 shrink-0 text-amber-500 dark:text-amber-400" />
+                <span>1 Token / msg ({hintTokens} left)</span>
+              </span>
+              <span className="font-mono text-[10px] opacity-80">Free: 0/{activeMaxHints}</span>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2 px-0.5 text-[11px] font-medium text-[#4B5563] dark:text-slate-400">
+              <span>
+                Free Hints: <strong className="font-mono text-[#111827] dark:text-slate-200">{freeHintsRemaining}/{activeMaxHints}</strong>
+              </span>
+              <span className="inline-flex items-center gap-1 font-mono text-amber-700 dark:text-amber-300">
+                <Coins className="size-3 shrink-0" />
+                <span>{hintTokens} Tokens</span>
+              </span>
+            </div>
+          )
+        )}
 
         <div className="flex items-end gap-1.5">
           <textarea
+            ref={inputRef}
             rows={1}
             value={inputText}
+            disabled={isChallengeHintsExhausted}
             onChange={(e) => setInputText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
@@ -772,8 +804,16 @@ export function SocraticTutorPanel({
                 void handleSendChat()
               }
             }}
-            placeholder="Reply to OffByOne AI or ask a question..."
-            className="max-h-24 min-h-[36px] flex-1 resize-none rounded-xl border border-[#CBD5E1] dark:border-slate-800 bg-[#FFFFFF] dark:bg-[#121520] px-3 py-2 text-xs text-[#111827] dark:text-slate-100 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+            placeholder={
+              isChallengeHintsExhausted
+                ? "Out of free hints & Hint Tokens..."
+                : willSpendToken
+                ? `Ask OffByOne AI (1 Token · ${hintTokens} left)...`
+                : isChallengeLimited
+                ? `Ask OffByOne AI (${freeHintsRemaining}/${activeMaxHints} free)...`
+                : "Reply to OffByOne AI or ask a question..."
+            }
+            className="max-h-24 min-h-[36px] flex-1 resize-none rounded-xl border border-[#CBD5E1] dark:border-slate-800 bg-[#FFFFFF] dark:bg-[#121520] px-3 py-2 text-xs text-[#111827] dark:text-slate-100 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
           />
           {isStreaming ? (
             <button
@@ -788,11 +828,22 @@ export function SocraticTutorPanel({
           ) : (
             <button
               type="button"
-              disabled={!inputText.trim()}
+              disabled={isChallengeHintsExhausted || !inputText.trim()}
               onClick={() => void handleSendChat()}
-              title="Send message"
+              title={
+                isChallengeHintsExhausted
+                  ? "Out of free hints & Hint Tokens"
+                  : willSpendToken
+                  ? `Send message (1 Token · ${hintTokens} left)`
+                  : "Send message"
+              }
               aria-label="Send message"
-              className="inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-xl bg-indigo-600 hover:bg-indigo-500 px-3 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40 transition-colors"
+              className={cn(
+                "inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-xl px-3 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40 transition-colors",
+                willSpendToken
+                  ? "bg-amber-600 hover:bg-amber-500"
+                  : "bg-indigo-600 hover:bg-indigo-500"
+              )}
             >
               <Send className="size-3.5" />
               <span>Send</span>

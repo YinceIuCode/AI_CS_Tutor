@@ -814,7 +814,7 @@ function WorkspaceViewInner({
     line: 18,
     col: 1,
   })
-  const [hintRequestNonce, setHintRequestNonce] = React.useState<number>(0)
+  const [chatFocusNonce, setChatFocusNonce] = React.useState<number>(0)
 
   // State dÃ¹ng chung quáº£n lÃ½ cÃ´ng cá»¥ (táº¡i 1 thá»i Ä‘iá»ƒm chá»‰ má»Ÿ "tutor" hoáº·c "visualization")
   const [activeTool, setActiveTool] = React.useState<
@@ -1352,9 +1352,9 @@ function WorkspaceViewInner({
     [node.id, node.label, node.complexity]
   )
 
-  const handleAskZeroForHint = React.useCallback(() => {
+  const handleOpenTutorChat = React.useCallback(() => {
     setActiveTool("tutor")
-    setHintRequestNonce((prev) => prev + 1)
+    setChatFocusNonce((prev) => prev + 1)
   }, [])
 
   const realEditorError = React.useMemo<{ line: number | null; message: string } | null>(() => {
@@ -3338,17 +3338,18 @@ function WorkspaceViewInner({
                             )
                           })()}
 
-                          {/* Ask Zero for a Hint Button */}
+                          {/* Chat with OffByOne AI Button */}
                           <button
                             type="button"
-                            onClick={handleAskZeroForHint}
+                            onClick={handleOpenTutorChat}
+                            title="Open OffByOne AI chat"
                             className="w-full flex items-center justify-between rounded-lg border border-[#C7D2FE] bg-[#EEF2FF] px-3 py-2 text-xs font-medium text-[#4F46E5] hover:bg-[#E0E7FF] transition-colors cursor-pointer dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300 dark:hover:bg-indigo-500/20"
                           >
                             <span className="flex items-center gap-2">
                               <Bot className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />
-                              <span>Ask OffByOne for a Hint</span>
+                              <span>Chat with OffByOne AI</span>
                             </span>
-                            <Sparkles className="size-3 text-[#4F46E5] dark:text-indigo-400" />
+                            <ArrowRight className="size-3 text-[#4F46E5] dark:text-indigo-400" />
                           </button>
                         </div>
                       </div>
@@ -3874,6 +3875,10 @@ function WorkspaceViewInner({
                           codingHintsRemaining={vitality.codingHintsRemaining}
                           maxCodingHints={vitality.maxCodingHints}
                           onConsumeCodingHint={vitality.consumeCodingHint}
+                          quizHintsRemaining={vitality.quizHintsRemaining}
+                          maxQuizHints={vitality.maxQuizHints}
+                          onConsumeQuizHint={vitality.consumeQuizHint}
+                          onSyncChallengeHints={vitality.syncChallengeHintsUsed}
                           traceContext={
                             currentTraceStep && activeTrace
                               ? {
@@ -3917,9 +3922,9 @@ function WorkspaceViewInner({
           </div>
         )}
 
-        {activeTool === "tutor" && !(activeMode === "coding" && codingMode === "visualize") && (
+        {!(activeMode === "coding" && codingMode === "visualize") && (
           <>
-            {activeMode === "coding" && !isXlViewport && (
+            {activeTool === "tutor" && activeMode === "coding" && !isXlViewport && (
               <div
                 aria-hidden="true"
                 onClick={() => setActiveTool(null)}
@@ -3928,6 +3933,7 @@ function WorkspaceViewInner({
             )}
             <aside
               aria-label="OffByOne AI Socratic Companion"
+              aria-hidden={activeTool !== "tutor"}
               style={
                 activeMode === "coding" && isXlViewport
                   ? { width: `${zeroWidthPx}px` }
@@ -3935,6 +3941,7 @@ function WorkspaceViewInner({
               }
               className={cn(
                 "shrink-0 border-l border-[#D1D8E3] dark:border-slate-800/80 bg-[#F8FAFC] dark:bg-[#0d101a] flex flex-col transition-shadow duration-200",
+                activeTool !== "tutor" && "hidden",
                 activeMode === "coding" && !isXlViewport
                   ? "fixed right-0 top-14 bottom-0 z-40 w-[360px] max-w-[90vw] shadow-2xl animate-in slide-in-from-right-4 fade-in"
                   : activeMode === "coding"
@@ -3960,10 +3967,14 @@ function WorkspaceViewInner({
                 quizQuestion={zeroSafeQuizQuestion}
                 quizContext={zeroQuizContext}
                 theoryContext={zeroTheoryContext}
-                hintRequestNonce={hintRequestNonce}
+                focusInputNonce={chatFocusNonce}
                 codingHintsRemaining={vitality.codingHintsRemaining}
                 maxCodingHints={vitality.maxCodingHints}
                 onConsumeCodingHint={vitality.consumeCodingHint}
+                quizHintsRemaining={vitality.quizHintsRemaining}
+                maxQuizHints={vitality.maxQuizHints}
+                onConsumeQuizHint={vitality.consumeQuizHint}
+                onSyncChallengeHints={vitality.syncChallengeHintsUsed}
                 onClose={() => setActiveTool(null)}
               />
             </aside>

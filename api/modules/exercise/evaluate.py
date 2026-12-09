@@ -613,6 +613,10 @@ def _execution_payload(
         _test_case_payload(outcome, public_only=public_only)
         for outcome in result.outcomes
     ]
+    first_failed_test = next(
+        (item for item in test_case_results if not item.get("passed")),
+        None,
+    )
     payload: dict[str, Any] = {
         "action": action,
         "verdict": result.verdict.value,
@@ -624,6 +628,8 @@ def _execution_payload(
         "passedCount": result.passed_count,
         "totalCount": result.total_count,
         "testCases": test_case_results,
+        "test_results": test_case_results,
+        "first_failed_test": first_failed_test,
         "stdout": result.stdout,
     }
     if error_type:
@@ -637,23 +643,41 @@ def _execution_payload(
 
 def _test_case_payload(outcome: TestOutcome, *, public_only: bool) -> dict[str, Any]:
     test_case = outcome.test_case
+    is_visible = bool(public_only or test_case.is_public)
     item: dict[str, Any] = {
         "id": test_case.index,
+        "index": test_case.index,
         "label": test_case.label,
+        "is_sample": bool(test_case.is_public),
         "passed": outcome.passed,
+        "status": "passed" if outcome.passed else outcome.verdict.value,
+        "hidden": not is_visible,
     }
-    if public_only or test_case.is_public:
+    if is_visible:
         item.update(
             {
                 "input": test_case.input,
                 "expected": test_case.expected,
+                "expected_output": test_case.expected,
                 "actual": outcome.actual,
+                "actual_output": outcome.actual,
             }
         )
     else:
-        item.update({"input": "", "expected": "", "actual": "", "hidden": True})
+        item.update(
+            {
+                "input": "",
+                "expected": "",
+                "expected_output": "",
+                "actual": "",
+                "actual_output": "",
+            }
+        )
     if not outcome.passed:
-        item["error"] = outcome.verdict.value
+        err_detail = outcome.stderr.strip()[:400] if outcome.stderr else ""
+        item["error"] = (
+            f"{outcome.verdict.value}: {err_detail}" if err_detail else outcome.verdict.value
+        )
     return item
 
 

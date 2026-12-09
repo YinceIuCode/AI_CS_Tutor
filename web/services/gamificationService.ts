@@ -55,6 +55,12 @@ export interface NodeEvaluation {
 export interface GamificationRewardPayload {
   newlyUnlocked?: AchievementItem[]
   xpEarned?: number
+  tokensEarned?: number
+  tokens_earned?: number
+  hintTokens?: number
+  hint_tokens?: number
+  levelUp?: boolean
+  newLevel?: number
   nodeCompleted?: boolean
   newlyCompleted?: boolean
   newly_completed?: boolean
@@ -76,6 +82,7 @@ export interface GamificationSummary {
   rankName: string
   currentLevelXp: number
   nextLevelXp: number
+  hintTokens: number
   unlockedCount: number
   totalCount: number
   achievements: AchievementItem[]
@@ -90,6 +97,7 @@ export const DEFAULT_GAMIFICATION_SUMMARY: GamificationSummary = {
   rankName: "Novice",
   currentLevelXp: 0,
   nextLevelXp: 300,
+  hintTokens: 0,
   unlockedCount: 0,
   totalCount: 6,
   achievements: [],
@@ -106,7 +114,8 @@ export function dispatchGamificationRewards(
   const hasNodeClear = Boolean(
     payload.newlyCompleted ?? payload.newly_completed ?? payload.nodeCompleted
   )
-  if (!hasBadges && !hasXp && !hasNodeClear) return
+  const hasTokens = Number(payload.tokensEarned ?? payload.tokens_earned ?? 0) > 0
+  if (!hasBadges && !hasXp && !hasNodeClear && !hasTokens) return
   window.dispatchEvent(
     new CustomEvent<GamificationRewardPayload>(GAMIFICATION_REWARD_EVENT, {
       detail: payload,
@@ -122,6 +131,7 @@ export async function fetchAchievementsSummary(): Promise<GamificationSummary> {
       return {
         ...DEFAULT_GAMIFICATION_SUMMARY,
         ...data,
+        hintTokens: Number(data.hintTokens ?? data.hint_tokens ?? 0),
         achievements: Array.isArray(data.achievements) ? data.achievements : [],
       }
     }

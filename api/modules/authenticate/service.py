@@ -85,12 +85,18 @@ def build_user_payload(
     full_name: str | None,
     role: str,
     account_type: str,
-) -> dict[str, str | None]:
+    hint_tokens: int | None = None,
+) -> dict[str, Any]:
     """Build the camelCase user payload expected by the frontend."""
-    return {
+    payload: dict[str, Any] = {
         "id": user_id,
         "email": email,
         "fullName": full_name,
         "role": role,
         "accountType": account_type,
     }
+    if hint_tokens is not None:
+        safe_tokens = max(0, int(hint_tokens))
+        payload["hintTokens"] = safe_tokens
+        payload["hint_tokens"] = safe_tokens
+    return payload

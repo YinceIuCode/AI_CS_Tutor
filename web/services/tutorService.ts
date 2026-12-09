@@ -72,6 +72,10 @@ export interface TutorStreamEvent {
   type: "token" | "citation" | "done" | "error"
   content?: string
   citations?: string[]
+  hints_used?: number
+  free_hints_remaining?: number
+  hint_tokens?: number
+  used_token?: boolean
   raw?: SseEvent
 }
 
@@ -86,6 +90,10 @@ export interface ZeroTutorHistoryMessage {
 export interface ZeroTutorHistoryResponse {
   unlocked_tier: number
   messages: ZeroTutorHistoryMessage[]
+  hints_used?: number
+  free_hints_remaining?: number
+  max_free_hints?: number
+  hint_tokens?: number
 }
 
 export async function fetchZeroTutorHistory(
@@ -98,6 +106,11 @@ export async function fetchZeroTutorHistory(
   return {
     unlocked_tier: Number(payload.unlocked_tier || 0),
     messages: Array.isArray(payload.messages) ? payload.messages : [],
+    hints_used: typeof payload.hints_used === "number" ? payload.hints_used : undefined,
+    free_hints_remaining:
+      typeof payload.free_hints_remaining === "number" ? payload.free_hints_remaining : undefined,
+    max_free_hints: typeof payload.max_free_hints === "number" ? payload.max_free_hints : undefined,
+    hint_tokens: typeof payload.hint_tokens === "number" ? payload.hint_tokens : undefined,
   }
 }
 
@@ -123,6 +136,11 @@ export async function streamZeroTutorChat(
           type: parsed.type || (sse.event === "done" ? "done" : sse.event === "error" ? "error" : "token"),
           content: parsed.content ?? parsed.token ?? "",
           citations: parsed.citations,
+          hints_used: typeof parsed.hints_used === "number" ? parsed.hints_used : undefined,
+          free_hints_remaining:
+            typeof parsed.free_hints_remaining === "number" ? parsed.free_hints_remaining : undefined,
+          hint_tokens: typeof parsed.hint_tokens === "number" ? parsed.hint_tokens : undefined,
+          used_token: typeof parsed.used_token === "boolean" ? parsed.used_token : undefined,
           raw: sse,
         })
         return

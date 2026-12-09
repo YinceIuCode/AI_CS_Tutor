@@ -4,6 +4,7 @@ import * as React from "react"
 
 export const MAX_NODE_HEARTS = 5
 export const MAX_CODING_HINTS = 3
+export const MAX_QUIZ_HINTS = 3
 
 export interface NodeVitalityState {
   hearts: number
@@ -11,6 +12,7 @@ export interface NodeVitalityState {
   consecutiveFailures: number
   retryCount: number
   codingHintsUsed: number
+  quizHintsUsed: number
 }
 
 const DEFAULT_VITALITY: NodeVitalityState = {
@@ -19,6 +21,7 @@ const DEFAULT_VITALITY: NodeVitalityState = {
   consecutiveFailures: 0,
   retryCount: 0,
   codingHintsUsed: 0,
+  quizHintsUsed: 0,
 }
 
 function storageKey(userId?: string, nodeId?: string): string | null {
@@ -43,6 +46,10 @@ function readVitality(key: string | null): NodeVitalityState {
       codingHintsUsed: Math.max(
         0,
         Math.min(MAX_CODING_HINTS, Number(parsed.codingHintsUsed) || 0)
+      ),
+      quizHintsUsed: Math.max(
+        0,
+        Math.min(MAX_QUIZ_HINTS, Number(parsed.quizHintsUsed) || 0)
       ),
     }
   } catch {
@@ -137,7 +144,38 @@ export function useNodeVitality(userId?: string, nodeId?: string) {
     return allowed
   }, [persist])
 
+  const consumeQuizHint = React.useCallback((): boolean => {
+    let allowed = false
+    persist((prev) => {
+      if (prev.quizHintsUsed >= MAX_QUIZ_HINTS) {
+        return prev
+      }
+      allowed = true
+      return {
+        ...prev,
+        quizHintsUsed: prev.quizHintsUsed + 1,
+      }
+    })
+    return allowed
+  }, [persist])
+
+  const syncChallengeHintsUsed = React.useCallback(
+    (mode: "quiz" | "coding", used: number) => {
+      const normalized = Math.max(0, Math.floor(Number(used) || 0))
+      persist((prev) => {
+        if (mode === "quiz") {
+          const nextUsed = Math.min(MAX_QUIZ_HINTS, Math.max(prev.quizHintsUsed, normalized))
+          return nextUsed === prev.quizHintsUsed ? prev : { ...prev, quizHintsUsed: nextUsed }
+        }
+        const nextUsed = Math.min(MAX_CODING_HINTS, Math.max(prev.codingHintsUsed, normalized))
+        return nextUsed === prev.codingHintsUsed ? prev : { ...prev, codingHintsUsed: nextUsed }
+      })
+    },
+    [persist]
+  )
+
   const codingHintsRemaining = Math.max(0, MAX_CODING_HINTS - state.codingHintsUsed)
+  const quizHintsRemaining = Math.max(0, MAX_QUIZ_HINTS - state.quizHintsUsed)
 
   const nodeMetrics = React.useMemo(
     () => ({
@@ -154,6 +192,8 @@ export function useNodeVitality(userId?: string, nodeId?: string) {
     maxHearts: MAX_NODE_HEARTS,
     maxCodingHints: MAX_CODING_HINTS,
     codingHintsRemaining,
+    maxQuizHints: MAX_QUIZ_HINTS,
+    quizHintsRemaining,
     shakeNonce,
     nodeMetrics,
     loseHeart,
@@ -161,5 +201,7 @@ export function useNodeVitality(userId?: string, nodeId?: string) {
     restoreHeartsFromTheory,
     retryNode,
     consumeCodingHint,
+    consumeQuizHint,
+    syncChallengeHintsUsed,
   }
 }

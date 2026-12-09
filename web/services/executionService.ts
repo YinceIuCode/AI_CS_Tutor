@@ -18,8 +18,11 @@ export type JudgeVerdict =
 
 export interface TestCaseResult {
   id: number
+  index?: number
   label: string
+  isSample?: boolean
   passed: boolean
+  status?: string
   input: string
   expected: string
   actual: string
@@ -63,6 +66,7 @@ export interface ExecutionResult {
   faultyLine?: FaultyLineInfo
   metrics: ExecutionMetrics
   testCases: TestCaseResult[]
+  firstFailedTest?: TestCaseResult | null
   passedCount: number
   totalCount: number
   stdout?: string
@@ -127,13 +131,28 @@ function normalizeVerdict(data: any): JudgeVerdict | undefined {
 
 function normalizeTestCase(tc: any, idx: number): TestCaseResult {
   const hidden = Boolean(tc?.hidden)
+  const resolvedId =
+    typeof tc?.index === "number"
+      ? tc.index
+      : typeof tc?.id === "number"
+      ? tc.id
+      : idx + 1
+  const isSample =
+    typeof tc?.is_sample === "boolean"
+      ? tc.is_sample
+      : typeof tc?.isSample === "boolean"
+      ? tc.isSample
+      : !hidden
   return {
-    id: typeof tc?.id === "number" ? tc.id : idx + 1,
-    label: String(tc?.label || (hidden ? `Hidden Test #${idx + 1}` : `Test Case #${idx + 1}`)),
+    id: resolvedId,
+    index: resolvedId,
+    label: String(tc?.label || (hidden ? `Hidden Test #${resolvedId}` : `Test Case #${resolvedId}`)),
+    isSample,
     passed: Boolean(tc?.passed),
+    ...(tc?.status ? { status: String(tc.status) } : {}),
     input: hidden ? "" : String(tc?.input ?? ""),
-    expected: hidden ? "" : String(tc?.expected ?? tc?.expectedOutput ?? ""),
-    actual: hidden ? "" : String(tc?.actual ?? tc?.actualOutput ?? ""),
+    expected: hidden ? "" : String(tc?.expected ?? tc?.expected_output ?? tc?.expectedOutput ?? ""),
+    actual: hidden ? "" : String(tc?.actual ?? tc?.actual_output ?? tc?.actualOutput ?? ""),
     ...(hidden ? { hidden: true } : {}),
     ...(tc?.error ? { error: String(tc.error) } : {}),
   }
@@ -143,8 +162,19 @@ function mapBackendResponse(action: "run" | "submit", data: any): ExecutionResul
   const verdict = normalizeVerdict(data)
   const status: "success" | "failed" =
     verdict === "AC" || data?.status === "success" ? "success" : "failed"
-  const rawCases = Array.isArray(data?.testCases) ? data.testCases : []
+  const rawCases = Array.isArray(data?.test_results)
+    ? data.test_results
+    : Array.isArray(data?.testCases)
+    ? data.testCases
+    : []
   const testCases = rawCases.map(normalizeTestCase)
+  const rawFirstFailed = data?.first_failed_test ?? data?.firstFailedTest
+  const firstFailedTest: TestCaseResult | null = rawFirstFailed
+    ? normalizeTestCase(
+        rawFirstFailed,
+        Math.max(0, Number(rawFirstFailed?.index || rawFirstFailed?.id || 1) - 1)
+      )
+    : testCases.find((tc: TestCaseResult) => !tc.passed) || null
   const stderr =
     typeof data?.stderr === "string" && data.stderr.trim()
       ? data.stderr
@@ -160,13 +190,14 @@ function mapBackendResponse(action: "run" | "submit", data: any): ExecutionResul
     passedCount: data?.passedCount ?? testCases.filter((tc: TestCaseResult) => tc.passed).length,
     totalCount: data?.totalCount ?? testCases.length,
     testCases,
+    firstFailedTest,
     stdout: String(data?.stdout || ""),
     ...(stderr ? { stderr } : {}),
     errorType: data?.errorType,
     errorTitle: data?.errorTitle,
     errorMessage: data?.errorMessage,
     errorAction: data?.errorAction,
-    failedTestLabel: data?.failedTestLabel,
+    failedTestLabel: data?.failedTestLabel || firstFailedTest?.label,
     faultyLine: data?.faultyLine,
     ...(data?.complexity ? { complexity: data.complexity } : {}),
     ...(data?.submissionId !== undefined ? { submissionId: data.submissionId } : {}),

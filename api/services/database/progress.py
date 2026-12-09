@@ -71,6 +71,19 @@ class Progress(_BaseDatabase):
             if payload.get(col) is None:
                 payload[col] = {}
 
+        if isinstance(payload.get("hints_remaining"), dict) and payload.get("user_id"):
+            try:
+                existing = self.get_user_progress(str(payload["user_id"]))
+                existing_hints = (existing or {}).get("hints_remaining")
+                if isinstance(existing_hints, dict):
+                    merged_hints = dict(payload["hints_remaining"])
+                    for k, v in existing_hints.items():
+                        if str(k).startswith("__") and k not in merged_hints:
+                            merged_hints[k] = v
+                    payload["hints_remaining"] = merged_hints
+            except Exception:
+                pass
+
         return self._upsert_one(
             "upsert_user_progress",
             "user_progress",

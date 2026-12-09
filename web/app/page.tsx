@@ -212,7 +212,7 @@ const HOW_IT_WORKS_STEPS = [
         <div className="flex items-center justify-between">
           <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-purple">
             <span className="size-1.5 rounded-full bg-purple" />
-            Tier 1 Hint
+            OffByOne AI
           </span>
           <span className="rounded border border-border-subtle bg-surface px-1.5 py-0.5 text-[9px] text-primary">
             RAG Active
@@ -243,41 +243,44 @@ export default function LandingPage() {
 
       {/* ==================== 1. FULL-WIDTH EDGE-TO-EDGE HEADER ==================== */}
       <header className="sticky top-0 z-50 w-full border-b border-border-subtle/80 bg-background/85 backdrop-blur-md">
-        <div className="mx-auto flex h-16 w-full max-w-7xl items-center justify-between px-6">
+        <div className="relative mx-auto flex h-16 w-full max-w-7xl items-center justify-between px-6">
           {/* Logo & Slogan */}
-          <div className="flex items-center">
+          <div className="flex shrink-0 items-center">
             <Link
               href={LANDING_LINKS.brand}
-              className="group flex items-center transition-opacity hover:opacity-95"
+              className="group flex shrink-0 items-center transition-opacity hover:opacity-95"
             >
               <BrandLogo size="md" priority />
             </Link>
 
-            <div className="mx-4 hidden h-5 w-px bg-surface-elevated md:block" />
+            <div className="mx-4 hidden h-5 w-px shrink-0 bg-surface-elevated xl:block" />
 
-            <p className="hidden text-xs text-text-secondary lg:block">
+            <p className="hidden shrink-0 whitespace-nowrap text-xs text-text-secondary xl:inline-block">
               {BRAND.slogan}
             </p>
           </div>
 
-          {/* Centered Navbar Links */}
-          <div className="hidden items-center gap-8 md:flex">
+          {/* Centered Navbar Links (locked dead-center across auth & button width changes) */}
+          <nav
+            aria-label="Primary navigation"
+            className="hidden shrink-0 items-center gap-8 whitespace-nowrap lg:flex lg:absolute lg:left-1/2 lg:-translate-x-1/2"
+          >
             <Link
               href={LANDING_LINKS.features}
-              className="text-xs font-medium text-text-secondary transition-colors hover:text-text-primary"
+              className="whitespace-nowrap text-xs font-medium text-text-secondary transition-colors hover:text-text-primary"
             >
               Features
             </Link>
             <Link
               href={LANDING_LINKS.howItWorks}
-              className="text-xs font-medium text-text-secondary transition-colors hover:text-text-primary"
+              className="whitespace-nowrap text-xs font-medium text-text-secondary transition-colors hover:text-text-primary"
             >
               How It Works
             </Link>
-          </div>
+          </nav>
 
           {/* Right Action Buttons */}
-          <div className="flex items-center gap-2.5 sm:gap-3">
+          <div className="flex shrink-0 items-center gap-2.5 sm:gap-3">
             <PwaInstallButton />
             <ThemeToggleButton />
             {isAuthenticated ? (
@@ -780,8 +783,8 @@ export default function LandingPage() {
                 <GitBranch className="size-4.5" />
               </div>
               <div className="leading-tight">
-                <p className="font-mono text-sm font-bold text-text-primary tabular-nums">10 Core DSA Modules</p>
-                <p className="text-[11px] text-text-muted">Structured Topic Graph</p>
+                <p className="font-mono text-sm font-bold text-text-primary tabular-nums">Dynamic Skill Trees</p>
+                <p className="text-[11px] text-text-muted">Generated from Your PDFs</p>
               </div>
             </div>
 
@@ -790,8 +793,8 @@ export default function LandingPage() {
                 <Code2 className="size-4.5" />
               </div>
               <div className="leading-tight">
-                <p className="font-mono text-sm font-bold text-text-primary tabular-nums">30 Interactive Tasks</p>
-                <p className="text-[11px] text-text-muted">Theory, Quiz &amp; Code</p>
+                <p className="font-mono text-sm font-bold text-text-primary tabular-nums">Theory, Quiz &amp; Code</p>
+                <p className="text-[11px] text-text-muted">3-Stage Mastery per Node</p>
               </div>
             </div>
 
@@ -810,8 +813,8 @@ export default function LandingPage() {
                 <BrainCircuit className="size-4.5" />
               </div>
               <div className="leading-tight">
-                <p className="font-mono text-sm font-bold text-text-primary">3-Tier Socratic Guardrails</p>
-                <p className="text-[11px] text-text-muted">Zero Spoiler Guidance</p>
+                <p className="font-mono text-sm font-bold text-text-primary">OffByOne Socratic AI</p>
+                <p className="text-[11px] text-text-muted">Zero-Spoiler Guidance</p>
               </div>
             </div>
           </div>

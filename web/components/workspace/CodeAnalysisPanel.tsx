@@ -51,6 +51,26 @@ export function CodeAnalysisPanel({
   const isRunning = status === "running"
   const isIdle = status === "idle" || (!executionResult && !isRunning)
 
+  const sample1Result = executionResult?.testCases?.[0] ?? null
+  const sample2Result = executionResult?.testCases?.[1] ?? null
+  const sample1Passed = sample1Result
+    ? Boolean(sample1Result.passed)
+    : executionResult
+    ? executionResult.status === "success"
+    : null
+  const sample2Passed = sample2Result
+    ? Boolean(sample2Result.passed)
+    : executionResult
+    ? executionResult.status === "success"
+    : null
+  const firstFailedTest = React.useMemo(() => {
+    if (!executionResult) return null
+    if (executionResult.firstFailedTest && !executionResult.firstFailedTest.passed) {
+      return executionResult.firstFailedTest
+    }
+    return executionResult.testCases?.find((tc) => !tc.passed) || null
+  }, [executionResult])
+
   // Default samples if none provided
   const samples = React.useMemo(() => {
     if (sampleTestCases && sampleTestCases.length > 0) return sampleTestCases
@@ -109,8 +129,8 @@ export function CodeAnalysisPanel({
                 )}
               >
                 <span>Sample 1</span>
-                {executionResult && (
-                  executionResult.status === "success" ? (
+                {sample1Passed !== null && (
+                  sample1Passed ? (
                     <span className="size-1.5 rounded-full bg-[#059669] dark:bg-emerald-400" />
                   ) : (
                     <span className="size-1.5 rounded-full bg-rose-500 dark:bg-rose-400" />
@@ -129,8 +149,8 @@ export function CodeAnalysisPanel({
                 )}
               >
                 <span>Sample 2</span>
-                {executionResult && (
-                  executionResult.status === "success" ? (
+                {sample2Passed !== null && (
+                  sample2Passed ? (
                     <span className="size-1.5 rounded-full bg-[#059669] dark:bg-emerald-400" />
                   ) : (
                     <span className="size-1.5 rounded-full bg-rose-500 dark:bg-rose-400" />
@@ -281,8 +301,8 @@ export function CodeAnalysisPanel({
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">
                     <span className="font-mono text-[10px] font-bold text-[#4B5563] dark:text-text-muted uppercase">Actual Output:</span>
-                    {executionResult && (
-                      executionResult.status === "success" ? (
+                    {sample1Passed !== null && (
+                      sample1Passed ? (
                         <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.2 font-mono text-[9px] font-bold text-[#059669] dark:text-emerald-400">
                           Passed ✓
                         </span>
@@ -295,18 +315,20 @@ export function CodeAnalysisPanel({
                   </div>
                   <div
                     className={cn(
-                      "rounded border p-2 font-mono text-[11px] min-h-[36px] flex items-center",
-                      executionResult
-                        ? executionResult.status === "success"
+                      "rounded border p-2 font-mono text-[11px] min-h-[36px] flex items-center whitespace-pre-wrap break-all",
+                      sample1Passed !== null
+                        ? sample1Passed
                           ? "border-[#A7F3D0] dark:border-emerald-500/30 bg-[#F1F5F9] dark:bg-[#16161e] text-[#059669] dark:text-emerald-300 font-bold"
                           : "border-rose-300 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 font-semibold"
                         : "border-[#D1D8E3] dark:border-border-subtle bg-[#F1F5F9] dark:bg-[#16161e] text-[#6B7280] dark:text-[#565f89] italic"
                     )}
                   >
-                    {executionResult
-                      ? executionResult.status === "success"
+                    {sample1Passed !== null
+                      ? sample1Result && sample1Result.actual !== undefined && sample1Result.actual !== ""
+                        ? sample1Result.actual
+                        : sample1Passed
                         ? (samples[0]?.expected || samples[0]?.output || "Output matches expected invariants")
-                        : (executionResult.testCases?.[0]?.actual || (executionResult as any).errorOutput || executionResult.errorMessage || "Failed to produce expected state")
+                        : (sample1Result?.error || (executionResult as any)?.errorOutput || executionResult?.errorMessage || "Failed to produce expected state")
                       : "Not executed yet (Click 'Run Code' above)"}
                   </div>
                 </div>
@@ -338,8 +360,8 @@ export function CodeAnalysisPanel({
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">
                     <span className="font-mono text-[10px] font-bold text-[#4B5563] dark:text-text-muted uppercase">Actual Output:</span>
-                    {executionResult && (
-                      executionResult.status === "success" ? (
+                    {sample2Passed !== null && (
+                      sample2Passed ? (
                         <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.2 font-mono text-[9px] font-bold text-[#059669] dark:text-emerald-400">
                           Passed ✓
                         </span>
@@ -352,18 +374,20 @@ export function CodeAnalysisPanel({
                   </div>
                   <div
                     className={cn(
-                      "rounded border p-2 font-mono text-[11px] min-h-[36px] flex items-center",
-                      executionResult
-                        ? executionResult.status === "success"
+                      "rounded border p-2 font-mono text-[11px] min-h-[36px] flex items-center whitespace-pre-wrap break-all",
+                      sample2Passed !== null
+                        ? sample2Passed
                           ? "border-[#A7F3D0] dark:border-emerald-500/30 bg-[#F1F5F9] dark:bg-[#16161e] text-[#059669] dark:text-emerald-300 font-bold"
                           : "border-rose-300 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 font-semibold"
                         : "border-[#D1D8E3] dark:border-border-subtle bg-[#F1F5F9] dark:bg-[#16161e] text-[#6B7280] dark:text-[#565f89] italic"
                     )}
                   >
-                    {executionResult
-                      ? executionResult.status === "success"
+                    {sample2Passed !== null
+                      ? sample2Result && sample2Result.actual !== undefined && sample2Result.actual !== ""
+                        ? sample2Result.actual
+                        : sample2Passed
                         ? (samples[1]?.expected || samples[1]?.output || "Output matches expected invariants")
-                        : (executionResult.testCases?.[1]?.actual || (executionResult as any).errorOutput || executionResult.errorMessage || "Failed to produce expected state")
+                        : (sample2Result?.error || (executionResult as any)?.errorOutput || executionResult?.errorMessage || "Failed to produce expected state")
                       : "Not executed yet (Click 'Run Code' above)"}
                   </div>
                 </div>
@@ -577,16 +601,42 @@ export function CodeAnalysisPanel({
                           </span>
                         </div>
                         <div className="mt-2 space-y-1 text-[10.5px]">
-                          {executionResult.testCases?.slice(0, 1).map((tc, idx) => (
-                            <div key={idx} className="space-y-1">
-                              <div className="rounded border border-[#D1D8E3] dark:border-transparent bg-[#F1F5F9] dark:bg-[#16161e] p-1.5 text-[#111827] dark:text-[#c0caf5] truncate">
-                                <span className="text-[#64748B] dark:text-[#565f89]">Input: </span>{tc.input}
+                          {firstFailedTest ? (
+                            firstFailedTest.hidden || firstFailedTest.isSample === false ? (
+                              <div className="space-y-1.5">
+                                <div className="rounded border border-rose-300 dark:border-rose-500/35 bg-rose-50 dark:bg-rose-500/10 p-2 text-rose-700 dark:text-rose-200 font-semibold">
+                                  Failed on Hidden Test #{firstFailedTest.id}
+                                  {firstFailedTest.error ? ` (${firstFailedTest.error})` : ""}
+                                </div>
+                                <p className="font-sans text-[10.5px] text-text-muted">
+                                  Hidden test inputs and expected outputs are protected. Double-check edge cases, input parsing, and constraints.
+                                </p>
                               </div>
-                              <div className="rounded border border-rose-300 dark:border-rose-500/25 bg-[#F1F5F9] dark:bg-[#16161e] p-1.5 text-rose-700 dark:text-rose-300 truncate font-semibold">
-                                <span className="text-rose-600/80 dark:text-rose-400/70">Actual: </span>{tc.actual}
+                            ) : (
+                              <div className="space-y-1">
+                                <div className="text-[10px] font-semibold text-rose-600 dark:text-rose-300">
+                                  Failed on {firstFailedTest.label}
+                                  {firstFailedTest.error ? ` · ${firstFailedTest.error}` : ""}
+                                </div>
+                                <div className="rounded border border-[#D1D8E3] dark:border-transparent bg-[#F1F5F9] dark:bg-[#16161e] p-1.5 text-[#111827] dark:text-[#c0caf5] truncate">
+                                  <span className="text-[#64748B] dark:text-[#565f89]">Input: </span>
+                                  {firstFailedTest.input || "(empty)"}
+                                </div>
+                                <div className="rounded border border-[#A7F3D0] dark:border-emerald-500/25 bg-[#F1F5F9] dark:bg-[#16161e] p-1.5 text-[#059669] dark:text-emerald-300 truncate">
+                                  <span className="text-[#059669]/80 dark:text-emerald-400/70">Expected: </span>
+                                  {firstFailedTest.expected || "(empty)"}
+                                </div>
+                                <div className="rounded border border-rose-300 dark:border-rose-500/25 bg-[#F1F5F9] dark:bg-[#16161e] p-1.5 text-rose-700 dark:text-rose-300 truncate font-semibold">
+                                  <span className="text-rose-600/80 dark:text-rose-400/70">Actual: </span>
+                                  {firstFailedTest.actual || "(empty)"}
+                                </div>
                               </div>
+                            )
+                          ) : (
+                            <div className="rounded border border-rose-300 dark:border-rose-500/25 bg-[#F1F5F9] dark:bg-[#16161e] p-2 text-rose-700 dark:text-rose-300">
+                              {executionResult.errorMessage || executionResult.errorTitle || "Execution failed before running test cases."}
                             </div>
-                          ))}
+                          )}
                         </div>
                       </div>
                       <div className="text-[10px] font-sans text-text-muted text-right">

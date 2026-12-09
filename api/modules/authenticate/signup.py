@@ -26,6 +26,7 @@ from services.database import (
     DatabaseService,
     DuplicateRecordError,
 )
+from services.database.users import STARTER_HINT_TOKENS
 
 logger = logging.getLogger(__name__)
 
@@ -143,9 +144,15 @@ def signup(request: SignupRequest):
         full_name=full_name,
         role="student",
         account_type="registered",
+        hint_tokens=STARTER_HINT_TOKENS,
     )
     json_response = success_response(
-        data={"accessToken": access_token, "user": user_payload},
+        data={
+            "accessToken": access_token,
+            "user": user_payload,
+            "hint_tokens": STARTER_HINT_TOKENS,
+            "hintTokens": STARTER_HINT_TOKENS,
+        },
         message="Registration successful.",
         status_code=status.HTTP_201_CREATED,
     )

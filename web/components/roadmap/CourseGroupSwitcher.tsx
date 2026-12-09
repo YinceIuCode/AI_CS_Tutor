@@ -45,6 +45,14 @@ export function CourseGroupSwitcher({
 
   const activeGroup = groups.find((g) => g.id === activeGroupId) || null
   const isAtLimit = groups.length >= MAX_COURSE_GROUPS
+  const isEmpty = groups.length === 0
+
+  const handleQuickCreateClick = () => {
+    if (isAtLimit) return
+    setIsDropdownOpen(true)
+    setIsCreatingInline(true)
+    setEditingGroupId(null)
+  }
 
   React.useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -77,26 +85,58 @@ export function CourseGroupSwitcher({
 
   return (
     <div ref={containerRef} className="relative shrink-0">
-      <button
-        type="button"
-        onClick={() => {
-          setIsDropdownOpen((prev) => !prev)
-          setIsCreatingInline(false)
-        }}
-        className="inline-flex h-8 max-w-[240px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#D1D8E3] dark:border-[#292e42] bg-[#F8FAFC] dark:bg-[#1a1b26] px-2.5 text-xs font-bold text-[#111827] dark:text-[#c0caf5] hover:border-[#4F46E5] dark:hover:border-[#7aa2f7] transition-colors"
+      <div
+        className={`inline-flex h-8.5 items-stretch rounded-xl border bg-[#F8FAFC] dark:bg-[#161925] shadow-xs transition-colors ${
+          isEmpty
+            ? "border-indigo-400/50 dark:border-indigo-500/40"
+            : "border-[#D1D8E3] dark:border-[#292e42]"
+        }`}
       >
-        <FolderKanban className="size-3.5 shrink-0 text-[#4F46E5] dark:text-[#7aa2f7]" />
-        <span className="truncate">
-          {activeGroup ? activeGroup.name : "No Course"}
-        </span>
-        <span className="shrink-0 font-mono text-[10.5px] font-semibold text-[#4B5563] dark:text-[#bb9af7]">
-          ({groups.length}/{MAX_COURSE_GROUPS})
-        </span>
-        <ChevronDown className="size-3.5 shrink-0 text-[#4B5563] dark:text-[#787c99]" />
-      </button>
+        <button
+          type="button"
+          onClick={() => {
+            setIsDropdownOpen((prev) => !prev)
+            setIsCreatingInline(false)
+          }}
+          aria-expanded={isDropdownOpen}
+          className="inline-flex max-w-[165px] sm:max-w-[220px] md:max-w-[250px] cursor-pointer items-center gap-1.5 rounded-l-[11px] px-2.5 sm:px-3 text-xs font-bold text-[#111827] dark:text-[#c0caf5] hover:bg-[#EEF2FF]/70 dark:hover:bg-[#1f2437] transition-colors"
+        >
+          <FolderKanban className="size-3.5 shrink-0 text-[#4F46E5] dark:text-[#7aa2f7]" />
+          <span className="truncate">
+            {activeGroup ? activeGroup.name : "No Course"}
+          </span>
+          <span className="shrink-0 font-mono text-[10.5px] font-semibold text-[#4B5563] dark:text-[#bb9af7] tabular-nums">
+            ({groups.length}/{MAX_COURSE_GROUPS})
+          </span>
+          <ChevronDown
+            className={`size-3.5 shrink-0 text-[#4B5563] dark:text-[#787c99] transition-transform duration-150 ${
+              isDropdownOpen ? "rotate-180" : ""
+            }`}
+          />
+        </button>
+
+        <div className="my-1.5 w-px shrink-0 bg-[#D1D8E3] dark:bg-[#292e42]" />
+
+        <button
+          type="button"
+          disabled={isAtLimit}
+          onClick={handleQuickCreateClick}
+          title={isAtLimit ? "Maximum 5 courses reached" : "Create new course"}
+          aria-label={isAtLimit ? "Maximum 5 courses reached" : "Create new course"}
+          className={`inline-flex w-8 shrink-0 items-center justify-center rounded-r-[11px] transition-all ${
+            isAtLimit
+              ? "opacity-40 cursor-not-allowed text-[#6B7280] dark:text-[#565f89]"
+              : isEmpty
+              ? "cursor-pointer bg-indigo-600 text-white hover:bg-indigo-500 dark:bg-indigo-500/25 dark:text-indigo-300 dark:hover:bg-indigo-500/40"
+              : "cursor-pointer text-[#4F46E5] hover:bg-[#EEF2FF] dark:text-[#7aa2f7] dark:hover:bg-[#7aa2f7]/15"
+          }`}
+        >
+          <Plus className="size-3.5 stroke-[2.5]" />
+        </button>
+      </div>
 
       {isDropdownOpen && (
-        <div className="absolute top-[calc(100%+8px)] left-0 z-50 w-[300px] overflow-hidden rounded-xl border border-[#D1D8E3] dark:border-[#292e42] bg-[#FFFFFF] dark:bg-[#16161e] shadow-2xl">
+        <div className="absolute top-[calc(100%+8px)] left-1/2 -translate-x-1/2 z-50 w-[300px] overflow-hidden rounded-xl border border-[#D1D8E3] dark:border-[#292e42] bg-[#FFFFFF] dark:bg-[#16161e] shadow-2xl">
           <div className="flex items-center justify-between border-b border-[#E2E8F0] dark:border-[#292e42] px-3 py-2">
             <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#4B5563] dark:text-[#787c99]">
               Course Groups ({groups.length}/{MAX_COURSE_GROUPS})

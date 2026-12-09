@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation"
 import {
   AlertTriangle,
   ArrowLeft,
+  Coins,
   Eye,
   EyeOff,
   Info,
@@ -166,13 +167,6 @@ export function LoginForm({
         err instanceof Error ? err.message : "Could not start Guest session."
       )
     }
-  }
-
-  const handleForgotPasswordClick = () => {
-    setErrorMessage(null)
-    setInfoMessage(
-      "Password recovery requires Backend and Email Service integration, which is not configured yet."
-    )
   }
 
   return (
@@ -431,6 +425,13 @@ export function LoginForm({
             )}
 
             {/* Form Fields */}
+            {activeTab === "signup" && (
+              <div className="mb-3 flex items-center justify-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-50/90 px-2.5 py-1.5 font-mono text-[11px] font-semibold text-amber-700 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-300">
+                <Coins className="size-3.5 shrink-0 text-amber-500 dark:text-amber-400" />
+                <span>Sign up to receive +5 Starter Hint Tokens</span>
+              </div>
+            )}
+
             <form onSubmit={handleSubmit} className="space-y-3 font-mono">
               {/* Full Name (Sign Up only) */}
               {activeTab === "signup" && (
@@ -477,23 +478,13 @@ export function LoginForm({
 
               {/* Passwords */}
               {activeTab === "login" ? (
-                /* Login: Single Password row with Forgot? */
                 <div className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <label
-                      htmlFor="neo-password"
-                      className="block text-[11px] font-bold tracking-wider text-[#0F172A] dark:text-[#CBD5E1] uppercase"
-                    >
-                      PASSWORD
-                    </label>
-                    <button
-                      type="button"
-                      onClick={handleForgotPasswordClick}
-                      className="text-[11px] font-bold text-[#4F46E5] dark:text-[#6366F1] hover:underline cursor-pointer"
-                    >
-                      FORGOT?
-                    </button>
-                  </div>
+                  <label
+                    htmlFor="neo-password"
+                    className="block text-[11px] font-bold tracking-wider text-[#0F172A] dark:text-[#CBD5E1] uppercase"
+                  >
+                    PASSWORD
+                  </label>
                   <div className="relative">
                     <input
                       id="neo-password"

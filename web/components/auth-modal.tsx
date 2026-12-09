@@ -4,6 +4,7 @@ import * as React from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import {
   AlertCircle,
+  Coins,
   Compass,
   Eye,
   EyeOff,
@@ -184,13 +185,6 @@ export function AuthModal({ onClose }: AuthModalProps) {
     }
   }
 
-  const handleForgotPasswordClick = () => {
-    setErrorMessage(null)
-    setInfoMessage(
-      "Password recovery requires Backend and Email Service integration, which is not configured yet."
-    )
-  }
-
   if (!isOpen) {
     return null
   }
@@ -280,6 +274,13 @@ export function AuthModal({ onClose }: AuthModalProps) {
         )}
 
         {/* 5. Form Input (space-y-2.5) */}
+        {activeTab === "signup" && (
+          <div className="mb-2.5 flex items-center justify-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-50/90 px-2.5 py-1.5 text-[11px] font-semibold text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+            <Coins className="size-3.5 shrink-0 text-amber-500 dark:text-amber-400" />
+            <span>Sign up to receive +5 Starter Hint Tokens</span>
+          </div>
+        )}
+
         <form onSubmit={handleSubmit} className="space-y-2.5">
           {/* Full Name (Sign Up only) */}
           {activeTab === "signup" && (
@@ -326,23 +327,13 @@ export function AuthModal({ onClose }: AuthModalProps) {
 
           {/* Passwords */}
           {activeTab === "login" ? (
-            /* Log In: Email & Single Password row with Forgot? */
             <div className="space-y-1">
-              <div className="flex items-center justify-between">
-                <label
-                  htmlFor="modal-password"
-                  className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
-                >
-                  Password
-                </label>
-                <button
-                  type="button"
-                  onClick={handleForgotPasswordClick}
-                  className="text-[11px] font-medium text-[#4F46E5] dark:text-indigo-400 hover:underline cursor-pointer"
-                >
-                  Forgot?
-                </button>
-              </div>
+              <label
+                htmlFor="modal-password"
+                className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+              >
+                Password
+              </label>
               <div className="relative">
                 <input
                   id="modal-password"

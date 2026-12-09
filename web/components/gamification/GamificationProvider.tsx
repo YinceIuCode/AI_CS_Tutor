@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { usePathname } from "next/navigation"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useAuth } from "@/hooks"
 import {
@@ -25,6 +26,7 @@ interface GamificationContextValue {
   closeDrawer: () => void
   showNodeCleared: (data: NodeClearedModalData) => void
   enqueueAchievements: (items: AchievementItem[]) => void
+  setHintTokens: (balance: number) => void
 }
 
 const GamificationContext = React.createContext<GamificationContextValue>({
@@ -34,6 +36,7 @@ const GamificationContext = React.createContext<GamificationContextValue>({
   closeDrawer: () => {},
   showNodeCleared: () => {},
   enqueueAchievements: () => {},
+  setHintTokens: () => {},
 })
 
 export function useGamification() {
@@ -46,12 +49,21 @@ export function GamificationProvider({
   children: React.ReactNode
 }) {
   const { currentUser, isAuthenticated } = useAuth()
+  const pathname = usePathname()
   const queryClient = useQueryClient()
   const [isDrawerOpen, setIsDrawerOpen] = React.useState(false)
   const [toastQueue, setToastQueue] = React.useState<AchievementItem[]>([])
   const [clearedModal, setClearedModal] =
     React.useState<NodeClearedModalData | null>(null)
   const lastClearedRef = React.useRef<{ id: string; at: number } | null>(null)
+  const prevPathnameRef = React.useRef<string>(pathname)
+
+  React.useEffect(() => {
+    if (prevPathnameRef.current !== pathname) {
+      prevPathnameRef.current = pathname
+      setClearedModal(null)
+    }
+  }, [pathname])
 
   const enabled =
     Boolean(isAuthenticated && currentUser?.id) &&
@@ -96,11 +108,26 @@ export function GamificationProvider({
     setClearedModal(data)
   }, [])
 
+  const setHintTokens = React.useCallback(
+    (balance: number) => {
+      const safeBalance = Math.max(0, Math.floor(Number(balance) || 0))
+      queryClient.setQueryData<GamificationSummary>(queryKey, (prev) => ({
+        ...(prev || DEFAULT_GAMIFICATION_SUMMARY),
+        hintTokens: safeBalance,
+      }))
+    },
+    [queryClient, queryKey]
+  )
+
   React.useEffect(() => {
     if (!enabled) return
     const handleReward = (event: Event) => {
       const payload = (event as CustomEvent<GamificationRewardPayload>).detail
       if (!payload) return
+      const nextHintTokens = payload.hintTokens ?? payload.hint_tokens
+      if (typeof nextHintTokens === "number") {
+        setHintTokens(nextHintTokens)
+      }
       if (Array.isArray(payload.newlyUnlocked) && payload.newlyUnlocked.length > 0) {
         enqueueAchievements(payload.newlyUnlocked)
       }
@@ -111,6 +138,9 @@ export function GamificationProvider({
         showNodeCleared({
           completedNode: payload.completedNode,
           xpEarned: payload.xpEarned || 0,
+          tokensEarned: Number(payload.tokensEarned ?? payload.tokens_earned ?? 0),
+          levelUp: Boolean(payload.levelUp),
+          newLevel: payload.newLevel,
           newlyUnlocked: payload.newlyUnlocked || [],
           nextNodes: payload.nextNodes || [],
           nodeEvaluation: payload.nodeEvaluation || null,
@@ -127,7 +157,7 @@ export function GamificationProvider({
     return () => {
       window.removeEventListener(GAMIFICATION_REWARD_EVENT, handleReward)
     }
-  }, [enabled, enqueueAchievements, showNodeCleared, queryClient, queryKey])
+  }, [enabled, enqueueAchievements, showNodeCleared, setHintTokens, queryClient, queryKey])
 
   const dismissCurrentToast = React.useCallback(() => {
     setToastQueue((prev) => prev.slice(1))
@@ -141,8 +171,9 @@ export function GamificationProvider({
       closeDrawer: () => setIsDrawerOpen(false),
       showNodeCleared,
       enqueueAchievements,
+      setHintTokens,
     }),
-    [summary, isDrawerOpen, showNodeCleared, enqueueAchievements]
+    [summary, isDrawerOpen, showNodeCleared, enqueueAchievements, setHintTokens]
   )
 
   return (

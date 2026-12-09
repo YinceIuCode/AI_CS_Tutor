@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -35,7 +37,19 @@ from modules.lecture.tutor import router as lecture_tutor_router
 from modules.tutor import router as tutor_router
 from modules.visualizer import router as visualizer_router
 
+from services.database import DatabaseService
+
 configure_logging()
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    try:
+        DatabaseService.ensure_hint_tokens_schema()
+    except Exception:
+        pass
+    yield
+
 
 app = FastAPI(
     title="OffByOne AI CS Tutor API",
@@ -44,6 +58,7 @@ app = FastAPI(
         "to Supabase, the code judge and the Socratic tutor."
     ),
     version="2.0.0",
+    lifespan=_lifespan,
 )
 
 app.add_middleware(RequestContextMiddleware)

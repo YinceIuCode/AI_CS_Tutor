@@ -335,9 +335,19 @@ def evaluate_task_completion_rewards(
 
     newly_completed_ids = [tid for tid in curr_done if tid not in prev_done]
     if not newly_completed_ids:
+        current_tokens = 0
+        try:
+            current_tokens = DatabaseService.get_user_hint_tokens(str(user_id))
+        except DatabaseError:
+            current_tokens = 0
         return {
             "newlyUnlocked": [],
             "xpEarned": 0,
+            "tokensEarned": 0,
+            "tokens_earned": 0,
+            "hintTokens": current_tokens,
+            "hint_tokens": current_tokens,
+            "levelUp": False,
             "nodeCompleted": False,
             "newlyCompleted": False,
             "newly_completed": False,
@@ -556,10 +566,51 @@ def evaluate_task_completion_rewards(
         for tid in newly_completed_ids
     )
     badge_xp = sum(int(item.get("xpReward") or 0) for item in newly_unlocked)
+    xp_earned = task_xp + badge_xp
+
+    tokens_earned = 0
+    level_up = False
+    new_level = 1
+    hint_tokens = 0
+    try:
+        curr_task_xp = sum(xp_for_task_type(None, str(tid)) for tid, done in curr_done.items() if done)
+        unlocked_rows = DatabaseService.get_user_achievements(str(user_id))
+        unlocked_ids = {str(r.get("achievement_id")) for r in unlocked_rows if r.get("achievement_id")}
+        curr_ach_xp = sum(
+            int(ACHIEVEMENTS_BY_ID[aid].get("xpReward") or 0)
+            for aid in unlocked_ids
+            if aid in ACHIEVEMENTS_BY_ID
+        )
+        total_xp_after = curr_task_xp + curr_ach_xp
+        total_xp_before = max(0, total_xp_after - xp_earned)
+        old_level = int(calculate_level_and_rank(total_xp_before)["level"])
+        new_level = int(calculate_level_and_rank(total_xp_after)["level"])
+        levels_gained = max(0, new_level - old_level)
+        if levels_gained > 0:
+            level_up = True
+            tokens_earned = levels_gained * 3
+            hint_tokens = DatabaseService.add_user_hint_tokens(
+                str(user_id),
+                tokens_earned,
+                current_level=old_level,
+            )
+        else:
+            hint_tokens = DatabaseService.get_user_hint_tokens(
+                str(user_id),
+                current_level=new_level,
+            )
+    except Exception:
+        logger.warning("Could not compute level-up hint tokens for user_id=%s", user_id)
 
     return {
         "newlyUnlocked": newly_unlocked,
-        "xpEarned": task_xp + badge_xp,
+        "xpEarned": xp_earned,
+        "tokensEarned": tokens_earned,
+        "tokens_earned": tokens_earned,
+        "hintTokens": hint_tokens,
+        "hint_tokens": hint_tokens,
+        "levelUp": level_up,
+        "newLevel": new_level,
         "nodeCompleted": node_completed,
         "newlyCompleted": node_completed,
         "newly_completed": node_completed,
@@ -617,6 +668,15 @@ def get_user_gamification_summary(user_id: str) -> dict[str, Any]:
 
     total_xp = task_xp + achievement_xp
     rank_info = calculate_level_and_rank(total_xp)
+    hint_tokens = 0
+    if user_id:
+        try:
+            hint_tokens = DatabaseService.get_user_hint_tokens(
+                str(user_id),
+                current_level=int(rank_info["level"]),
+            )
+        except Exception:
+            hint_tokens = 0
 
     return {
         "totalXp": total_xp,
@@ -627,6 +687,8 @@ def get_user_gamification_summary(user_id: str) -> dict[str, Any]:
         "rankName": rank_info["rankName"],
         "currentLevelXp": rank_info["currentLevelXp"],
         "nextLevelXp": rank_info["nextLevelXp"],
+        "hintTokens": hint_tokens,
+        "hint_tokens": hint_tokens,
         "unlockedCount": len(unlocked_map),
         "totalCount": len(ACHIEVEMENTS_CATALOG),
         "achievements": achievements,

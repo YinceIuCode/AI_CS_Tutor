@@ -30,6 +30,7 @@ import {
   MAX_COURSE_GROUPS,
   buildTemplateRoadmapForCourse,
   cleanCourseNameFromFileName,
+  computeOverallIngestionPercent,
   estimatePdfMetrics,
   estimateRoadmapEta,
   formatPdfBytes,
@@ -1020,9 +1021,14 @@ function RoadmapContent() {
     activeFiles.length,
     1
   )
-  const preprocessCompletedFiles = isUploadingBatch
-    ? uploadProgress?.completed || 0
-    : readyFilesCount
+  const preprocessCompletedFiles = readyFilesCount
+  const preprocessCurrentIndex = Math.min(preprocessTotalFiles, preprocessCompletedFiles + 1)
+  const activeChunkingFileName = React.useMemo(() => {
+    const active = activeFiles.find(
+      (f) => (f.status === "indexing" || f.status === "reading") && f.stage !== "queued"
+    )
+    return active?.name || uploadProgress?.currentFile || ""
+  }, [activeFiles, uploadProgress?.currentFile])
 
   const uploadSmooth = useSmoothProgress({
     active: isAnyFileChunking,
@@ -1031,6 +1037,37 @@ function RoadmapContent() {
     completedFiles: preprocessCompletedFiles,
     mode: "per_file",
   })
+
+  const rawOverallIngestionPercent = React.useMemo(
+    () =>
+      isAnyFileChunking
+        ? computeOverallIngestionPercent(activeFiles, preprocessTotalFiles)
+        : hadPreprocessActivity && activeFiles.length > 0
+        ? 100
+        : 0,
+    [isAnyFileChunking, activeFiles, preprocessTotalFiles, hadPreprocessActivity]
+  )
+
+  const [overallIngestionPercent, setOverallIngestionPercent] = React.useState(0)
+  const wasChunkingRef = React.useRef(false)
+  React.useEffect(() => {
+    if (isAnyFileChunking && !wasChunkingRef.current) {
+      wasChunkingRef.current = true
+      setOverallIngestionPercent(rawOverallIngestionPercent)
+      return
+    }
+    if (!isAnyFileChunking) {
+      wasChunkingRef.current = false
+      setOverallIngestionPercent(hadPreprocessActivity && activeFiles.length > 0 ? 100 : 0)
+      return
+    }
+    setOverallIngestionPercent((prev) => Math.max(prev, rawOverallIngestionPercent))
+  }, [isAnyFileChunking, rawOverallIngestionPercent, hadPreprocessActivity, activeFiles.length])
+
+  React.useEffect(() => {
+    wasChunkingRef.current = false
+    setOverallIngestionPercent(0)
+  }, [activeGroupId])
 
   const [isPipelineCompleting, setIsPipelineCompleting] = React.useState(false)
   const [readyToCommitRoadmap, setReadyToCommitRoadmap] = React.useState(false)
@@ -2121,8 +2158,8 @@ function RoadmapContent() {
       />
       <main className="relative z-10 grid h-full min-h-0 w-full flex-1 grid-cols-1 gap-2.5 lg:grid-cols-12 overflow-hidden">
         <section className="flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface shadow-sm lg:col-span-8 xl:col-span-9">
-          <div className="flex h-13 shrink-0 items-center justify-between gap-3 border-b border-border-subtle bg-surface px-4">
-            <div className="flex min-w-0 items-center gap-2.5">
+          <div className="grid h-13 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-3 border-b border-border-subtle bg-surface px-3 sm:px-4">
+            <div className="flex min-w-0 items-center gap-2.5 justify-self-start">
               <Link
                 href={ROADMAP_LINKS.brand}
                 title="OffByOne"
@@ -2137,7 +2174,9 @@ function RoadmapContent() {
               <span className="hidden shrink-0 whitespace-nowrap font-mono text-xs font-bold tracking-wider text-text-primary uppercase sm:inline">
                 Learning Roadmap
               </span>
+            </div>
 
+            <div className="flex items-center justify-center justify-self-center">
               <CourseGroupSwitcher
                 groups={courseGroups}
                 activeGroupId={activeGroupId}
@@ -2150,7 +2189,7 @@ function RoadmapContent() {
               />
             </div>
 
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2 justify-self-end">
               {(currentUser?.role === "admin" || currentUser?.role === "tutor") && (
                 <Link
                   href="/admin"
@@ -2432,7 +2471,7 @@ function RoadmapContent() {
                             )}
                             <span>
                               {isAnyFileChunking
-                                ? `Processing ${preprocessCompletedFiles}/${preprocessTotalFiles} ${preprocessTotalFiles === 1 ? "file" : "files"}...`
+                                ? `Processing ${preprocessCurrentIndex}/${preprocessTotalFiles} ${preprocessTotalFiles === 1 ? "file" : "files"}...`
                                 : `Completed ${readyFilesCount}/${activeFiles.length} ${activeFiles.length === 1 ? "file" : "files"}`}
                             </span>
                           </span>
@@ -2444,9 +2483,9 @@ function RoadmapContent() {
                           <div className="flex items-center justify-between gap-2 text-[11px]">
                             <span className="min-w-0 truncate font-mono text-[#374151] dark:text-[#c0caf5]">
                               {isAnyFileChunking
-                                ? uploadProgress?.currentFile
-                                  ? `Processing ${preprocessCompletedFiles}/${preprocessTotalFiles} ${preprocessTotalFiles === 1 ? "file" : "files"} · ${uploadProgress.currentFile}`
-                                  : `Processing ${preprocessCompletedFiles}/${preprocessTotalFiles} ${preprocessTotalFiles === 1 ? "file" : "files"}...`
+                                ? activeChunkingFileName
+                                  ? `Processing ${preprocessCurrentIndex}/${preprocessTotalFiles} ${preprocessTotalFiles === 1 ? "file" : "files"} · ${activeChunkingFileName}`
+                                  : `Processing ${preprocessCurrentIndex}/${preprocessTotalFiles} ${preprocessTotalFiles === 1 ? "file" : "files"}...`
                                 : `Completed ${readyFilesCount}/${activeFiles.length} ${activeFiles.length === 1 ? "file" : "files"} in ${uploadSmooth.elapsedSec.toFixed(1)}s`}
                             </span>
                             <div className="flex shrink-0 items-center gap-2 font-mono text-[10.5px] tabular-nums">
@@ -2454,19 +2493,19 @@ function RoadmapContent() {
                                 Elapsed: {uploadSmooth.elapsedSec.toFixed(1)}s
                               </span>
                               <span className="font-bold text-[#4F46E5] dark:text-[#7aa2f7]">
-                                {Math.round(uploadSmooth.displayProgress)}%
+                                {overallIngestionPercent}%
                               </span>
                             </div>
                           </div>
                           <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#CBD5E1]/70 dark:bg-[#24283b]">
                             <div
-                              className={`relative h-full overflow-hidden rounded-full transition-all duration-300 ease-out ${
-                                !isAnyFileChunking && uploadSmooth.isFinished
+                              className={`relative h-full overflow-hidden rounded-full transition-all duration-500 ease-out ${
+                                !isAnyFileChunking && overallIngestionPercent >= 100
                                   ? "bg-emerald-500 dark:bg-emerald-400"
                                   : "bg-gradient-to-r from-[#4F46E5] to-[#7c3aed] dark:from-[#7aa2f7] dark:to-[#bb9af7]"
                               }`}
                               style={{
-                                width: `${Math.max(2, Math.min(100, uploadSmooth.displayProgress))}%`,
+                                width: `${Math.max(2, Math.min(100, overallIngestionPercent))}%`,
                               }}
                             >
                               {isAnyFileChunking && <span className="progress-bar-shimmer" />}
@@ -2654,28 +2693,20 @@ function RoadmapContent() {
                           disabled={isAnyFileChunking || !hasReadyFiles || isGenerating}
                           onClick={handleGenerateFromActiveGroup}
                           title={
-                            isUploadingBatch && uploadProgress
-                              ? `Uploading ${uploadProgress.completed}/${uploadProgress.total} files...`
-                              : chunkingFilesCount > 0
-                              ? `Waiting for all files to finish chunking (${readyFilesCount}/${activeFiles.length})...`
+                            isAnyFileChunking
+                              ? `Processing ${preprocessCurrentIndex}/${preprocessTotalFiles} ${preprocessTotalFiles === 1 ? "file" : "files"}...`
                               : !hasReadyFiles
                               ? "Upload and index at least 1 PDF before generating roadmap"
                               : "Generate Skill Tree from indexed documents"
                           }
                           className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] dark:bg-[#7aa2f7] dark:hover:bg-[#89b4fa] px-4 text-xs font-bold text-white dark:text-[#16161e] shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                          {isUploadingBatch && uploadProgress ? (
+                          {isAnyFileChunking ? (
                             <>
                               <Loader2 className="size-3.5 animate-spin" />
                               <span>
-                                Uploading ({uploadProgress.completed}/{uploadProgress.total})...
-                              </span>
-                            </>
-                          ) : chunkingFilesCount > 0 ? (
-                            <>
-                              <Loader2 className="size-3.5 animate-spin" />
-                              <span>
-                                Chunking files ({readyFilesCount}/{activeFiles.length})...
+                                Processing {preprocessCurrentIndex}/{preprocessTotalFiles}{" "}
+                                {preprocessTotalFiles === 1 ? "file" : "files"}...
                               </span>
                             </>
                           ) : isGenerating ? (

@@ -106,38 +106,62 @@ export function parseSizeLabelToBytes(sizeLabel?: string): number {
   return value
 }
 
-function formatSecondsRange(lowSec: number, highSec: number): string {
-  const lo = Math.max(5, Math.round(lowSec))
-  const hi = Math.max(lo + 3, Math.round(highSec))
-  if (hi < 90) {
-    return `~${lo}–${hi} seconds`
+export function computeFileIngestionProgress(file: RagFile): number {
+  if (file.status === "indexed" || file.status === "cached" || file.status === "error") {
+    return 1
   }
-  const loMin = Math.max(1, Math.floor(lo / 60))
-  const hiMin = Math.max(loMin, Math.ceil(hi / 60))
-  if (loMin === hiMin) {
-    return `~${loMin} ${loMin === 1 ? "minute" : "minutes"}`
+  if (file.stage === "queued") {
+    return 0.05
   }
-  return `~${loMin}–${hiMin} minutes`
+  if (file.stage === "saving") {
+    return 0.96
+  }
+  if (file.status === "indexing") {
+    const total = Number(file.totalChunks || 0)
+    const processed = Number(file.processedChunks || 0)
+    if (total > 0) {
+      const chunkRatio = Math.min(1, Math.max(0, processed / total))
+      return 0.05 + 0.95 * chunkRatio
+    }
+    return 0.08
+  }
+  if (file.stage === "extracting") {
+    return 0.08
+  }
+  return 0.03
+}
+
+export function computeOverallIngestionPercent(
+  files: RagFile[],
+  totalBatchFiles?: number
+): number {
+  const totalFiles = Math.max(files.length, totalBatchFiles || 0, 1)
+  const completedCount = files.filter(
+    (f) => f.status === "indexed" || f.status === "cached" || f.status === "error"
+  ).length
+  if (files.length >= totalFiles && completedCount >= totalFiles) {
+    return 100
+  }
+  let sum = 0
+  for (const f of files) {
+    sum += computeFileIngestionProgress(f)
+  }
+  const pendingUploads = Math.max(0, totalFiles - files.length)
+  sum += pendingUploads * 0.02
+  return Math.min(99, Math.max(1, Math.round((sum / totalFiles) * 100)))
 }
 
 export function estimateIngestionEta(
   _totalBytes: number,
   fileCount: number,
-  elapsedSec?: number,
-  completedCount?: number
+  _elapsedSec?: number,
+  _completedCount?: number
 ): string {
   const remaining = Math.max(1, fileCount)
-  if (
-    typeof completedCount === "number" &&
-    completedCount >= 1 &&
-    typeof elapsedSec === "number" &&
-    elapsedSec >= 1.5
-  ) {
-    const avgSecPerFile = Math.min(20, Math.max(2, elapsedSec / completedCount))
-    const estRemaining = remaining * avgSecPerFile
-    return formatSecondsRange(estRemaining * 0.85, estRemaining * 1.15)
-  }
-  return formatSecondsRange(remaining * 5, remaining * 8)
+  if (remaining <= 1) return "~15–30 seconds"
+  if (remaining <= 3) return "~30–60 seconds"
+  if (remaining <= 6) return "~1–2 minutes"
+  return "~2–3 minutes"
 }
 
 export function estimateRoadmapEta(docCount: number): string {
