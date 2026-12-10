@@ -28,6 +28,7 @@ from modules.lecture.roadmap_generator import (
     generate_roadmap_skeleton,
 )
 from services.database import DatabaseError, DatabaseService
+from services.exercise.problems import sanitize_problem_content
 from services.gamification import evaluate_task_completion_rewards
 from services.rag.roadmap_pipeline import (
     evaluate_roadmap_completion,
@@ -245,24 +246,10 @@ _CODING_SOLUTION_KEYS = (
 )
 
 
-def _sanitize_coding_content(content: dict[str, Any]) -> None:
-    for key in _CODING_SOLUTION_KEYS:
-        content.pop(key, None)
-
-    problem = content.get("problem")
-    if isinstance(problem, dict):
-        for key in _CODING_SOLUTION_KEYS:
-            problem.pop(key, None)
-
-    for key in ("testCases", "test_cases"):
-        test_cases = content.get(key)
-        if isinstance(test_cases, list):
-            content[key] = [
-                test_case
-                for test_case in test_cases
-                if isinstance(test_case, dict)
-                and bool(test_case.get("isPublic", test_case.get("is_public", True)))
-            ]
+def _sanitize_coding_content(content: dict[str, Any], *, title: str = "") -> None:
+    sanitized = sanitize_problem_content(content, title=title)
+    content.clear()
+    content.update(sanitized)
 
 
 def _sanitize_theory_content(content: dict[str, Any]) -> None:
@@ -278,14 +265,16 @@ def _sanitize_theory_content(content: dict[str, Any]) -> None:
             content[key] = normalize_theory_markdown(val, has_key_takeaways=has_takeaways)
 
 
-def _sanitize_task_content(task_type: str, raw_content: Any) -> dict[str, Any]:
+def _sanitize_task_content(
+    task_type: str, raw_content: Any, *, title: str = ""
+) -> dict[str, Any]:
     content = copy.deepcopy(raw_content) if isinstance(raw_content, dict) else {}
     if task_type == "theory":
         _sanitize_theory_content(content)
     elif task_type == "quiz":
         _sanitize_quiz_content(content)
     elif task_type == "coding":
-        _sanitize_coding_content(content)
+        _sanitize_coding_content(content, title=title)
     return content
 
 
@@ -479,7 +468,9 @@ def get_roadmap_node_detail(
     formatted_tasks = []
     for idx, (t, task_status) in enumerate(zip(raw_tasks, task_statuses)):
         t_type = str(t.get("task_type") or "theory")
-        sanitized = _sanitize_task_content(t_type, t.get("content"))
+        sanitized = _sanitize_task_content(
+            t_type, t.get("content"), title=str(t.get("title") or "")
+        )
         formatted_tasks.append(
             {
                 **sanitized,
@@ -550,7 +541,9 @@ def get_task_detail(task_id: str):
         return error_response(message="Task not found.", status_code=404)
 
     task_type = str(task.get("task_type") or "theory")
-    content = _sanitize_task_content(task_type, task.get("content"))
+    content = _sanitize_task_content(
+        task_type, task.get("content"), title=str(task.get("title") or "")
+    )
 
     payload: dict[str, Any] = dict(content)
     payload["id"] = task.get("id")
@@ -862,7 +855,11 @@ async def _handle_regenerate_single_task(
 
     raw_task = result.get("task") if isinstance(result, dict) else None
     if isinstance(raw_task, dict):
-        sanitized_content = _sanitize_task_content(task_type, raw_task.get("content"))
+        sanitized_content = _sanitize_task_content(
+            task_type,
+            raw_task.get("content"),
+            title=str(raw_task.get("title") or ""),
+        )
         formatted_task: dict[str, Any] = dict(sanitized_content)
         formatted_task["id"] = raw_task.get("id")
         formatted_task["nodeId"] = raw_task.get("node_id") or node_id

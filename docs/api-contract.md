@@ -114,8 +114,11 @@
 
 | Method | Endpoint | Auth | Mục đích / Payload | File xử lý |
 | :--- | :--- | :--- | :--- | :--- |
-| `POST` | `/exercise/runs` | Public | `{ taskId, code, language? }` → chạy **sample/public tests** trên Judge Sandbox thật (`bubblewrap`/`process`), không lưu DB | `api/modules/exercise/evaluate.py` |
-| `POST` | `/exercise/submissions` | `get_current_user` | `{ taskId, code, language?, nodeMetrics? }` → chạy **public + hidden tests** (che hidden tests), ghi `code_submissions`, đánh dấu hoàn thành task & trả thưởng Gamification khi `AC` | `api/modules/exercise/evaluate.py` |
+| `POST` | `/exercise/runs` | Public | `{ taskId, code, language?, problemId? }` → chạy **sample/public tests** trên Judge Sandbox thật (`bubblewrap`/`process`), không lưu DB | `api/modules/exercise/evaluate.py` |
+| `POST` | `/exercise/submissions` | `get_current_user` | `{ taskId, code, language?, problemId? }` → chạy **public + hidden tests** (ẩn nội dung hidden test), ghi `code_submissions` kèm `problemId`/`problemSnapshot`, đánh dấu hoàn thành task khi `AC` | `api/modules/exercise/evaluate.py` |
+| `GET` | `/exercise/nodes/{node_id}/submissions` | `get_current_user` | Query `limit?`, `problem_id?` → trả danh sách phiên bản đề bài & lịch sử nộp bài của user tại node (đã che hidden test) | `api/modules/exercise/evaluate.py` |
+| `GET` | `/exercise/submissions/{submission_id}` | `get_current_user` | Lấy chi tiết một lần nộp bài của chính user kèm đề bài tương ứng | `api/modules/exercise/evaluate.py` |
+| `GET` | `/exercise/tasks/{task_id}/problems/{problem_id}` | `get_current_user` | Lấy đề bài đã sanitize (hiện tại hoặc archived trong `problemHistory`) để làm lại | `api/modules/exercise/evaluate.py` |
 | `POST` | `/api/visualizer/trace` | Public | `{ code, stdin? }` → chạy Docker GDB (`offbyone-cpp-tracer`), trả trace bộ nhớ Stack/Heap từng bước | `api/modules/visualizer/trace.py` |
 | `GET` | `/api/achievements` | `get_current_user` | Trả tổng hợp XP, Level, Rank Tier, huy hiệu đã mở khóa & danh mục thành tựu | `api/modules/gamification/__init__.py` |
 | `POST` | `/api/code/run`, `POST /api/evaluate`, `POST /api/code/submit` | Public / Optional JWT | *(Legacy simulated judge routes)* Giữ lại để tương thích ngược; frontend hiện gọi `/exercise/runs` và `/exercise/submissions` | `api/modules/judge/evaluate.py` |

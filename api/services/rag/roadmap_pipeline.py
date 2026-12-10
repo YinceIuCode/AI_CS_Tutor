@@ -18,6 +18,11 @@ from services.ai.language_policy import (
 from services.ai.llm_client import ModelRoute, acall_llm_json, call_llm_json, parse_llm_json
 from services.database import DatabaseService
 from services.database.groups import build_group_scoped_id
+from services.exercise.problems import (
+    MAX_PROBLEM_HISTORY,
+    generate_problem_id,
+    merge_problem_history,
+)
 from services.rag.ingestion import (
     EMBED_BATCH_SIZE,
     embed_batch,
@@ -2208,12 +2213,24 @@ def _generate_node_tasks_locked(
         prev_coding_content = prev_coding.get("content") if isinstance(prev_coding.get("content"), dict) else {}
         prev_title = str(prev_coding.get("title") or "").strip()
         prev_stmt = re.sub(r"\s+", " ", str(prev_coding_content.get("problemStatement") or "")).strip()[:500]
-        if prev_title or prev_stmt:
+        raw_history = prev_coding_content.get("problemHistory")
+        recent_history_titles = [
+            str(h.get("title") or "").strip()
+            for h in (raw_history[-5:] if isinstance(raw_history, list) else [])
+            if isinstance(h, dict) and str(h.get("title") or "").strip()
+        ]
+        if prev_title or prev_stmt or recent_history_titles:
+            older_titles_block = (
+                f"- Earlier Problem Titles to Avoid: {', '.join(recent_history_titles)}\n"
+                if recent_history_titles
+                else ""
+            )
             previous_coding_avoidance = (
                 "ANTI-DUPLICATION REQUIREMENT (NEW PRACTICE PROBLEM): The student has ALREADY seen the previous coding problem below. "
                 "Design a COMPLETELY NEW problem with a different scenario, different input/output structure, different function/class design, "
                 "and fresh test cases while still testing this module's core concepts. NEVER repeat or trivially rename the old problem:\n"
                 f"- Previous Title: {prev_title}\n"
+                f"{older_titles_block}"
                 f"- Previous Problem Summary: {prev_stmt}\n\n"
             )
 
@@ -2960,7 +2977,12 @@ def _generate_node_tasks_locked(
             else:
                 normalized_constraints = []
 
+            problem_history = merge_problem_history(
+                existing_by_type.get("coding"),
+                max_items=MAX_PROBLEM_HISTORY,
+            )
             coding_content = {
+                "problemId": generate_problem_id(),
                 "language": str(coding_raw.get("language") or "C++"),
                 "problemStatement": str(
                     coding_raw.get("problemStatement") or f"Implement {label}."
@@ -2978,6 +3000,7 @@ def _generate_node_tasks_locked(
                     else []
                 ),
                 "groundingStatus": grounding_status,
+                **({"problemHistory": problem_history} if problem_history else {}),
             }
             coding_task = {
                 "id": f"{node_id}-task-3",

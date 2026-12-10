@@ -31,12 +31,14 @@ class ExerciseRunRequest(_RequestModel):
     taskId: str = Field(..., min_length=1, max_length=200)
     code: str = Field(..., min_length=1, max_length=64 * 1024)
     language: str = Field(default="C++", max_length=32)
+    problemId: str | None = Field(default=None, max_length=100)
 
 
 class ExerciseSubmissionRequest(_RequestModel):
     taskId: str = Field(..., min_length=1, max_length=200)
     code: str = Field(..., min_length=1, max_length=64 * 1024)
     language: str = Field(default="C++", max_length=32)
+    problemId: str | None = Field(default=None, max_length=100)
     nodeMetrics: dict[str, Any] | None = None
 
 
