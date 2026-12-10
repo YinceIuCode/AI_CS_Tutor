@@ -423,10 +423,35 @@ export function NodeInspectorPanel({
         ) : (
           <div className="space-y-2.5">
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#4B6B88] dark:text-slate-400">
-                  Tasks
-                </span>
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#4B6B88] dark:text-slate-400">
+                    Tasks
+                  </span>
+                  {isCompleted ? (
+                    <span className="inline-flex items-center rounded-full border border-emerald-500/35 bg-emerald-500/12 px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-emerald-600 dark:text-emerald-300">
+                      Mastered ✓
+                    </span>
+                  ) : (
+                    <span
+                      title="Earn XP by completing Theory (+25), Quiz (+50), and Coding (+100)"
+                      className="inline-flex items-center rounded-full border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-amber-700 dark:text-amber-300"
+                    >
+                      +
+                      {tasks.length > 0
+                        ? tasks.reduce((acc: number, t: any) => {
+                            const tt = String(t?.type || t?.task_type || "").toLowerCase()
+                            if (tt === "coding") return acc + 100
+                            if (tt === "quiz") return acc + 50
+                            return acc + 25
+                          }, 0)
+                        : totalTasks === 2
+                        ? 75
+                        : 175}{" "}
+                      XP
+                    </span>
+                  )}
+                </div>
                 <span className="font-mono text-[11px] font-semibold text-[#1D6FA5] dark:text-[#7aa2f7] tabular-nums">
                   {totalTasks > 0 ? `${completedTasks}/${totalTasks} · ${progress}%` : "Ready"}
                 </span>

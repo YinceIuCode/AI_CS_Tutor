@@ -116,7 +116,7 @@ export function HeaderXpBadge({ compact = false }: { compact?: boolean } = {}) {
           <span>Lv.{summary.level}</span>
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-slate-200/80 dark:bg-slate-800/90"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] bg-slate-200/80 dark:bg-slate-800/90"
           >
             <span
               className="block h-full bg-gradient-to-r from-indigo-500 via-blue-500 to-violet-500 transition-all duration-500"
@@ -203,6 +203,9 @@ export function HeaderXpBadge({ compact = false }: { compact?: boolean } = {}) {
                 <span className="font-semibold text-amber-600 dark:text-amber-300">
                   (+3 Hint Tokens)
                 </span>
+              </p>
+              <p className="text-[10px] leading-relaxed text-[#6B7280] dark:text-slate-400/90">
+                Complete Theory (+25), Quiz (+50), and Coding (+100) to earn XP and unlock Hint Tokens.
               </p>
             </div>
 
