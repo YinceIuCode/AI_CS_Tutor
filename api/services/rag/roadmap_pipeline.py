@@ -10,6 +10,8 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
+from fastapi import HTTPException
+
 from services.ai.language_policy import (
     LANGUAGE_POLICY_CONTENT,
     build_content_language_policy,
@@ -1347,14 +1349,69 @@ def generate_group_skeleton(
         {
             "stage": "generating",
             "chars": 0,
-            "message": "Synthesizing Skill Tree on GPU...",
+            "message": "Validating course material...",
+        }
+    )
+
+    guardrail_sys = (
+        "You are an Academic Content Guardrail classifier for a multi-disciplinary learning platform.\n"
+        "Classify whether the uploaded document excerpts represent valid educational/study material.\n"
+        "RULES:\n"
+        "- is_valid: true for ANY study or teaching material across ALL academic disciplines "
+        "(Mathematics, Calculus, Physics, Chemistry, Biology, Law, Economics, Business, History, Languages, "
+        "Computer Science, Engineering, Medicine, etc. — including lecture slides, textbooks, syllabi, "
+        "study notes, course outlines, problem sets, and exam reviews).\n"
+        "- is_valid: false ONLY for administrative or non-educational documents that do NOT contain "
+        "instructional/learning content (e.g., grade sheet / academic transcript, student roster / attendance list, "
+        "class timetable / schedule, invoice / receipt, administrative application form, or meaningless junk/gibberish text).\n"
+        "Return ONLY a valid JSON object with keys: "
+        "'is_valid' (boolean), 'detected_type' (short English noun phrase, e.g. 'grade sheet', 'attendance list', 'lecture slides'), "
+        "and 'reason' (1 concise English sentence)."
+    )
+    guardrail_user = (
+        f"Course Name: {group.get('name', 'Course')}\n\n"
+        f"Document Excerpts:\n{outline_text[:2500]}\n\n"
+        "Return ONLY the JSON object."
+    )
+    try:
+        guard_res = call_llm_json(
+            guardrail_sys,
+            guardrail_user,
+            temperature=0.0,
+            route="fast",
+            disable_thinking=True,
+            max_tokens=200,
+        )
+        if isinstance(guard_res, dict) and guard_res.get("is_valid") is False:
+            detected_type = str(guard_res.get("detected_type") or "non-academic document").strip()
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Uploaded material appears to be a {detected_type} rather than study material. "
+                    "Please upload lecture slides, textbooks, syllabi, or course notes to generate a roadmap."
+                ),
+            )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning(
+            "Academic content guardrail skipped (fail-open) for group=%s: %s",
+            group_id,
+            exc,
+        )
+
+    _emit(
+        {
+            "stage": "generating",
+            "chars": 0,
+            "message": "Synthesizing Skill Tree...",
         }
     )
 
     target_min = max(5, min(len(all_docs), 6))
     target_max = max(8, min(len(all_docs), 10))
     system_prompt = (
-        "You are a Computer Science curriculum architect building a clean, crossing-free Skill Tree (Strict Tree).\n"
+        "You are an expert academic curriculum architect across all disciplines building a clean, crossing-free Skill Tree (Strict Tree).\n"
         "HARD RULES:\n"
         "1. DUAL-ROLE CURRICULUM DESIGN & FULL COVERAGE: Every [DOC_i] in the numbered list MUST be mapped into at least one "
         "node's 'source_doc_indices'. When [SYLLABUS] documents are present, treat [SYLLABUS] as the PRIMARY curriculum backbone "
@@ -1373,7 +1430,7 @@ def generate_group_skeleton(
         "   - tier 3 ('Intermediate'): Core architecture / intermediate modules branching from tier 2.\n"
         "   - tier 4 ('Advanced'): Specialized tracks or capstone topics branching from tier 3.\n"
         "4. COMPLEXITY & RAG QUERY: Write 'retrieval_query' using exact slide keywords for RAG grounding. "
-        "Use Big-O in 'target_complexity' ONLY for DSA/Algorithms courses; for all other CS courses ALWAYS use "
+        "Use Big-O in 'target_complexity' ONLY for DSA/Algorithms courses; for all other courses ALWAYS use "
         "standard English level badges: 'Beginner', 'Intermediate', or 'Advanced'.\n"
         f"{LANGUAGE_POLICY_CONTENT}\n"
         "Return ONLY a valid JSON object with key 'nodes': an array of objects with keys: "
@@ -1922,8 +1979,10 @@ def _should_include_coding(label: str, description: str, rag_context: str) -> bo
         "algorithm",
         "data structure",
         "c++",
-        "python",
+        "c++17",
         "oop",
+        "hướng đối tượng",
+        "object-oriented",
         "lập trình",
         "programming",
         "coding",
@@ -1932,12 +1991,17 @@ def _should_include_coding(label: str, description: str, rag_context: str) -> bo
         "queue",
         "sorting",
         "binary search",
-        "graph",
-        "tree",
+        "binary tree",
+        "graph traversal",
         "recursion",
         "đệ quy",
         "con trỏ",
         "pointer",
+        "polymorphism",
+        "encapsulation",
+        "inheritance",
+        "đa hình",
+        "kế thừa",
         "bitwise",
         "xử lý bit",
     )
@@ -1957,6 +2021,22 @@ def _should_include_coding(label: str, description: str, rag_context: str) -> bo
         "quản trị mạng",
         "mô hình osi",
         "khái niệm hệ điều hành",
+        "vi tích phân",
+        "giải tích",
+        "calculus",
+        "đại số tuyến tính",
+        "linear algebra",
+        "kinh tế",
+        "economics",
+        "luật",
+        "pháp luật",
+        "vật lý",
+        "physics",
+        "hóa học",
+        "chemistry",
+        "xác suất thống kê",
+        "statistics",
+        "ngoại ngữ",
     )
     if any(kw in text for kw in coding_signals):
         return True
@@ -2199,7 +2279,7 @@ def _generate_node_tasks_locked(
             stems_list = "\n".join(f"- {s}" for s in prev_stems[:15])
             previous_quiz_avoidance = (
                 "ANTI-DUPLICATION REQUIREMENT (NEW PRACTICE QUIZ): The student has ALREADY seen the previous quiz questions below. "
-                "You MUST generate completely fresh questions with DIFFERENT scenarios, code snippets, edge cases, and angles. "
+                "You MUST generate completely fresh questions with DIFFERENT scenarios, examples, formulas, or code snippets, edge cases, and angles. "
                 "NEVER repeat or trivially paraphrase any question below:\n"
                 f"{stems_list}\n\n"
             )
@@ -2470,11 +2550,11 @@ def _generate_node_tasks_locked(
     else:
         grounding_policy_theory = (
             f"GROUNDING MODE (UNGROUNDED): No matching document chunks were retrieved. Strictly focus ONLY on Course '{course_name}' "
-            f"and Module '{label}' using standard CS academic fundamentals — NEVER substitute topics from another course.\n"
+            f"and Module '{label}' using standard academic fundamentals of this exact subject — NEVER substitute CS/DSA topics for a non-CS course.\n"
         )
         grounding_policy_quiz = (
             f"GROUNDING MODE (UNGROUNDED): Strictly focus all questions on Course '{course_name}' and Module '{label}' using standard "
-            "CS fundamentals — NEVER substitute topics from another course.\n"
+            "academic fundamentals of this exact subject — NEVER substitute CS/DSA topics for a non-CS course.\n"
         )
         grounding_policy_coding = (
             f"- GROUNDING MODE (UNGROUNDED): Strictly align the coding task with Course '{course_name}' and Module '{label}'.\n"
@@ -2520,7 +2600,7 @@ def _generate_node_tasks_locked(
             theory_md = ""
             if _should_generate_type("theory"):
                 theory_sys = (
-                    "You are an expert Computer Science tutor writing a clear, concise Theory lesson.\n"
+                    "You are an expert academic tutor writing a clear, concise Theory lesson.\n"
                     f"{grounding_policy_theory}"
                     f"{capstone_theory_rule}"
                     "Return ONLY valid JSON with keys:\n"
@@ -2581,7 +2661,7 @@ def _generate_node_tasks_locked(
                 )
                 if not is_grounded and "ungrounded" not in theory_md.lower():
                     theory_md = (
-                        "> **Note (Ungrounded):** Generated from standard CS fundamentals because no matching slide was found.\n\n"
+                        "> **Note (Ungrounded):** Generated from standard subject fundamentals because no matching slide was found.\n\n"
                         f"{theory_md}"
                     )
                 theory_content = {
@@ -2620,12 +2700,12 @@ def _generate_node_tasks_locked(
 
                 def _build_quiz_sys(count_instruction: str, extra_focus: str = "") -> str:
                     return (
-                        "You are an expert Computer Science tutor creating a self-contained multiple-choice Quiz.\n"
+                        "You are an expert academic tutor creating a self-contained multiple-choice Quiz.\n"
                         f"{grounding_policy_quiz}"
                         f"{capstone_quiz_rule}"
                         f"{extra_focus}"
                         f"Generate {count_instruction} rich questions grounded on the Theory lesson and slides, "
-                        "balanced across recall, conceptual understanding, and practical application / code tracing. "
+                        "balanced across recall, conceptual understanding, and practical application / problem solving (or code tracing for programming courses). "
                         "Avoid Yes/No filler questions and avoid synonymous distractors. "
                         "Keep each 'explanation' concise (1-2 sentences) so the JSON stays compact.\n"
                         "Return ONLY valid JSON with keys:\n"
@@ -3217,17 +3297,18 @@ def sync_group_roadmap(group_id: str, user_id: str) -> dict[str, Any]:
         )
 
     sync_sys = (
-        "You are an expert Computer Science curriculum architect performing an INCREMENTAL DAG MERGE.\n"
+        "You are an expert academic curriculum architect across all disciplines performing an INCREMENTAL DAG MERGE.\n"
         "Rules:\n"
         "- NEVER delete, rename, or alter the ID of any existing node.\n"
         "- For each unsynced document, decide whether it supplements existing node(s) ('map_to_existing') "
         "OR introduces genuinely new chapter/topic node(s) ('new_nodes').\n"
         "- Every prerequisite_ids entry in 'new_nodes' MUST reference a valid existing node id or a 'temp_id' in 'new_nodes', and MUST NOT create any cycle.\n"
+        "- Only set 'has_coding': true when the course and topic genuinely require writing C++ code; set 'has_coding': false for theory, math, law, economics, or non-programming topics.\n"
         f"- {LANGUAGE_POLICY_CONTENT}\n"
         "- Return ONLY valid JSON with exact keys 'map_to_existing' and 'new_nodes':\n"
         "{\n"
         '  "map_to_existing": [{"document_id": "...", "node_ids": ["..."], "reason": "..."}],\n'
-        '  "new_nodes": [{"temp_id": "new_1", "title": "...", "summary": "...", "difficulty": "Beginner|Intermediate|Advanced", "prerequisite_ids": ["..."], "document_ids": ["..."], "has_coding": true}]\n'
+        '  "new_nodes": [{"temp_id": "new_1", "title": "...", "summary": "...", "difficulty": "Beginner|Intermediate|Advanced", "prerequisite_ids": ["..."], "document_ids": ["..."], "has_coding": false}]\n'
         "}"
     )
     sync_user = (

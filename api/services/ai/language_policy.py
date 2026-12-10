@@ -13,8 +13,7 @@ LANGUAGE_POLICY_CONTENT = (
     "- Strictly generate all output (titles, explanations, questions, options, hints, problem descriptions, and rule summaries) "
     "in the exact same primary language as the provided source material. "
     "If the source slides are in English, output 100% in English; if in Vietnamese, output 100% in Vietnamese. Do not mix languages.\n"
-    "- When outputting in Vietnamese, keep standard CS/IT technical terms in English "
-    "(e.g. pointer, recursion, linked list, polymorphism, time complexity, heap, stack, CPU, ALU, IEEE 754).\n"
+    "- When outputting in Vietnamese, keep standard domain-specific technical terms in English when appropriate for the subject.\n"
     "- ALWAYS keep code, variable/function names, JSON keys, and technical enum/difficulty values "
     "(Beginner, Intermediate, Advanced, Easy, Medium, Hard) in standard English — never translate them."
 )
@@ -22,11 +21,10 @@ LANGUAGE_POLICY_CONTENT = (
 LANGUAGE_POLICY_CHAT = (
     "LANGUAGE SYNC: Always respond in the same language as the student's latest message "
     "(e.g. Vietnamese question -> Vietnamese reply even if the problem statement is in English; English question -> English reply). "
-    "If the latest message is too short or contains only pasted code or compiler errors (language unclear), "
+    "If the latest message is too short or contains only formulas, symbols, pasted code, or error messages (language unclear), "
     "fall back to the language of the current lesson/slides (defaulting to English if undetermined). "
-    "When replying in Vietnamese, keep standard CS/IT technical terms in English "
-    "(e.g. pointer, recursion, linked list, polymorphism, time complexity, heap, stack), "
-    "and keep phrasing natural without mixing unrelated foreign words outside English CS/Math terminology."
+    "When replying in Vietnamese, keep standard domain-specific technical terms in English when appropriate for the subject, "
+    "and keep phrasing natural without mixing unrelated foreign words outside the subject's standard terminology."
 )
 
 
@@ -51,7 +49,7 @@ def build_content_language_policy(source_language: str) -> str:
             f"{LANGUAGE_POLICY_CONTENT}\n"
             "MANDATORY DETECTED SOURCE LANGUAGE: VIETNAMESE. "
             "Write ALL prose (titles, explanations, questions, options, hints, problemStatement, rule_summary) "
-            "in natural Vietnamese matching the Vietnamese source slides. Keep code, JSON keys, and standard CS terms in English."
+            "in natural Vietnamese matching the Vietnamese source slides. Keep code, JSON keys, and standard domain-specific technical terms in English when appropriate for the subject."
         )
     return (
         f"{LANGUAGE_POLICY_CONTENT}\n"

@@ -1463,7 +1463,12 @@ function RoadmapContent() {
       if (controller.signal.aborted || err?.name === "AbortError") return
       pendingAutoOpenCommitRef.current = null
       setReadyToCommitRoadmap(false)
-      setUploadError(err?.message || "Failed to generate Skill Tree.")
+      const rawErrMsg = String(
+        err?.data?.detail || err?.data?.message || err?.message || "Failed to generate Skill Tree."
+      )
+      const cleanErrMsg = rawErrMsg.replace(/^422:\s*/i, "").trim()
+      setUploadError(cleanErrMsg)
+      showToastNotice(cleanErrMsg)
       setIsPipelineCompleting(false)
       setIsGenerating(false)
     } finally {

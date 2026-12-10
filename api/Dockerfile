@@ -23,6 +23,7 @@ RUN apt-get update \
         libc6-dev \
         tesseract-ocr \
         tesseract-ocr-eng \
+        tesseract-ocr-vie \
         util-linux \
     && rm -rf /var/lib/apt/lists/*
 
