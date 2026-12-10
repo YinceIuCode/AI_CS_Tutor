@@ -178,7 +178,16 @@ export function NodeClearedModal({ data, onClose }: NodeClearedModalProps) {
     if (navigatingKey) return
     setNavigatingKey("roadmap")
     try {
-      router.push("/roadmap")
+      const targetGroupId =
+        nextNodes.find((n) => n?.groupId)?.groupId ||
+        (typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("g")
+          : null)
+      router.push(
+        targetGroupId
+          ? `/roadmap?g=${encodeURIComponent(String(targetGroupId))}`
+          : "/roadmap"
+      )
     } finally {
       setNavigatingKey(null)
       onClose()

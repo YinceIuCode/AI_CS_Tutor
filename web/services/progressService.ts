@@ -42,6 +42,7 @@ const PROGRESS_BROADCAST_CHANNEL = "algopath_progress_sync"
 const ADMIN_CACHE_PREFIX = "offbyone_admin_db_v3_"
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const ADMIN_ID_SET = new Set<string>(DEMO_ADMIN_IDS)
+const hydratedProgressUsers = new Set<string>()
 
 function isValidUuid(val: unknown): val is string {
   return typeof val === "string" && UUID_REGEX.test(val)
@@ -119,6 +120,55 @@ export function getUserProgress(user: ProgressUserLike | null | undefined): User
   } catch {
     return fallback
   }
+}
+
+export async function fetchRemoteUserProgress(
+  user: ProgressUserLike | null | undefined
+): Promise<UserProgressData> {
+  const local = getUserProgress(user)
+  if (!user?.id || user?.role === "admin" || !isValidUuid(user.id) || ADMIN_ID_SET.has(user.id)) {
+    return local
+  }
+  try {
+    const res = await apiClient.get<any>(`/api/users/${encodeURIComponent(user.id)}/progress`)
+    const data = res?.data ?? res
+    if (data && typeof data === "object") {
+      const serverCompleted =
+        data.completedTasks && typeof data.completedTasks === "object"
+          ? data.completedTasks
+          : {}
+      const serverQuiz =
+        data.quizAnswers && typeof data.quizAnswers === "object" ? data.quizAnswers : {}
+      const serverDrafts =
+        data.codeDrafts && typeof data.codeDrafts === "object" ? data.codeDrafts : {}
+      const serverHints =
+        data.hintsRemaining && typeof data.hintsRemaining === "object"
+          ? data.hintsRemaining
+          : {}
+
+      const merged: UserProgressData = {
+        ...local,
+        roadmapFlowState:
+          data.roadmapFlowState === "ready" || data.roadmapFlowState === "empty"
+            ? data.roadmapFlowState
+            : local.roadmapFlowState,
+        completedTasks: { ...local.completedTasks, ...serverCompleted },
+        quizAnswers: { ...local.quizAnswers, ...serverQuiz },
+        codeDrafts: { ...local.codeDrafts, ...serverDrafts },
+        hintsRemaining: { ...local.hintsRemaining, ...serverHints },
+        updatedAt: typeof data.updatedAt === "string" ? data.updatedAt : new Date().toISOString(),
+      }
+      hydratedProgressUsers.add(user.id)
+      const target = getStorageTarget(user)
+      if (target) {
+        try {
+          target.storage.setItem(target.key, JSON.stringify(merged))
+        } catch {}
+      }
+      return merged
+    }
+  } catch {}
+  return local
 }
 
 export function updateUserProgress(
@@ -272,44 +322,68 @@ export async function syncTaskProgressToSupabase(
 
   let rewards: GamificationRewardPayload | null = null
   if (isValidUuid(updatedProg.user_id)) {
-    try {
-      const res = await apiClient.put<any>(
-        `/api/progress/${encodeURIComponent(updatedProg.user_id)}`,
-        {
-          completedTasks: updatedProg.completed_tasks,
-          quizAnswers: updatedProg.quiz_answers,
-          codeDrafts: updatedProg.code_drafts,
-          hintsRemaining:
-            typeof updatedProg.hints_remaining === "object" && updatedProg.hints_remaining !== null
-              ? updatedProg.hints_remaining
-              : { default: Number(updatedProg.hints_remaining) || 3 },
-          ...(nodeMetrics ? { nodeMetrics } : {}),
+    const isHydrated = hydratedProgressUsers.has(updatedProg.user_id)
+    const safeCompletedPayload = isHydrated
+      ? updatedProg.completed_tasks
+      : taskId && isCompleted
+      ? { [taskId]: true }
+      : undefined
+    const safeQuizPayload = isHydrated
+      ? updatedProg.quiz_answers
+      : taskId && quizState
+      ? { [taskId]: quizState }
+      : undefined
+    const patchBody: Record<string, any> = {
+      ...(safeCompletedPayload && Object.keys(safeCompletedPayload).length > 0
+        ? { completedTasks: safeCompletedPayload }
+        : {}),
+      ...(safeQuizPayload && Object.keys(safeQuizPayload).length > 0
+        ? { quizAnswers: safeQuizPayload }
+        : {}),
+      ...(isHydrated && Object.keys(updatedProg.code_drafts || {}).length > 0
+        ? { codeDrafts: updatedProg.code_drafts }
+        : {}),
+      ...(nodeMetrics ? { nodeMetrics } : {}),
+    }
+
+    if (Object.keys(patchBody).length > 0) {
+      try {
+        const res = await apiClient.patch<any>(
+          `/api/users/${encodeURIComponent(updatedProg.user_id)}/progress`,
+          patchBody
+        )
+        const data = res?.data ?? res
+        if (data && typeof data === "object") {
+          const isNewlyCompleted =
+            typeof data.newlyCompleted === "boolean"
+              ? data.newlyCompleted
+              : typeof data.newly_completed === "boolean"
+              ? data.newly_completed
+              : Boolean(data.nodeCompleted)
+          rewards = {
+            newlyUnlocked: Array.isArray(data.newlyUnlocked) ? data.newlyUnlocked : [],
+            xpEarned: typeof data.xpEarned === "number" ? data.xpEarned : 0,
+            tokensEarned: Number(data.tokensEarned ?? data.tokens_earned ?? 0),
+            hintTokens:
+              typeof (data.hintTokens ?? data.hint_tokens) === "number"
+                ? Number(data.hintTokens ?? data.hint_tokens)
+                : undefined,
+            levelUp: Boolean(data.levelUp),
+            newLevel: typeof data.newLevel === "number" ? data.newLevel : undefined,
+            nodeCompleted: Boolean(data.nodeCompleted),
+            newlyCompleted: isNewlyCompleted,
+            completedNode: data.completedNode || null,
+            nextNodes: Array.isArray(data.nextNodes) ? data.nextNodes : [],
+            nodeEvaluation: data.nodeEvaluation || null,
+            courseCompleted: Boolean(data.courseCompleted),
+            capstoneJustUnlocked: Boolean(data.capstoneJustUnlocked),
+            nextTargetKind: data.nextTargetKind ?? null,
+            capstoneProgress: data.capstoneProgress ?? null,
+          }
+          dispatchGamificationRewards(rewards)
         }
-      )
-      const data = res?.data ?? res
-      if (data && typeof data === "object") {
-        const isNewlyCompleted =
-          typeof data.newlyCompleted === "boolean"
-            ? data.newlyCompleted
-            : typeof data.newly_completed === "boolean"
-            ? data.newly_completed
-            : Boolean(data.nodeCompleted)
-        rewards = {
-          newlyUnlocked: Array.isArray(data.newlyUnlocked) ? data.newlyUnlocked : [],
-          xpEarned: typeof data.xpEarned === "number" ? data.xpEarned : 0,
-          nodeCompleted: Boolean(data.nodeCompleted),
-          newlyCompleted: isNewlyCompleted,
-          completedNode: data.completedNode || null,
-          nextNodes: Array.isArray(data.nextNodes) ? data.nextNodes : [],
-          nodeEvaluation: data.nodeEvaluation || null,
-          courseCompleted: Boolean(data.courseCompleted),
-          capstoneJustUnlocked: Boolean(data.capstoneJustUnlocked),
-          nextTargetKind: data.nextTargetKind ?? null,
-          capstoneProgress: data.capstoneProgress ?? null,
-        }
-        dispatchGamificationRewards(rewards)
-      }
-    } catch {}
+      } catch {}
+    }
   }
 
   const existingCacheIdx = progs.findIndex((r) => r.user_id === updatedProg.user_id)

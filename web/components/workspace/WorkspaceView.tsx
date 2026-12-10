@@ -739,7 +739,7 @@ function WorkspaceViewInner({
               q?.questionPrompt ||
               `Question ${idx + 1} for ${node.label}`,
             options: normalizedOpts,
-            explanation: q?.explanation || q?.hints?.correct || "Correct answer!",
+            explanation: q?.explanation || q?.hints?.correct || "",
             clue:
               q?.hint ||
               q?.clue ||
@@ -900,29 +900,46 @@ function WorkspaceViewInner({
     }
   }, [activeMode, executionResult, zeroLiveStderr, zeroLiveTestResults])
 
+  const displayedQuizOptions = React.useMemo<
+    Array<{ rawId: string; displayId: string; text: string }>
+  >(() => {
+    if (activeMode !== "quiz" || !currentQ || !Array.isArray(currentQ.options)) return []
+    return currentQ.options.map((o: any, optIdx: number) => ({
+      rawId: String(o.id || ""),
+      displayId: ["A", "B", "C", "D"][optIdx] || String(o.id || optIdx + 1),
+      text: String(o.text || ""),
+    }))
+  }, [activeMode, currentQ])
+
+  const displayedSelectedOption = React.useMemo(() => {
+    if (!currentQSelectedOption) return null
+    const matched = displayedQuizOptions.find((o) => o.rawId === currentQSelectedOption)
+    return matched ? matched.displayId : currentQSelectedOption
+  }, [currentQSelectedOption, displayedQuizOptions])
+
   const zeroSafeQuizQuestion = React.useMemo(() => {
     if (activeMode !== "quiz" || !currentQ) return null
     return {
       prompt: String(currentQ.prompt || ""),
-      options: (currentQ.options || []).map((o: any) => ({
-        id: String(o.id || ""),
-        text: String(o.text || ""),
+      options: displayedQuizOptions.map((o) => ({
+        id: o.displayId,
+        text: o.text,
       })),
-      selectedOption: currentQSelectedOption,
+      selectedOption: displayedSelectedOption,
     }
-  }, [activeMode, currentQ, currentQSelectedOption])
+  }, [activeMode, currentQ, displayedQuizOptions, displayedSelectedOption])
 
   const zeroQuizContext = React.useMemo<ZeroQuizContext | null>(() => {
     if (activeMode !== "quiz" || !currentQ) return null
     return {
       questionIndex: quizQuestionIndex,
       questionText: String(currentQ.prompt || ""),
-      options: (currentQ.options || []).map((o: any) => ({
-        id: String(o.id || ""),
-        text: String(o.text || ""),
+      options: displayedQuizOptions.map((o) => ({
+        id: o.displayId,
+        text: o.text,
       })),
-      selectedOption: currentQSelectedOption,
-      isAnswered: Boolean(isQuizSubmitted && currentQSelectedOption),
+      selectedOption: displayedSelectedOption,
+      isAnswered: Boolean(isQuizSubmitted && displayedSelectedOption),
       isCorrect: Boolean(isQuizSubmitted && isCurrentQCorrect),
       quizCompleted: Boolean(isQuizFullyCompleted),
     }
@@ -930,7 +947,8 @@ function WorkspaceViewInner({
     activeMode,
     currentQ,
     quizQuestionIndex,
-    currentQSelectedOption,
+    displayedQuizOptions,
+    displayedSelectedOption,
     isQuizSubmitted,
     isCurrentQCorrect,
     isQuizFullyCompleted,
@@ -2473,7 +2491,21 @@ function WorkspaceViewInner({
         {/* Left cluster */}
         <div className="flex items-center gap-3 min-w-0">
           <Link
-            href={WORKSPACE_LINKS.backToSkillTree}
+            href={
+              (() => {
+                const gid =
+                  String(
+                    (dynamicNode as any)?.group_id ||
+                      (dynamicNode as any)?.groupId ||
+                      (node as any)?.groupId ||
+                      searchParams.get("g") ||
+                      ""
+                  ).trim()
+                return gid
+                  ? `${WORKSPACE_LINKS.backToSkillTree}?g=${encodeURIComponent(gid)}`
+                  : WORKSPACE_LINKS.backToSkillTree
+              })()
+            }
             className="inline-flex h-8 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg border border-[#D1D8E3] dark:border-slate-800 bg-[#FFFFFF] dark:bg-[#121520] px-2.5 text-xs font-semibold text-[#111827] dark:text-slate-300 transition-colors hover:border-[#CBD5E1] dark:hover:border-slate-700 hover:text-black dark:hover:text-white hover:bg-[#F1F5F9] dark:hover:bg-[#181d2c]"
             title="Back to Learning Roadmap"
           >
@@ -2982,8 +3014,10 @@ function WorkspaceViewInner({
                                 Correct:{" "}
                               </span>
                               <span className="text-emerald-900/90 dark:text-emerald-100/90">
-                                {currentQ.explanation ? (
-                                  <TheoryInlineText text={String(currentQ.explanation)} />
+                                {currentQState.explanation || currentQ.explanation ? (
+                                  <TheoryInlineText
+                                    text={String(currentQState.explanation || currentQ.explanation)}
+                                  />
                                 ) : (
                                   "Great job! You selected the right answer."
                                 )}

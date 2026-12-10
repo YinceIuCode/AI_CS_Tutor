@@ -696,13 +696,45 @@ def update_user_progress_legacy(user_id: str, payload: dict[str, Any], current_u
     except DatabaseError:
         prev_progress = None
 
+    prev_completed = (prev_progress or {}).get("completed_tasks")
+    prev_completed_map = (
+        {str(k): True for k, v in prev_completed.items() if v}
+        if isinstance(prev_completed, dict)
+        else {}
+    )
+    incoming_completed = payload.get("completedTasks")
+    merged_completed = dict(prev_completed_map)
+    if isinstance(incoming_completed, dict):
+        for k, v in incoming_completed.items():
+            if v:
+                merged_completed[str(k)] = True
+
+    prev_quiz = (prev_progress or {}).get("quiz_answers")
+    merged_quiz = dict(prev_quiz) if isinstance(prev_quiz, dict) else {}
+    if isinstance(payload.get("quizAnswers"), dict):
+        merged_quiz.update(payload["quizAnswers"])
+
+    prev_drafts = (prev_progress or {}).get("code_drafts")
+    merged_drafts = dict(prev_drafts) if isinstance(prev_drafts, dict) else {}
+    if isinstance(payload.get("codeDrafts"), dict):
+        merged_drafts.update(payload["codeDrafts"])
+
+    prev_hints = (prev_progress or {}).get("hints_remaining")
+    merged_hints = dict(prev_hints) if isinstance(prev_hints, dict) else {}
+    if isinstance(hints, dict):
+        merged_hints.update(hints)
+
     progress_data = {
         "user_id": user_id,
-        "completed_tasks": payload.get("completedTasks") if payload.get("completedTasks") is not None else {},
-        "quiz_answers": payload.get("quizAnswers") if payload.get("quizAnswers") is not None else {},
-        "code_drafts": payload.get("codeDrafts") if payload.get("codeDrafts") is not None else {},
-        "hints_remaining": hints if hints is not None else {},
-        "roadmap_flow_state": payload.get("roadmapFlowState") if payload.get("roadmapFlowState") is not None else {},
+        "completed_tasks": merged_completed,
+        "quiz_answers": merged_quiz,
+        "code_drafts": merged_drafts,
+        "hints_remaining": merged_hints,
+        "roadmap_flow_state": (
+            payload.get("roadmapFlowState")
+            if payload.get("roadmapFlowState") is not None
+            else (prev_progress or {}).get("roadmap_flow_state") or "ready"
+        ),
     }
     synced = DatabaseService.upsert_user_progress(progress_data)
     rewards: dict[str, Any] = {
@@ -763,23 +795,45 @@ def update_user_progress(
 ):
     require_self_or_admin(user_id, current_user)
 
-    update_data: dict[str, Any] = {"user_id": user_id}
-    if payload.completedTasks is not None:
-        update_data["completed_tasks"] = payload.completedTasks
-    if payload.quizAnswers is not None:
-        update_data["quiz_answers"] = payload.quizAnswers
-    if payload.codeDrafts is not None:
-        update_data["code_drafts"] = payload.codeDrafts
-    if payload.hintsRemaining is not None:
-        update_data["hints_remaining"] = payload.hintsRemaining
-    if payload.roadmapFlowState is not None:
-        update_data["roadmap_flow_state"] = payload.roadmapFlowState
-
     prev_progress: dict[str, Any] | None = None
     try:
         prev_progress = DatabaseService.get_user_progress(user_id)
     except DatabaseError:
         prev_progress = None
+
+    update_data: dict[str, Any] = {"user_id": user_id}
+    if payload.completedTasks is not None:
+        prev_completed = (prev_progress or {}).get("completed_tasks")
+        merged_completed = (
+            {str(k): True for k, v in prev_completed.items() if v}
+            if isinstance(prev_completed, dict)
+            else {}
+        )
+        if isinstance(payload.completedTasks, dict):
+            for k, v in payload.completedTasks.items():
+                if v:
+                    merged_completed[str(k)] = True
+        update_data["completed_tasks"] = merged_completed
+    if payload.quizAnswers is not None:
+        prev_quiz = (prev_progress or {}).get("quiz_answers")
+        merged_quiz = dict(prev_quiz) if isinstance(prev_quiz, dict) else {}
+        if isinstance(payload.quizAnswers, dict):
+            merged_quiz.update(payload.quizAnswers)
+        update_data["quiz_answers"] = merged_quiz
+    if payload.codeDrafts is not None:
+        prev_drafts = (prev_progress or {}).get("code_drafts")
+        merged_drafts = dict(prev_drafts) if isinstance(prev_drafts, dict) else {}
+        if isinstance(payload.codeDrafts, dict):
+            merged_drafts.update(payload.codeDrafts)
+        update_data["code_drafts"] = merged_drafts
+    if payload.hintsRemaining is not None:
+        prev_hints = (prev_progress or {}).get("hints_remaining")
+        merged_hints = dict(prev_hints) if isinstance(prev_hints, dict) else {}
+        if isinstance(payload.hintsRemaining, dict):
+            merged_hints.update(payload.hintsRemaining)
+        update_data["hints_remaining"] = merged_hints
+    if payload.roadmapFlowState is not None:
+        update_data["roadmap_flow_state"] = payload.roadmapFlowState
 
     try:
         persisted = DatabaseService.upsert_user_progress(update_data)
