@@ -11,8 +11,11 @@ import httpx
 from modules.common.config import settings
 from services.email.templates import (
     get_otp_email_subject,
+    get_welcome_email_subject,
     render_otp_email_html,
     render_otp_email_text,
+    render_welcome_email_html,
+    render_welcome_email_text,
 )
 
 logger = logging.getLogger(__name__)
@@ -135,13 +138,13 @@ def _build_mime_email(
     return base64.urlsafe_b64encode(message.as_bytes()).decode("ascii")
 
 
-def send_otp_email(
+def _send_gmail_message(
     *,
     to_email: str,
-    otp_code: str,
-    purpose: str = "signup",
-    ttl_seconds: int = 600,
-    full_name: str | None = None,
+    subject: str,
+    plain_body: str,
+    html_body: str,
+    log_label: str,
 ) -> None:
     client_id = settings.gmail_client_id.strip()
     client_secret = settings.gmail_client_secret.strip()
@@ -166,21 +169,6 @@ def send_otp_email(
             status_code=500,
         )
 
-    ttl_minutes = max(1, round(ttl_seconds / 60))
-    username = (full_name or "").strip() or to_email.split("@", 1)[0]
-    subject = get_otp_email_subject(purpose)
-    plain_body = render_otp_email_text(
-        username=username,
-        otp_code=otp_code,
-        purpose=purpose,
-        ttl_minutes=ttl_minutes,
-    )
-    html_body = render_otp_email_html(
-        username=username,
-        otp_code=otp_code,
-        purpose=purpose,
-        ttl_minutes=ttl_minutes,
-    )
     raw_encoded = _build_mime_email(
         sender_email=sender_email,
         from_name=from_name,
@@ -203,23 +191,24 @@ def send_otp_email(
                 json={"raw": raw_encoded},
             )
         except httpx.TimeoutException as exc:
-            logger.error("Timed out sending email via Gmail API to %s: %s", to_email, exc)
+            logger.error("Timed out sending %s email via Gmail API to %s: %s", log_label, to_email, exc)
             raise EmailDeliveryError(
                 "Email delivery timed out while contacting Gmail API. Please try again.",
                 status_code=500,
             ) from exc
         except httpx.HTTPError as exc:
-            logger.error("Network error sending email via Gmail API to %s: %s", to_email, exc)
+            logger.error("Network error sending %s email via Gmail API to %s: %s", log_label, to_email, exc)
             raise EmailDeliveryError(
-                "Could not reach Gmail API to send verification email. Please try again later.",
+                "Could not reach Gmail API to send email. Please try again later.",
                 status_code=500,
             ) from exc
 
     if send_response.status_code not in (200, 201, 202):
         err_code, err_desc = _extract_google_error(send_response)
         logger.error(
-            "Gmail API send failed for %s (HTTP %s, code=%s): %s",
+            "Gmail API send failed for %s (%s, HTTP %s, code=%s): %s",
             to_email,
+            log_label,
             send_response.status_code,
             err_code,
             err_desc,
@@ -240,8 +229,60 @@ def send_otp_email(
                 status_code=429,
             )
         raise EmailDeliveryError(
-            f"Gmail API failed to send verification email ({err_desc or f'HTTP {send_response.status_code}'}).",
+            f"Gmail API failed to send email ({err_desc or f'HTTP {send_response.status_code}'}).",
             status_code=500,
         )
 
-    logger.info("Sent %s OTP email via Gmail API to %s", purpose, to_email)
+    logger.info("Sent %s email via Gmail API to %s", log_label, to_email)
+
+
+def send_otp_email(
+    *,
+    to_email: str,
+    otp_code: str,
+    purpose: str = "signup",
+    ttl_seconds: int = 600,
+    full_name: str | None = None,
+) -> None:
+    ttl_minutes = max(1, round(ttl_seconds / 60))
+    username = (full_name or "").strip() or to_email.split("@", 1)[0]
+    subject = get_otp_email_subject(purpose)
+    plain_body = render_otp_email_text(
+        username=username,
+        otp_code=otp_code,
+        purpose=purpose,
+        ttl_minutes=ttl_minutes,
+    )
+    html_body = render_otp_email_html(
+        username=username,
+        otp_code=otp_code,
+        purpose=purpose,
+        ttl_minutes=ttl_minutes,
+    )
+    _send_gmail_message(
+        to_email=to_email,
+        subject=subject,
+        plain_body=plain_body,
+        html_body=html_body,
+        log_label=f"{purpose} OTP",
+    )
+
+
+def send_welcome_email(
+    *,
+    to_email: str,
+    full_name: str | None = None,
+    frontend_url: str | None = None,
+) -> None:
+    username = (full_name or "").strip() or to_email.split("@", 1)[0]
+    target_url = (frontend_url or settings.frontend_url or "https://offbyone-tutor.duckdns.org").strip()
+    subject = get_welcome_email_subject()
+    plain_body = render_welcome_email_text(username=username, frontend_url=target_url)
+    html_body = render_welcome_email_html(username=username, frontend_url=target_url)
+    _send_gmail_message(
+        to_email=to_email,
+        subject=subject,
+        plain_body=plain_body,
+        html_body=html_body,
+        log_label="welcome",
+    )

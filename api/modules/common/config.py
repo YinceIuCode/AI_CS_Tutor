@@ -176,6 +176,7 @@ class Settings(_BaseSettings):
     gmail_refresh_token: str = _env("GMAIL_REFRESH_TOKEN")
     gmail_sender_email: str = _env("GMAIL_SENDER_EMAIL")
     mail_from_name: str = _env("MAIL_FROM_NAME", "OffByOne AI")
+    frontend_url: str = _env("FRONTEND_URL", "https://offbyone-tutor.duckdns.org")
     gmail_timeout_seconds: float = _env_float("GMAIL_TIMEOUT_SECONDS", 15.0)
     otp_ttl_seconds: int = _env_int("OTP_TTL_SECONDS", 600)
     otp_resend_cooldown_seconds: int = _env_int("OTP_RESEND_COOLDOWN_SECONDS", 60)

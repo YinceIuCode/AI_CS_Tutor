@@ -5,7 +5,7 @@ import logging
 import re
 import uuid
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, BackgroundTasks, status
 
 from modules.authenticate.otp_store import (
     clear_otp,
@@ -40,7 +40,7 @@ from services.database import (
     DuplicateRecordError,
 )
 from services.database.users import STARTER_HINT_TOKENS
-from services.email import EmailDeliveryError, send_otp_email
+from services.email import EmailDeliveryError, send_otp_email, send_welcome_email
 
 logger = logging.getLogger(__name__)
 
@@ -286,8 +286,15 @@ def signup(request: SignupRequest):
     )
 
 
+def _send_welcome_email_safe(to_email: str, full_name: str | None) -> None:
+    try:
+        send_welcome_email(to_email=to_email, full_name=full_name)
+    except Exception as exc:
+        logger.warning("Failed to send welcome email to %s: %s", to_email, exc)
+
+
 @router.post("/verify-otp")
-def verify_signup_otp(request: VerifyOtpRequest):
+def verify_signup_otp(request: VerifyOtpRequest, background_tasks: BackgroundTasks):
     email = request.email.strip().lower()
     if not email or not EMAIL_REGEX.match(email):
         return error_response(
@@ -322,6 +329,9 @@ def verify_signup_otp(request: VerifyOtpRequest):
     user_id = str(user["id"])
     DatabaseService.mark_user_verified(user_id)
 
+    full_name = str(user.get("full_name") or email)
+    background_tasks.add_task(_send_welcome_email_safe, email, full_name)
+
     hint_tokens = STARTER_HINT_TOKENS
     try:
         hint_tokens = DatabaseService.get_user_hint_tokens(user_id)
@@ -331,7 +341,7 @@ def verify_signup_otp(request: VerifyOtpRequest):
     return _issue_session_response(
         user_id=user_id,
         email=email,
-        full_name=str(user.get("full_name") or email),
+        full_name=full_name,
         role=str(user.get("role") or "student"),
         account_type=str(user.get("account_type") or "registered"),
         hint_tokens=hint_tokens,
