@@ -74,12 +74,64 @@ export interface ExecutionResult {
   complexity?: ComplexityAnalysis
   submissionId?: string | null
   recorded?: boolean
+  problemId?: string | null
+  isArchivedProblem?: boolean
   newlyUnlocked?: AchievementItem[]
   xpEarned?: number
   nodeCompleted?: boolean
   completedNode?: CompletedNodeInfo | null
   nextNodes?: NextLevelNode[]
   nodeEvaluation?: NodeEvaluation | null
+}
+
+export interface SubmissionRecord {
+  id: string
+  taskId: string
+  problemId: string | null
+  problemTitle: string
+  isCurrentProblem: boolean
+  canRedo: boolean
+  actionType: "run" | "submit" | string
+  status: string
+  verdict: JudgeVerdict
+  code: string
+  language: string
+  passedCount: number
+  totalCount: number
+  runtimeMs: number
+  memoryMb: string
+  stdout?: string
+  errorMessage?: string | null
+  testCases: TestCaseResult[]
+  submittedAt: string | null
+  problem?: Record<string, any> | null
+}
+
+export interface NodeProblemVersion {
+  problemId: string
+  title: string
+  language: string
+  isCurrent: boolean
+  archivedAt?: string | null
+  submissionCount: number
+  bestVerdict?: JudgeVerdict | null
+  problem: Record<string, any>
+}
+
+export interface NodeSubmissionsResponse {
+  nodeId: string
+  taskId: string | null
+  currentProblemId: string | null
+  problems: NodeProblemVersion[]
+  submissions: SubmissionRecord[]
+}
+
+export interface TaskProblemVersionResponse {
+  taskId: string
+  problemId: string
+  title: string
+  isArchived: boolean
+  problem: Record<string, any>
 }
 
 function buildErrorResult(action: "run" | "submit", err: unknown): ExecutionResult {
@@ -202,6 +254,10 @@ function mapBackendResponse(action: "run" | "submit", data: any): ExecutionResul
     ...(data?.complexity ? { complexity: data.complexity } : {}),
     ...(data?.submissionId !== undefined ? { submissionId: data.submissionId } : {}),
     ...(typeof data?.recorded === "boolean" ? { recorded: data.recorded } : {}),
+    ...(data?.problemId !== undefined ? { problemId: data.problemId } : {}),
+    ...(typeof data?.isArchivedProblem === "boolean"
+      ? { isArchivedProblem: data.isArchivedProblem }
+      : {}),
     ...(Array.isArray(data?.newlyUnlocked) ? { newlyUnlocked: data.newlyUnlocked } : {}),
     ...(typeof data?.xpEarned === "number" ? { xpEarned: data.xpEarned } : {}),
     ...(typeof data?.nodeCompleted === "boolean" ? { nodeCompleted: data.nodeCompleted } : {}),
@@ -224,10 +280,16 @@ export async function runCode(
   taskId: string,
   code: string,
   language: string = "C++",
-  taskDetail?: any
+  taskDetail?: any,
+  problemId?: string | null
 ): Promise<ExecutionResult> {
   try {
-    const data = await apiClient.post<any>("/exercise/runs", { taskId, code, language })
+    const data = await apiClient.post<any>("/exercise/runs", {
+      taskId,
+      code,
+      language,
+      ...(problemId ? { problemId } : {}),
+    })
     if (data) {
       return mapBackendResponse("run", data)
     }
@@ -242,13 +304,15 @@ export async function submitCode(
   code: string,
   language: string = "C++",
   taskDetail?: any,
-  nodeMetrics?: Record<string, any> | null
+  nodeMetrics?: Record<string, any> | null,
+  problemId?: string | null
 ): Promise<ExecutionResult> {
   try {
     const data = await apiClient.post<any>("/exercise/submissions", {
       taskId,
       code,
       language,
+      ...(problemId ? { problemId } : {}),
       ...(nodeMetrics ? { nodeMetrics } : {}),
     })
     if (data) {
@@ -271,5 +335,93 @@ export async function submitCode(
     return buildErrorResult("submit", new ApiError("Empty response from grading server.", 502))
   } catch (err) {
     return buildErrorResult("submit", err)
+  }
+}
+
+function mapSubmissionRecord(raw: any): SubmissionRecord {
+  const verdict = normalizeVerdict(raw) || "WA"
+  const rawCases = Array.isArray(raw?.testCases) ? raw.testCases : []
+  return {
+    id: String(raw?.id || ""),
+    taskId: String(raw?.taskId || ""),
+    problemId: raw?.problemId ? String(raw.problemId) : null,
+    problemTitle: String(raw?.problemTitle || "Coding Problem"),
+    isCurrentProblem: Boolean(raw?.isCurrentProblem),
+    canRedo: Boolean(raw?.canRedo),
+    actionType: String(raw?.actionType || "submit"),
+    status: String(raw?.status || "failed"),
+    verdict,
+    code: String(raw?.code || ""),
+    language: String(raw?.language || "C++"),
+    passedCount: Number(raw?.passedCount ?? 0),
+    totalCount: Number(raw?.totalCount ?? 0),
+    runtimeMs: Number(raw?.runtimeMs ?? 0),
+    memoryMb: String(raw?.memoryMb || "0 MB"),
+    stdout: typeof raw?.stdout === "string" ? raw.stdout : "",
+    errorMessage: raw?.errorMessage ? String(raw.errorMessage) : null,
+    testCases: rawCases.map(normalizeTestCase),
+    submittedAt: raw?.submittedAt ? String(raw.submittedAt) : null,
+    problem: raw?.problem && typeof raw.problem === "object" ? raw.problem : null,
+  }
+}
+
+export async function fetchNodeSubmissions(
+  nodeId: string,
+  options: { limit?: number; problemId?: string | null } = {}
+): Promise<NodeSubmissionsResponse> {
+  const params = new URLSearchParams()
+  if (options.limit) params.set("limit", String(options.limit))
+  if (options.problemId) params.set("problem_id", options.problemId)
+  const qs = params.toString()
+  const res = await apiClient.get<any>(
+    `/exercise/nodes/${encodeURIComponent(nodeId)}/submissions${qs ? `?${qs}` : ""}`
+  )
+  const payload = res?.data ?? res ?? {}
+  return {
+    nodeId: String(payload?.nodeId || nodeId),
+    taskId: payload?.taskId ? String(payload.taskId) : null,
+    currentProblemId: payload?.currentProblemId ? String(payload.currentProblemId) : null,
+    problems: Array.isArray(payload?.problems)
+      ? payload.problems.map((p: any) => ({
+          problemId: String(p?.problemId || ""),
+          title: String(p?.title || "Coding Problem"),
+          language: String(p?.language || "C++"),
+          isCurrent: Boolean(p?.isCurrent),
+          archivedAt: p?.archivedAt ? String(p.archivedAt) : null,
+          submissionCount: Number(p?.submissionCount ?? 0),
+          bestVerdict: normalizeVerdict({ verdict: p?.bestVerdict }) || null,
+          problem: p?.problem && typeof p.problem === "object" ? p.problem : {},
+        }))
+      : [],
+    submissions: Array.isArray(payload?.submissions)
+      ? payload.submissions.map(mapSubmissionRecord)
+      : [],
+  }
+}
+
+export async function fetchSubmissionDetail(
+  submissionId: string
+): Promise<SubmissionRecord> {
+  const res = await apiClient.get<any>(
+    `/exercise/submissions/${encodeURIComponent(submissionId)}`
+  )
+  const payload = res?.data ?? res ?? {}
+  return mapSubmissionRecord(payload?.submission ?? payload)
+}
+
+export async function fetchTaskProblemVersion(
+  taskId: string,
+  problemId: string
+): Promise<TaskProblemVersionResponse> {
+  const res = await apiClient.get<any>(
+    `/exercise/tasks/${encodeURIComponent(taskId)}/problems/${encodeURIComponent(problemId)}`
+  )
+  const payload = res?.data ?? res ?? {}
+  return {
+    taskId: String(payload?.taskId || taskId),
+    problemId: String(payload?.problemId || problemId),
+    title: String(payload?.title || "Coding Problem"),
+    isArchived: Boolean(payload?.isArchived),
+    problem: payload?.problem && typeof payload.problem === "object" ? payload.problem : {},
   }
 }
