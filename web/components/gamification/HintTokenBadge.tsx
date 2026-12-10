@@ -183,13 +183,6 @@ export function HintTokenBadge({
           </div>
         </div>
 
-        {isGuest && (
-          <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-[10.5px] font-medium text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/12 dark:text-amber-200">
-            <Coins className="size-3.5 shrink-0 text-amber-500 dark:text-amber-400" />
-            <span>Sign up for a free account to claim +5 Starter Tokens.</span>
-          </div>
-        )}
-
         {/* Footer note */}
         <div className="mt-2.5 pt-2 border-t border-slate-200/80 dark:border-white/10">
           <p className="text-[10px] font-medium text-[#6B7280] dark:text-slate-400">

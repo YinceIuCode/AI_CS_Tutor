@@ -22,7 +22,6 @@ import {
   Mail,
   RefreshCw,
   ShieldCheck,
-  Sparkles,
   Trophy,
   X,
 } from "lucide-react"
@@ -228,22 +227,18 @@ export default function ProfilePage() {
     return Math.min(100, Math.round((summary.currentLevelXp / summary.nextLevelXp) * 100))
   }, [summary.currentLevelXp, summary.nextLevelXp])
 
-  const isGuest = currentUser?.accountType === "guest"
-  const displayName = isGuest
-    ? "Guest Student"
-    : currentUser?.fullName || currentUser?.email || "Student"
+  const displayName = currentUser?.fullName || currentUser?.email || "Student"
   const avatarInitials = getUserInitials(
     currentUser?.fullName,
     currentUser?.accountType,
     currentUser?.role
   )
-  const roleLabel = isGuest
-    ? "Guest"
-    : currentUser?.role === "admin"
-    ? "Admin"
-    : currentUser?.role === "tutor"
-    ? "Tutor"
-    : "Student"
+  const roleLabel =
+    currentUser?.role === "admin"
+      ? "Admin"
+      : currentUser?.role === "tutor"
+      ? "Tutor"
+      : "Student"
 
   const openResetModal = () => {
     setResetError(null)
@@ -400,47 +395,31 @@ export default function ProfilePage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 text-xs text-text-secondary sm:text-sm">
-                  {currentUser?.email ? (
+                  {currentUser?.email && (
                     <>
                       <span className="inline-flex items-center gap-1.5 font-mono text-xs text-text-secondary">
                         <Mail className="size-3.5 text-text-muted" />
                         <span>{currentUser.email}</span>
                       </span>
-                      {!isGuest && (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-                          <ShieldCheck className="size-3" />
-                          <span>Verified ✓</span>
-                        </span>
-                      )}
+                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                        <ShieldCheck className="size-3" />
+                        <span>Verified ✓</span>
+                      </span>
                     </>
-                  ) : (
-                    <span className="text-xs text-text-muted">
-                      Temporary guest session — sign up to save progress permanently.
-                    </span>
                   )}
                 </div>
               </div>
             </div>
 
             <div className="flex shrink-0 items-center gap-2.5">
-              {!isGuest ? (
-                <button
-                  type="button"
-                  onClick={openResetModal}
-                  className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border-subtle bg-surface-secondary px-4 py-2 text-xs font-semibold text-text-primary transition-all hover:border-indigo-500/60 hover:bg-surface-elevated dark:border-white/15 dark:bg-white/[0.04] dark:hover:border-indigo-400/50 dark:hover:bg-white/[0.08]"
-                >
-                  <KeyRound className="size-3.5 text-indigo-500 dark:text-indigo-400" />
-                  <span>Reset Password</span>
-                </button>
-              ) : (
-                <Link
-                  href="/?auth=signup"
-                  className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-primary-hover dark:text-[#15161E]"
-                >
-                  <Sparkles className="size-3.5" />
-                  <span>Upgrade Account (+5 Tokens)</span>
-                </Link>
-              )}
+              <button
+                type="button"
+                onClick={openResetModal}
+                className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border-subtle bg-surface-secondary px-4 py-2 text-xs font-semibold text-text-primary transition-all hover:border-indigo-500/60 hover:bg-surface-elevated dark:border-white/15 dark:bg-white/[0.04] dark:hover:border-indigo-400/50 dark:hover:bg-white/[0.08]"
+              >
+                <KeyRound className="size-3.5 text-indigo-500 dark:text-indigo-400" />
+                <span>Reset Password</span>
+              </button>
             </div>
           </div>
         </section>

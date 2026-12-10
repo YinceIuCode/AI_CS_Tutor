@@ -47,11 +47,29 @@ export function AuthProvider({ children }) {
   const [isLoading, setIsLoading] = React.useState(false)
   const [isSwitchingRole, setIsSwitchingRole] = React.useState(false)
 
-  // Restore active session from sessionStorage on initial mount
+  // Restore active session on initial mount (auto-purges legacy guest sessions)
   React.useEffect(() => {
+    const rawUser =
+      typeof window !== "undefined"
+        ? (() => {
+            try {
+              const raw = window.localStorage.getItem("algopath_auth_user")
+              return raw ? JSON.parse(raw) : null
+            } catch {
+              return null
+            }
+          })()
+        : null
+    const wasLegacyGuest = authService.isGuestSessionUser(rawUser)
     const restoredUser = authService.getCurrentUser()
     setCurrentUser(restoredUser)
     setIsInitializing(false)
+    if (wasLegacyGuest && typeof window !== "undefined") {
+      const path = window.location.pathname
+      if (path !== "/" && path !== "/landing") {
+        window.location.replace("/?auth=login")
+      }
+    }
   }, [])
 
   const login = React.useCallback(async (email, password) => {

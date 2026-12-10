@@ -129,6 +129,21 @@ function RoadmapContent() {
   const pinUploadInputRef = React.useRef<HTMLInputElement>(null)
 
   const urlFilter = searchParams.get("filter") as "in_progress" | "completed" | "all" | null
+  const urlGroupParam =
+    searchParams.get("g") || searchParams.get("group") || searchParams.get("groupId")
+
+  const findGroupByParam = React.useCallback(
+    (groups: CourseGroup[], rawParam: string | null | undefined): CourseGroup | undefined => {
+      if (!rawParam) return undefined
+      const normalized = rawParam.trim().toLowerCase()
+      if (!normalized) return undefined
+      return (
+        groups.find((g) => g.id.toLowerCase() === normalized) ||
+        groups.find((g) => g.id.toLowerCase().startsWith(normalized))
+      )
+    },
+    []
+  )
 
   const initialCache = React.useMemo(
     () => getRoadmapCache(currentUser?.id),
@@ -138,9 +153,12 @@ function RoadmapContent() {
   const [courseGroups, setCourseGroups] = React.useState<CourseGroup[]>(
     () => initialCache?.groups || []
   )
-  const [activeGroupId, setActiveGroupId] = React.useState<string | null>(
-    () => initialCache?.activeGroupId || initialCache?.groups?.[0]?.id || null
-  )
+  const [activeGroupId, setActiveGroupId] = React.useState<string | null>(() => {
+    const cachedGroups = initialCache?.groups || []
+    const matchedFromUrl = findGroupByParam(cachedGroups, urlGroupParam)
+    if (matchedFromUrl) return matchedFromUrl.id
+    return initialCache?.activeGroupId || cachedGroups[0]?.id || null
+  })
   const [isLoadingGroups, setIsLoadingGroups] = React.useState(
     () => !(initialCache && initialCache.groups.length > 0)
   )
@@ -235,8 +253,11 @@ function RoadmapContent() {
 
     const cached = getRoadmapCache(userId)
     const hasCachedGroups = Boolean(cached && cached.groups.length > 0)
+    const urlMatchedCached = hasCachedGroups && cached
+      ? findGroupByParam(cached.groups, urlGroupParam)
+      : undefined
     const cachedActiveId =
-      cached?.activeGroupId || cached?.groups?.[0]?.id || null
+      urlMatchedCached?.id || cached?.activeGroupId || cached?.groups?.[0]?.id || null
     const hasCachedActiveNodes = Boolean(
       cachedActiveId && cached?.roadmapByGroupId?.[cachedActiveId]?.nodes?.length
     )
@@ -244,7 +265,11 @@ function RoadmapContent() {
     if (hasCachedGroups && cached) {
       setCourseGroups(cached.groups)
       setActiveGroupId((prev) =>
-        prev && cached.groups.some((g) => g.id === prev) ? prev : cachedActiveId
+        urlMatchedCached?.id
+          ? urlMatchedCached.id
+          : prev && cached.groups.some((g) => g.id === prev)
+          ? prev
+          : cachedActiveId
       )
       setIsLoadingGroups(false)
       setIsLoadingRoadmap(Boolean(cachedActiveId && isUuid(cachedActiveId) && !hasCachedActiveNodes))
@@ -294,10 +319,12 @@ function RoadmapContent() {
           return g
         })
 
+        const urlMatchedRemote = findGroupByParam(mergedGroups, urlGroupParam)
         const resolvedActiveId =
-          cachedActiveId && mergedGroups.some((g) => g.id === cachedActiveId)
+          urlMatchedRemote?.id ||
+          (cachedActiveId && mergedGroups.some((g) => g.id === cachedActiveId)
             ? cachedActiveId
-            : mergedGroups[0]?.id || null
+            : mergedGroups[0]?.id || null)
 
         setCourseGroups(mergedGroups)
         setActiveGroupId(resolvedActiveId)
@@ -465,18 +492,62 @@ function RoadmapContent() {
     }
   }, [activeGroupId, isAuthenticated, currentUser?.id])
 
+  const syncRoadmapUrl = React.useCallback(
+    (targetGroupId: string | null, targetFilter: string | null = nodeFilter) => {
+      const params = new URLSearchParams(searchParams.toString())
+      params.delete("group")
+      params.delete("groupId")
+      if (targetGroupId) {
+        params.set("g", targetGroupId)
+      } else {
+        params.delete("g")
+      }
+      if (targetFilter) {
+        params.set("filter", targetFilter)
+      } else {
+        params.delete("filter")
+      }
+      const nextQuery = params.toString()
+      if (nextQuery !== searchParams.toString()) {
+        router.replace(nextQuery ? `${pathname}?${nextQuery}` : pathname, { scroll: false })
+      }
+    },
+    [nodeFilter, pathname, router, searchParams]
+  )
+
   React.useEffect(() => {
-    const params = new URLSearchParams(searchParams.toString())
-    if (nodeFilter) {
-      params.set("filter", nodeFilter)
-    } else {
-      params.delete("filter")
+    if (isLoadingGroups) return
+
+    if (courseGroups.length === 0) {
+      syncRoadmapUrl(null, nodeFilter)
+      return
     }
-    const nextQuery = params.toString()
-    if (nextQuery !== searchParams.toString()) {
-      router.replace(`${pathname}?${nextQuery}`, { scroll: false })
+
+    const activeExists = Boolean(
+      activeGroupId && courseGroups.some((g) => g.id === activeGroupId)
+    )
+    const urlMatched = findGroupByParam(courseGroups, urlGroupParam)
+
+    const resolvedId = activeExists
+      ? activeGroupId!
+      : urlMatched?.id || courseGroups[0].id
+
+    if (resolvedId !== activeGroupId) {
+      setActiveGroupId(resolvedId)
+      setCachedActiveGroupId(currentUser?.id, resolvedId)
     }
-  }, [nodeFilter, pathname, router, searchParams])
+
+    syncRoadmapUrl(resolvedId, nodeFilter)
+  }, [
+    isLoadingGroups,
+    courseGroups,
+    activeGroupId,
+    urlGroupParam,
+    nodeFilter,
+    currentUser?.id,
+    findGroupByParam,
+    syncRoadmapUrl,
+  ])
 
   const activeGroup = React.useMemo(
     () => courseGroups.find((g) => g.id === activeGroupId) || null,
@@ -899,10 +970,11 @@ function RoadmapContent() {
     (groupId: string) => {
       setActiveGroupId(groupId)
       setCachedActiveGroupId(currentUser?.id, groupId)
+      syncRoadmapUrl(groupId, nodeFilter)
       setSelectedNodeId(null)
       setUploadError(null)
     },
-    [currentUser?.id]
+    [currentUser?.id, nodeFilter, syncRoadmapUrl]
   )
 
   const handleDeselectNode = React.useCallback(() => {
@@ -941,6 +1013,8 @@ function RoadmapContent() {
         const created = await createGroup(name)
         setCourseGroups((prev) => [...prev, created])
         setActiveGroupId(created.id)
+        setCachedActiveGroupId(currentUser?.id, created.id)
+        syncRoadmapUrl(created.id, nodeFilter)
         setSelectedNodeId(null)
         showToastNotice(`Created course group "${created.name}".`)
       } catch (err: any) {
@@ -949,7 +1023,7 @@ function RoadmapContent() {
         setIsCreatingGroup(false)
       }
     },
-    [courseGroups.length, isCreatingGroup, showToastNotice]
+    [courseGroups.length, currentUser?.id, isCreatingGroup, nodeFilter, showToastNotice, syncRoadmapUrl]
   )
 
   const handleRenameGroup = React.useCallback((groupId: string, nextName: string) => {
@@ -1507,7 +1581,11 @@ function RoadmapContent() {
 
       if (!needsLazyGen) {
         setEnteringNodeId(node.id)
-        const baseHref = node.workspaceHref || buildWorkspaceUrl(node.id, "theory")
+        const groupHint = activeGroup?.id ? { g: activeGroup.id.slice(0, 8) } : undefined
+        let baseHref = node.workspaceHref || buildWorkspaceUrl(node.id, "theory", groupHint)
+        if (activeGroup?.id && !/[?&]g=/.test(baseHref)) {
+          baseHref += `${baseHref.includes("?") ? "&" : "?"}g=${encodeURIComponent(activeGroup.id.slice(0, 8))}`
+        }
         const suffix = querySuffix
           ? baseHref.includes("?")
             ? `&${querySuffix.replace(/^\?/, "")}`
@@ -1612,7 +1690,10 @@ function RoadmapContent() {
         )
 
         const firstTask = generatedTasks[0] || "theory"
-        router.push(buildWorkspaceUrl(node.id, firstTask, querySuffix))
+        const extraQuery = querySuffix
+          ? `${querySuffix.replace(/^\?/, "")}&g=${encodeURIComponent(targetGroupId.slice(0, 8))}`
+          : { g: targetGroupId.slice(0, 8) }
+        router.push(buildWorkspaceUrl(node.id, firstTask, extraQuery))
       } catch (err: any) {
         if (controller.signal.aborted || err?.name === "AbortError") return
         setUploadError(err?.message || "Failed to generate tasks for this node.")
@@ -1648,6 +1729,8 @@ function RoadmapContent() {
           targetGroup = await createGroup(courseName)
           setCourseGroups((prev) => [...prev, targetGroup!])
           setActiveGroupId(targetGroup.id)
+          setCachedActiveGroupId(currentUser?.id, targetGroup.id)
+          syncRoadmapUrl(targetGroup.id, nodeFilter)
         } catch (err: any) {
           setUploadError(err?.message || "Failed to create course group for upload.")
           return

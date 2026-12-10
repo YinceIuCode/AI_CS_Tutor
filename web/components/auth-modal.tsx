@@ -7,7 +7,6 @@ import {
   ArrowLeft,
   CheckCircle2,
   Coins,
-  Compass,
   Eye,
   EyeOff,
   Info,
@@ -140,7 +139,6 @@ export function AuthModal({ onClose }: AuthModalProps) {
     login,
     register,
     verifySignupOtp,
-    loginAsGuest,
   } = useAuth()
 
   const authParam = searchParams.get("auth")
@@ -474,18 +472,6 @@ export function AuthModal({ onClose }: AuthModalProps) {
       )
     } finally {
       setIsActionLoading(false)
-    }
-  }
-
-  const handleGuestLogin = async () => {
-    clearAlerts()
-    try {
-      await loginAsGuest()
-      router.push("/roadmap")
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : "Could not start Guest session."
-      )
     }
   }
 
@@ -1065,19 +1051,6 @@ export function AuthModal({ onClose }: AuthModalProps) {
                 )}
               </button>
             </form>
-
-            {/* Continue as Guest Link */}
-            <div className="pt-2 text-center">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={handleGuestLogin}
-                className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-slate-500 transition-colors hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
-              >
-                <Compass className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />
-                <span>Continue as Guest</span>
-              </button>
-            </div>
           </>
         )}
 

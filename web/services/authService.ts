@@ -424,29 +424,24 @@ export async function resetPassword(payload: {
   }
 }
 
-export async function loginAsGuest(): Promise<AuthUser | null> {
-  try {
-    const data = await apiClient.post<any>("/api/auth/guest", undefined, {
-      skipAuthRefresh: true,
-      unwrapEnvelope: false,
-    })
-    const token = data?.accessToken || data?.data?.accessToken
-    if (token) {
-      setAccessToken(token)
-    }
-    const user = data?.user || data?.data?.user
-    if (user) {
-      return saveSessionUser(user)
-    }
-  } catch {}
+export function isGuestSessionUser(user: any): boolean {
+  if (!user || typeof user !== "object") return false
+  if (user.is_guest === true || user.isGuest === true) return true
+  const accountType = String(user.accountType || user.account_type || "").trim().toLowerCase()
+  if (accountType === "guest") return true
+  const email = String(user.email || "").trim().toLowerCase()
+  if (
+    email === "guest@offbyone.demo" ||
+    email.startsWith("guest_") ||
+    email.endsWith("@offbyone.local")
+  ) {
+    return true
+  }
+  return false
+}
 
-  return saveSessionUser({
-    id: generateUniqueId(),
-    fullName: "Guest Student",
-    email: "guest@offbyone.demo",
-    role: "student",
-    accountType: "guest",
-  })
+export async function loginAsGuest(): Promise<AuthUser | null> {
+  throw new Error("Guest login is disabled. Please register with a verified email.")
 }
 
 export async function refreshSession(): Promise<string | null> {
@@ -454,13 +449,13 @@ export async function refreshSession(): Promise<string | null> {
 }
 
 export function logout(): void {
-  const current = getCurrentUser()
-  if (current?.accountType === "guest") {
-    clearGuestProgress(current.id)
+  const raw = storage.auth.getUser()
+  if (raw && isGuestSessionUser(raw)) {
+    clearGuestProgress(raw.id)
   }
   storage.auth.clearUser()
   clearAccessToken()
-  clearAllRoadmapCache(current?.id)
+  clearAllRoadmapCache(raw?.id)
 
   apiClient.post("/api/auth/logout", undefined, { skipAuthRefresh: true }).catch(() => {})
 }
@@ -468,5 +463,13 @@ export function logout(): void {
 export function getCurrentUser(): AuthUser | null {
   const user = storage.auth.getUser()
   if (!user || !user.id || !user.fullName) return null
+  if (isGuestSessionUser(user)) {
+    clearGuestProgress(user.id)
+    storage.auth.clearUser()
+    clearAccessToken()
+    clearAllRoadmapCache(user.id)
+    apiClient.post("/api/auth/logout", undefined, { skipAuthRefresh: true }).catch(() => {})
+    return null
+  }
   return toPublicUser(user)
 }

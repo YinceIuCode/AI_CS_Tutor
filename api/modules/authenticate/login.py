@@ -257,6 +257,12 @@ def get_current_user_profile(
 @router.post("/guests")
 def login_as_guest():
     """Create a temporary guest account and progress row."""
+    if not settings.allow_guest_login:
+        return error_response(
+            message="Guest login is disabled. Please register with a verified email.",
+            status_code=status.HTTP_403_FORBIDDEN,
+        )
+
     guest_id = str(uuid.uuid4())
     guest_email = f"guest_{guest_id[:8]}@offbyone.local"
     guest_user_data = {

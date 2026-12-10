@@ -171,6 +171,7 @@ class Settings(_BaseSettings):
     api_log_level: str = _env("API_LOG_LEVEL", "INFO")
 
     enable_email_otp: bool = _parse_bool(os.getenv("ENABLE_EMAIL_OTP"), False)
+    allow_guest_login: bool = _parse_bool(os.getenv("ALLOW_GUEST_LOGIN"), False)
     gmail_client_id: str = _env("GMAIL_CLIENT_ID")
     gmail_client_secret: str = _env("GMAIL_CLIENT_SECRET")
     gmail_refresh_token: str = _env("GMAIL_REFRESH_TOKEN")
