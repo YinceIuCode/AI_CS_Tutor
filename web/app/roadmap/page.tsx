@@ -798,18 +798,25 @@ function RoadmapContent() {
   }, [mergedActiveNodes, inProgressNodes, completedNodes, nodeFilter])
 
   React.useEffect(() => {
-    if (inProgressNodes.length > 0) {
-      if (!inProgressNodes.some((n: any) => n.id === selectedResumeNodeId)) {
-        setSelectedResumeNodeId(inProgressNodes[0]?.id || null)
+    setSelectedResumeNodeId((prev) => {
+      let next: string | null = null
+      if (inProgressNodes.length > 0) {
+        next = inProgressNodes.some((n: any) => n.id === prev)
+          ? prev
+          : inProgressNodes[0]?.id || null
+      } else if (mergedActiveNodes.length > 0) {
+        const existingUnlocked = mergedActiveNodes.find(
+          (n: any) => n.id === prev && n.status !== "locked"
+        )
+        const fallback: any =
+          existingUnlocked ||
+          mergedActiveNodes.find((n: any) => n.status !== "locked") ||
+          mergedActiveNodes[0]
+        next = fallback?.id || null
       }
-    } else if (mergedActiveNodes.length > 0) {
-      const fallback: any =
-        mergedActiveNodes.find((n: any) => n.status !== "locked") || mergedActiveNodes[0]
-      setSelectedResumeNodeId(fallback?.id || null)
-    } else {
-      setSelectedResumeNodeId(null)
-    }
-  }, [inProgressNodes, mergedActiveNodes, selectedResumeNodeId])
+      return prev === next ? prev : next
+    })
+  }, [inProgressNodes, mergedActiveNodes])
 
   const targetResumeNode: any = React.useMemo(() => {
     if (!mergedActiveNodes.length) return null
