@@ -1,8 +1,7 @@
 // OffByOne PWA Service Worker
-const CACHE_NAME = 'offbyone-pwa-v1';
+const CACHE_NAME = 'offbyone-pwa-v2';
 
 const STATIC_PRECACHE = [
-  '/',
   '/manifest.json',
   '/brand-icon.png',
   '/icon.png',
@@ -38,17 +37,27 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  // Only handle GET requests
   if (event.request.method !== 'GET') return;
 
   const url = new URL(event.request.url);
 
-  // Bypass cache for API calls, chrome extensions, and Next.js hot reload during development
+  if (url.origin !== self.location.origin) return;
+
+  // Never cache Next.js build/HMR assets, API calls, or non-HTTP requests.
   if (
     url.pathname.startsWith('/api') ||
-    url.pathname.includes('/_next/webpack-hmr') ||
+    url.pathname.startsWith('/_next/') ||
     !url.protocol.startsWith('http')
   ) {
+    return;
+  }
+
+  // Always prefer fresh HTML for document navigations so chunk hashes stay in sync.
+  const isHtmlNavigation =
+    event.request.mode === 'navigate' ||
+    (event.request.headers.get('accept') || '').includes('text/html');
+  if (isHtmlNavigation) {
+    event.respondWith(fetch(event.request));
     return;
   }
 
@@ -57,28 +66,22 @@ self.addEventListener('fetch', (event) => {
       if (cachedResponse) {
         return cachedResponse;
       }
-      return fetch(event.request)
-        .then((networkResponse) => {
-          // Cache successful static asset responses
-          if (
-            networkResponse &&
-            networkResponse.status === 200 &&
-            (url.pathname.endsWith('.png') ||
-              url.pathname.endsWith('.ico') ||
-              url.pathname.endsWith('.json') ||
-              url.pathname.endsWith('.svg'))
-          ) {
-            const responseClone = networkResponse.clone();
-            caches.open(CACHE_NAME).then((cache) => {
-              cache.put(event.request, responseClone);
-            });
-          }
-          return networkResponse;
-        })
-        .catch(() => {
-          // Fallback if offline
-          return caches.match('/');
-        });
+      return fetch(event.request).then((networkResponse) => {
+        if (
+          networkResponse &&
+          networkResponse.status === 200 &&
+          (url.pathname.endsWith('.png') ||
+            url.pathname.endsWith('.ico') ||
+            url.pathname.endsWith('.json') ||
+            url.pathname.endsWith('.svg'))
+        ) {
+          const responseClone = networkResponse.clone();
+          caches.open(CACHE_NAME).then((cache) => {
+            cache.put(event.request, responseClone);
+          });
+        }
+        return networkResponse;
+      });
     })
   );
 });

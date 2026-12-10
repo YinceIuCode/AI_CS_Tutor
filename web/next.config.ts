@@ -10,10 +10,13 @@ const apiOrigin = (() => {
   }
 })()
 
+const isProd = process.env.NODE_ENV === "production"
+
 const nextConfig: NextConfig = {
   output: "standalone",
   poweredByHeader: false,
   devIndicators: false,
+  allowedDevOrigins: ["localhost", "127.0.0.1"],
   experimental: {
     // @ts-ignore
     agentUpgrade: "security",
@@ -33,31 +36,37 @@ const nextConfig: NextConfig = {
       "form-action 'self'",
     ]
 
+    const securityHeaders = [
+      {
+        key: "X-Frame-Options",
+        value: "DENY",
+      },
+      {
+        key: "X-Content-Type-Options",
+        value: "nosniff",
+      },
+      {
+        key: "Referrer-Policy",
+        value: "strict-origin-when-cross-origin",
+      },
+      ...(isProd
+        ? [
+            {
+              key: "Strict-Transport-Security",
+              value: "max-age=63072000; includeSubDomains; preload",
+            },
+          ]
+        : []),
+      {
+        key: "Content-Security-Policy",
+        value: cspDirectives.join("; "),
+      },
+    ]
+
     return [
       {
         source: "/(.*)",
-        headers: [
-          {
-            key: "X-Frame-Options",
-            value: "DENY",
-          },
-          {
-            key: "X-Content-Type-Options",
-            value: "nosniff",
-          },
-          {
-            key: "Referrer-Policy",
-            value: "strict-origin-when-cross-origin",
-          },
-          {
-            key: "Strict-Transport-Security",
-            value: "max-age=63072000; includeSubDomains; preload",
-          },
-          {
-            key: "Content-Security-Policy",
-            value: cspDirectives.join("; "),
-          },
-        ],
+        headers: securityHeaders,
       },
     ]
   },
