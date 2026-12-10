@@ -3,15 +3,13 @@ from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, UploadFile, status
 
-from modules.authenticate.dependencies import require_role
+from modules.authenticate.deps import require_role
 from modules.common.config import (
     EMBEDDING_MODEL,
     EMBEDDING_NUM_GPU,
-    EXTERNAL_LLM_FALLBACK_TO_OLLAMA,
     FAST_LLM_MODEL,
     STRONG_LLM_MODEL,
     SUPABASE_URL,
-    USE_EXTERNAL_LLM,
     detect_provider_label,
 )
 from modules.common.response import error_response, success_response

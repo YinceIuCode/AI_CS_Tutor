@@ -10,6 +10,18 @@ const apiOrigin = (() => {
   }
 })()
 
+const supabaseOrigin = (() => {
+  const raw = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim()
+  if (!raw) return ""
+  try {
+    return new URL(raw).origin
+  } catch {
+    return ""
+  }
+})()
+
+const supabaseWsOrigin = supabaseOrigin ? supabaseOrigin.replace(/^http/, "ws") : ""
+
 const nextConfig: NextConfig = {
   output: "standalone",
   poweredByHeader: false,
@@ -26,7 +38,7 @@ const nextConfig: NextConfig = {
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "font-src 'self' https://fonts.gstatic.com data:",
       "img-src 'self' blob: data: https:",
-      `connect-src 'self' http://localhost:8000 http://127.0.0.1:8000 ${apiOrigin} https://kcpgwxsibuqgkudgbjgd.supabase.co wss://kcpgwxsibuqgkudgbjgd.supabase.co https://*.supabase.co`.replace(/\s+/g, " "),
+      `connect-src 'self' http://localhost:8000 http://127.0.0.1:8000 ${apiOrigin} ${supabaseOrigin} ${supabaseWsOrigin} https://*.supabase.co wss://*.supabase.co`.replace(/\s+/g, " ").trim(),
       "frame-ancestors 'none'",
       "object-src 'none'",
       "base-uri 'self'",

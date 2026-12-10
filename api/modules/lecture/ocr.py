@@ -29,7 +29,9 @@ from services.document.pdf import (
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/lecture/documents", tags=["Lecture"])
+# Legacy admin/tutor upload endpoint retained for backward compatibility & document_api_test.py.
+# New group-scoped PDF ingestion uses /api/groups/{group_id}/documents in modules/lecture/groups.py.
+router = APIRouter(prefix="/lecture/documents", tags=["Lecture"], deprecated=True)
 
 
 @router.post("")

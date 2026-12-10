@@ -24,7 +24,6 @@ from modules.common.telemetry import (
 )
 from modules.exercise.evaluate import router as exercise_router
 from modules.gamification import router as gamification_router
-from modules.judge.evaluate import router as judge_router
 from modules.lecture.groups import router as groups_router
 from modules.lecture.ocr import router as ocr_router
 from modules.lecture.roadmap import (
@@ -70,7 +69,6 @@ app.include_router(lecture_tutor_router)
 app.include_router(groups_router)
 app.include_router(ocr_router)
 app.include_router(exercise_router)
-app.include_router(judge_router)
 app.include_router(tutor_router)
 app.include_router(admin_router)
 app.include_router(gamification_router)

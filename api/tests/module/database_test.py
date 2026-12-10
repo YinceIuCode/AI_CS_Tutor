@@ -687,7 +687,7 @@ def test_upsert_user_progress_defaults_none_jsonb_columns_to_empty_dict():
     assert db.upsert_user_progress(caller_payload) is True
     assert caller_payload["roadmap_flow_state"] is None
     upserted_payload = query.upsert.call_args.args[0]
-    assert upserted_payload["roadmap_flow_state"] == {}
+    assert upserted_payload["roadmap_flow_state"] == "ready"
     assert upserted_payload["completed_tasks"] == {}
     assert upserted_payload["quiz_answers"] == {}
     assert upserted_payload["code_drafts"] == {}

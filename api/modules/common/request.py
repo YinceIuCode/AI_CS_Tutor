@@ -40,18 +40,6 @@ class ExerciseSubmissionRequest(_RequestModel):
     nodeMetrics: dict[str, Any] | None = None
 
 
-class CodeRunRequest(_RequestModel):
-    taskId: str = Field(..., min_length=1, max_length=200)
-    code: str = Field(..., min_length=1, max_length=64 * 1024)
-    language: str = Field(default="C++", max_length=32)
-
-
-class CodeSubmitRequest(_RequestModel):
-    taskId: str = Field(..., min_length=1, max_length=200)
-    code: str = Field(..., min_length=1, max_length=64 * 1024)
-    language: str = Field(default="C++", max_length=32)
-
-
 class QuizAttemptRequest(_RequestModel):
     selectedOption: str = Field(..., min_length=1, max_length=16)
 
@@ -75,12 +63,6 @@ class TutorChatRequest(_RequestModel):
     studentCode: str | None = Field(default="", max_length=64 * 1024)
     studentMessage: str = Field(..., min_length=1, max_length=8000)
     errorLog: str | None = Field(default=None, max_length=8000)
-
-
-class SaveDraftRequest(_RequestModel):
-    taskId: str = Field(..., min_length=1, max_length=200)
-    code: str = Field(..., max_length=64 * 1024)
-    language: str = Field(default="C++", max_length=32)
 
 
 class UpdateProgressRequest(_RequestModel):

@@ -11,9 +11,8 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from modules.authenticate.dependencies import get_current_user
+from modules.authenticate.deps import get_current_user
 from modules.common.config import FAST_LLM_MODEL, LLM_MODEL, TUTOR_LLM_TARGET
-from modules.common.request import SaveDraftRequest
 from modules.common.response import success_response
 from services.ai.language_policy import LANGUAGE_POLICY_CHAT
 from services.exercise.constraints import format_constraints_for_tutor
@@ -747,8 +746,3 @@ async def tutor_chat(
             "X-Accel-Buffering": "no",
         },
     )
-
-
-@router.post("/progress/draft")
-def save_draft(request: SaveDraftRequest):
-    return success_response({"taskId": request.taskId, "saved": True}, message="Bản nháp đã lưu an toàn.")

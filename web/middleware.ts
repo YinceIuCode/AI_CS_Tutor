@@ -8,38 +8,40 @@ export async function middleware(request: NextRequest) {
     },
   })
 
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://kcpgwxsibuqgkudgbjgd.supabase.co"
-  const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_KEY || "sb_publishable_DCMS9ckBfOOVZSMzwIpO1g_FrSOLZP1"
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
+  const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_KEY
 
   let user: any = null
   let userRole: string | null = null
 
   // 1. Kiểm tra session từ Supabase SSR client
-  try {
-    const supabase = createServerClient(supabaseUrl, supabaseKey, {
-      cookies: {
-        getAll() {
-          return request.cookies.getAll()
+  if (supabaseUrl && supabaseKey) {
+    try {
+      const supabase = createServerClient(supabaseUrl, supabaseKey, {
+        cookies: {
+          getAll() {
+            return request.cookies.getAll()
+          },
+          setAll(cookiesToSet) {
+            cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value))
+            response = NextResponse.next({
+              request,
+            })
+            cookiesToSet.forEach(({ name, value, options }) =>
+              response.cookies.set(name, value, options)
+            )
+          },
         },
-        setAll(cookiesToSet) {
-          cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value))
-          response = NextResponse.next({
-            request,
-          })
-          cookiesToSet.forEach(({ name, value, options }) =>
-            response.cookies.set(name, value, options)
-          )
-        },
-      },
-    })
+      })
 
-    const { data } = await supabase.auth.getUser()
-    if (data?.user) {
-      user = data.user
-      userRole = data.user.user_metadata?.role || null
+      const { data } = await supabase.auth.getUser()
+      if (data?.user) {
+        user = data.user
+        userRole = data.user.user_metadata?.role || null
+      }
+    } catch {
+      // Supabase auth check failed or unavailable
     }
-  } catch {
-    // Supabase auth check failed or unavailable
   }
 
   // 2. Fallback: Kiểm tra session cookie lưu trữ từ frontend/demo (algopath_auth_session)

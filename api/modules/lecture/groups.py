@@ -8,7 +8,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, UploadFile,
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from modules.authenticate.dependencies import get_current_user
+from modules.authenticate.deps import get_current_user
 from modules.common.response import error_response, success_response
 from services.database import DatabaseError, DatabaseService, DatabaseUnavailableError
 from services.rag.ingestion import (

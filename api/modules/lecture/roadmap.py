@@ -702,7 +702,12 @@ def update_user_progress_legacy(user_id: str, payload: dict[str, Any], current_u
         "quiz_answers": payload.get("quizAnswers") if payload.get("quizAnswers") is not None else {},
         "code_drafts": payload.get("codeDrafts") if payload.get("codeDrafts") is not None else {},
         "hints_remaining": hints if hints is not None else {},
-        "roadmap_flow_state": payload.get("roadmapFlowState") if payload.get("roadmapFlowState") is not None else {},
+        "roadmap_flow_state": (
+            payload.get("roadmapFlowState")
+            if isinstance(payload.get("roadmapFlowState"), str)
+            and payload.get("roadmapFlowState")
+            else "ready"
+        ),
     }
     synced = DatabaseService.upsert_user_progress(progress_data)
     rewards: dict[str, Any] = {
@@ -825,7 +830,7 @@ async def _handle_regenerate_single_task(
     try:
         node = DatabaseService.get_roadmap_node_by_id(node_id)
     except DatabaseError as exc:
-        return _handle_db_error(exc, f"regenerate_node_{task_type}.get_node")
+        return _database_error_response(f"regenerate_node_{task_type}.get_node: {exc}")
 
     if not node:
         return error_response(
@@ -838,7 +843,7 @@ async def _handle_regenerate_single_task(
         try:
             group = DatabaseService.get_group_by_id(group_id)
         except DatabaseError as exc:
-            return _handle_db_error(exc, f"regenerate_node_{task_type}.get_group")
+            return _database_error_response(f"regenerate_node_{task_type}.get_group: {exc}")
         if not group or str(group.get("user_id")) != str(current_user["id"]):
             return error_response(
                 "Access denied for this course group.",

@@ -526,7 +526,7 @@ function AdminContent() {
     const exportPayload = {
       metadata: {
         exported_at: inspectorResult.exportedAt || new Date().toISOString(),
-        supabase_url: inspectorResult.endpoint || "https://kcpgwxsibuqgkudgbjgd.supabase.co",
+        supabase_url: inspectorResult.endpoint || process.env.NEXT_PUBLIC_SUPABASE_URL || "",
         version: "1.0.0",
         counts: inspectorResult.counts,
       },
@@ -4883,7 +4883,7 @@ function AdminContent() {
                             : "Supabase Direct Connection Error"}
                         </div>
                         <div className="text-[11px] font-mono text-[#c0caf5] mt-0.5">
-                          {inspectorResult.endpoint || "https://kcpgwxsibuqgkudgbjgd.supabase.co"}
+                          {inspectorResult.endpoint || process.env.NEXT_PUBLIC_SUPABASE_URL || "Not configured"}
                         </div>
                         {inspectorResult.error && (
                           <div className="text-[11px] text-red-300 font-mono mt-1">

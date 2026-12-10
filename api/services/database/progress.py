@@ -34,7 +34,7 @@ def _default_progress_payload(user_id: str) -> dict[str, Any]:
         "quiz_answers": {},
         "code_drafts": {},
         "hints_remaining": {"default": _DEFAULT_HINT_QUOTA},
-        "roadmap_flow_state": {},
+        "roadmap_flow_state": "ready",
     }
 
 
@@ -61,8 +61,10 @@ class Progress(_BaseDatabase):
         if isinstance(hints, int) and not isinstance(hints, bool):
             payload["hints_remaining"] = {"default": hints}
 
+        if not isinstance(payload.get("roadmap_flow_state"), str) or not payload["roadmap_flow_state"]:
+            payload["roadmap_flow_state"] = "ready"
+
         for col in (
-            "roadmap_flow_state",
             "completed_tasks",
             "quiz_answers",
             "code_drafts",

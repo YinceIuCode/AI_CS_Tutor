@@ -30,9 +30,9 @@ from modules.common.config import (  # noqa: E402
     SUPABASE_SERVICE_ROLE_KEY,
 )
 from modules.authenticate.security import (  # noqa: E402
-    HAS_BCRYPT,
     hash_password,
-    verify_password,
+    is_bcrypt_hash,
+    verify_password_internal,
 )
 
 # Canonical demo accounts matching the 3 Demo buttons in web/components/auth-modal.tsx
@@ -90,7 +90,7 @@ def mask_hash(hash_val: str) -> str:
 
 
 def migrate(dry_run: bool = False) -> int:
-    algo = "bcrypt (cost=12)" if HAS_BCRYPT else "pbkdf2_sha256 (600,000 iters)"
+    algo = "bcrypt (cost=12)"
     print("=" * 72)
     print("  OFFBYONE PASSWORD HASH MIGRATION")
     print("=" * 72)
@@ -126,9 +126,11 @@ def migrate(dry_run: bool = False) -> int:
             if target_plaintext is not None:
                 target_plaintext = canonical_pw
                 reason = "legacy offbyone_demo_hash:: + demo sync"
-            elif not verify_password(canonical_pw, stored_hash):
-                target_plaintext = canonical_pw
-                reason = "demo account resync / broken legacy hash"
+            else:
+                is_valid, needs_upgrade = verify_password_internal(canonical_pw, stored_hash)
+                if not is_valid or needs_upgrade or not is_bcrypt_hash(stored_hash):
+                    target_plaintext = canonical_pw
+                    reason = "demo account resync / broken legacy hash"
 
         if target_plaintext is None:
             print(f"[SKIP]    {email:<30} | {mask_hash(stored_hash)}")
@@ -157,12 +159,6 @@ def migrate(dry_run: bool = False) -> int:
 
     print("\n" + "-" * 72)
     print(f"Summary: {migrated_count} migrated, {skipped_count} skipped, {failed_count} failed.")
-    if not HAS_BCRYPT:
-        print(
-            "[NOTE] `bcrypt` is not installed in this Python environment, so PBKDF2-HMAC-SHA256 "
-            "(600,000 iterations) was used. To hash with bcrypt, install it via `pip install bcrypt` "
-            "and re-run this script."
-        )
     print("=" * 72)
     return 1 if failed_count > 0 else 0
 

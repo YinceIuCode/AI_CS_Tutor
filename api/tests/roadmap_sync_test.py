@@ -1,3 +1,5 @@
+from typing import Any
+
 from services.database import DatabaseService
 from services.rag import roadmap_pipeline
 
@@ -520,7 +522,24 @@ def test_generate_roadmap_auto_pins_docs_and_leaves_zero_unsynced(monkeypatch):
     monkeypatch.setattr(DatabaseService, "update_group_syllabus_metadata", staticmethod(lambda *a, **k: True))
     monkeypatch.setattr(roadmap_pipeline, "evaluate_group_grounding", lambda *a, **k: {})
     monkeypatch.setattr(DatabaseService, "get_roadmap_nodes_by_group", staticmethod(lambda gid: list(saved_nodes)))
-    monkeypatch.setattr(roadmap_pipeline, "generate_node_tasks", lambda *a, **k: {"tasks": []})
+    monkeypatch.setattr(
+        DatabaseService,
+        "clear_user_progress_for_group",
+        staticmethod(lambda uid, gid: True),
+    )
+    monkeypatch.setattr(
+        DatabaseService,
+        "get_user_progress",
+        staticmethod(lambda uid: None),
+    )
+    monkeypatch.setattr(
+        roadmap_pipeline,
+        "generate_node_tasks",
+        lambda *a, **k: {
+            "expectedTaskTypes": ["theory", "quiz"],
+            "tasks": [{"task_type": "theory"}, {"task_type": "quiz"}],
+        },
+    )
     monkeypatch.setattr(roadmap_pipeline, "schedule_node_prefetch", lambda *a, **k: None)
 
     def _update_pins(doc_id, gid, pinned_ids):
@@ -532,7 +551,8 @@ def test_generate_roadmap_auto_pins_docs_and_leaves_zero_unsynced(monkeypatch):
     monkeypatch.setattr(DatabaseService, "update_document_pins", staticmethod(_update_pins))
 
     gen_res = roadmap_pipeline.generate_group_skeleton(group_id, "u-1")
-    assert len(gen_res["nodes"]) == 3
+    assert len(gen_res["nodes"]) == 4
+    assert roadmap_pipeline._is_capstone_node_dict(gen_res["nodes"][-1]) is True
     for d in docs:
         assert len(d["pinned_node_ids"]) >= 1
 
