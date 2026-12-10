@@ -44,7 +44,7 @@ export function AchievementToast({
           : "translate-x-8 opacity-0 pointer-events-none"
       }`}
     >
-      <div className="relative overflow-hidden rounded-xl border border-indigo-500/40 bg-[#0f1320]/95 p-3.5 shadow-[0_14px_40px_rgba(0,0,0,0.65)] backdrop-blur-md">
+      <div className="relative overflow-hidden rounded-xl border border-indigo-400/50 bg-slate-900/95 p-3.5 shadow-[0_18px_48px_rgba(0,0,0,0.85)] ring-1 ring-white/10 backdrop-blur-md">
         <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-indigo-400/80 to-transparent" />
         <div className="flex items-start gap-3">
           <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-indigo-400/40 bg-indigo-500/15 text-indigo-300 shadow-[0_0_18px_rgba(99,102,241,0.45)]">

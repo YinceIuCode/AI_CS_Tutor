@@ -84,10 +84,7 @@ export function useUserProgress() {
 
   const completeTaskMutation = useMutation({
     mutationFn: async ({ taskId, quizState, nodeMetrics }: CompleteTaskVariables) => {
-      if (quizState) {
-        saveQuizProgress(currentUser, taskId, quizState)
-      }
-      return markTaskAsCompleted(currentUser, taskId, nodeMetrics)
+      return markTaskAsCompleted(currentUser, taskId, nodeMetrics, quizState)
     },
     onMutate: async ({ taskId }) => {
       await queryClient.cancelQueries({ queryKey })

@@ -74,6 +74,7 @@ import {
   type ExecutionResult,
 } from "@/services"
 import { isCapstoneRoadmapNode } from "@/lib/graphLayout"
+import { dispatchGamificationRewards } from "@/services/gamificationService"
 import type { ZeroCodingContext, ZeroQuizContext } from "@/services/tutorService"
 import { useAuth, useUserProgress, useCodeRunner, useNodeVitality } from "@/hooks"
 import { cn } from "@/lib"
@@ -2076,6 +2077,20 @@ function WorkspaceViewInner({
 
   const handleSubmitCode = React.useCallback(async () => {
     if (executionStatus === "running") return
+    const wasNodeCompletedBeforeSubmit =
+      node.tasks.length > 0 &&
+      node.tasks.every((t) =>
+        isTaskCompleted(t.id, t.status, (t as any).completed)
+      )
+    const activeGroupIdForModal =
+      String(
+        (dynamicNode as any)?.group_id ||
+          (dynamicNode as any)?.groupId ||
+          (node as any)?.groupId ||
+          searchParams.get("g") ||
+          ""
+      ).trim() || null
+
     setExecutionStatus("running")
     setIsRunningCode(true)
     setActiveAction("submit")
@@ -2106,6 +2121,34 @@ function WorkspaceViewInner({
           )
         if (!isFinalTaskOfNode) {
           triggerTaskCelebration()
+        } else if (!wasNodeCompletedBeforeSubmit) {
+          dispatchGamificationRewards({
+            newlyUnlocked: result.newlyUnlocked || [],
+            xpEarned: result.xpEarned || 0,
+            tokensEarned: result.tokensEarned || 0,
+            hintTokens: result.hintTokens,
+            levelUp: Boolean(result.levelUp),
+            newLevel: result.newLevel,
+            nodeCompleted: true,
+            newlyCompleted: true,
+            completedNode: result.completedNode
+              ? {
+                  ...result.completedNode,
+                  groupId: result.completedNode.groupId || activeGroupIdForModal,
+                }
+              : {
+                  id: node.id,
+                  shortCode: node.shortCode || "01",
+                  label: node.label,
+                  groupId: activeGroupIdForModal,
+                },
+            nextNodes: result.nextNodes || [],
+            nodeEvaluation: result.nodeEvaluation || null,
+            courseCompleted: Boolean(result.courseCompleted),
+            capstoneJustUnlocked: Boolean(result.capstoneJustUnlocked),
+            nextTargetKind: result.nextTargetKind ?? null,
+            capstoneProgress: result.capstoneProgress ?? null,
+          })
         }
         completeTask(activeTask.id, null, vitality.nodeMetrics)
         if (currentUser?.id) {

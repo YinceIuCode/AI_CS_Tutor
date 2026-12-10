@@ -382,7 +382,9 @@ export async function syncTaskProgressToSupabase(
           }
           dispatchGamificationRewards(rewards)
         }
-      } catch {}
+      } catch (err) {
+        console.warn("[progressService] Failed to sync progress to backend:", err)
+      }
     }
   }
 
@@ -508,11 +510,12 @@ export function saveHintsProgress(
   }))
 }
 
-export function markTaskAsCompleted(
+export async function markTaskAsCompleted(
   user: ProgressUserLike | null | undefined,
   taskId: string,
-  nodeMetrics?: Record<string, any> | null
-): UserProgressData {
+  nodeMetrics?: Record<string, any> | null,
+  quizState?: QuizProgressItem | null
+): Promise<UserProgressData> {
   if (!taskId) return getUserProgress(user)
 
   const next = updateUserProgress(user, (prev) => ({
@@ -521,10 +524,23 @@ export function markTaskAsCompleted(
       ...prev.completedTasks,
       [taskId]: true,
     },
+    ...(quizState
+      ? {
+          quizAnswers: {
+            ...prev.quizAnswers,
+            [taskId]: {
+              ...(prev.quizAnswers[taskId] || {}),
+              ...quizState,
+            },
+          },
+        }
+      : {}),
   }))
 
   if (user?.id) {
-    syncTaskProgressToSupabase(user.id, taskId, true, null, nodeMetrics).catch(() => {})
+    await syncTaskProgressToSupabase(user.id, taskId, true, quizState ?? null, nodeMetrics).catch(
+      () => {}
+    )
   }
 
   return next

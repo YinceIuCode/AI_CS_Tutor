@@ -179,6 +179,7 @@ export function NodeClearedModal({ data, onClose }: NodeClearedModalProps) {
     setNavigatingKey("roadmap")
     try {
       const targetGroupId =
+        completedNode?.groupId ||
         nextNodes.find((n) => n?.groupId)?.groupId ||
         (typeof window !== "undefined"
           ? new URLSearchParams(window.location.search).get("g")

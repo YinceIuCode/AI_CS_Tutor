@@ -37,6 +37,7 @@ export interface CompletedNodeInfo {
   id: string
   shortCode: string
   label: string
+  groupId?: string | null
 }
 
 export interface NodeEvaluation {

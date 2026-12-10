@@ -961,6 +961,8 @@ legacy_router.add_api_route("/tasks/{task_id}", get_task_detail, methods=["GET"]
 legacy_router.add_api_route("/quiz/evaluate", evaluate_quiz, methods=["POST"])
 legacy_router.add_api_route("/progress/{user_id}", get_user_progress_legacy, methods=["GET"])
 legacy_router.add_api_route("/progress/{user_id}", update_user_progress_legacy, methods=["PUT"])
+legacy_router.add_api_route("/users/{user_id}/progress", get_user_progress, methods=["GET"])
+legacy_router.add_api_route("/users/{user_id}/progress", update_user_progress, methods=["PATCH"])
 
 
 __all__ = ["legacy_router", "router"]
