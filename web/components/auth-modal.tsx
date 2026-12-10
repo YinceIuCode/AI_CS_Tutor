@@ -488,7 +488,7 @@ export function AuthModal({ onClose }: AuthModalProps) {
       ? "Set new password"
       : activeTab === "login"
       ? "Sign in to OffByOne"
-      : "Create account"
+      : "Create your account"
 
   const modalSubtitle =
     view === "verify-otp"
@@ -501,55 +501,69 @@ export function AuthModal({ onClose }: AuthModalProps) {
       ? "Welcome back. Think again."
       : "Start your structured learning roadmap."
 
+  const inputClassName =
+    "h-11 w-full rounded-xl border border-[#D1D8E3] bg-[#F8FAFC] px-3.5 text-sm text-slate-900 placeholder:text-slate-400 transition-all focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none dark:border-white/10 dark:bg-[#080c16] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-indigo-500 dark:focus:ring-indigo-500/20"
+
+  const primaryBtnClassName = cn(
+    "mt-1 flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-indigo-600 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 transition-all hover:bg-indigo-500 hover:shadow-indigo-500/35 active:bg-indigo-700",
+    busy && "cursor-not-allowed opacity-50"
+  )
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm animate-in fade-in duration-200"
       onClick={handleClose}
       role="dialog"
       aria-modal="true"
     >
       <div
         className={cn(
-          "relative w-full max-w-[400px] select-none rounded-xl border p-6 font-sans shadow-2xl",
-          "dark:border-slate-800 dark:bg-[#111420] dark:text-[#F8FAFC]",
-          "border-[#D1D8E3] bg-[#FFFFFF] text-[#111827]"
+          "relative w-full max-w-[420px] select-none overflow-hidden rounded-2xl border p-6 font-sans backdrop-blur-xl sm:p-7",
+          "dark:border-white/10 dark:bg-[#0d1220]/95 dark:text-[#F8FAFC] dark:shadow-2xl dark:shadow-black/60",
+          "border-[#D1D8E3] bg-white/95 text-[#111827] shadow-2xl shadow-slate-900/20"
         )}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Close Button X */}
-        <button
-          type="button"
-          onClick={handleClose}
-          className="absolute top-4 right-4 cursor-pointer rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800/80 dark:hover:text-slate-200"
-          aria-label="Close modal"
-        >
-          <X className="size-4" />
-        </button>
+        {/* Top Gradient Accent Hairline */}
+        <div
+          className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-indigo-400/60 to-transparent"
+          aria-hidden="true"
+        />
 
-        {/* Header: Logo + Title */}
-        <div className="mb-4 flex items-center gap-3 pr-6">
+        {/* Row 1: Logo + Close Button */}
+        <div className="mb-4 flex items-center justify-between">
           <BrandLogo size="sm" priority />
-          <div>
-            <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100">
-              {modalHeading}
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {modalSubtitle}
-            </p>
-          </div>
+          <button
+            type="button"
+            onClick={handleClose}
+            className="cursor-pointer rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-white/10 dark:hover:text-slate-200"
+            aria-label="Close modal"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+
+        {/* Row 2: Full-width Title & Subtitle */}
+        <div className="mb-5 w-full">
+          <h2 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+            {modalHeading}
+          </h2>
+          <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+            {modalSubtitle}
+          </p>
         </div>
 
         {/* Tab Switcher (only in main auth view) */}
         {view === "auth" && (
-          <div className="mb-4 grid grid-cols-2 gap-1 rounded-lg border border-[#D1D8E3] bg-[#E4E9F2] p-1 text-xs font-medium dark:border-slate-800 dark:bg-[#0B0D14]">
+          <div className="mb-5 grid grid-cols-2 gap-1.5 rounded-xl border border-[#D1D8E3] bg-[#EEF2F7] p-1 text-xs dark:border-white/10 dark:bg-[#080c16]">
             <button
               type="button"
               onClick={() => handleTabSwitch("login")}
               className={cn(
-                "cursor-pointer rounded-md py-1.5 text-center font-medium transition-all",
+                "cursor-pointer rounded-lg border py-2 text-center transition-all",
                 activeTab === "login"
-                  ? "bg-white font-semibold text-slate-900 shadow-xs dark:bg-[#1a1f30] dark:text-slate-100"
-                  : "text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                  ? "border-indigo-500/60 bg-indigo-600/10 font-semibold text-indigo-700 shadow-xs dark:border-indigo-500/60 dark:bg-[#161e31] dark:text-white"
+                  : "border-transparent font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
               )}
             >
               Log In
@@ -558,10 +572,10 @@ export function AuthModal({ onClose }: AuthModalProps) {
               type="button"
               onClick={() => handleTabSwitch("signup")}
               className={cn(
-                "cursor-pointer rounded-md py-1.5 text-center font-medium transition-all",
+                "cursor-pointer rounded-lg border py-2 text-center transition-all",
                 activeTab === "signup"
-                  ? "bg-white font-semibold text-slate-900 shadow-xs dark:bg-[#1a1f30] dark:text-slate-100"
-                  : "text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                  ? "border-indigo-500/60 bg-indigo-600/10 font-semibold text-indigo-700 shadow-xs dark:border-indigo-500/60 dark:bg-[#161e31] dark:text-white"
+                  : "border-transparent font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
               )}
             >
               Sign Up
@@ -623,7 +637,7 @@ export function AuthModal({ onClose }: AuthModalProps) {
             <button
               type="submit"
               disabled={busy || otpCode.length !== 6}
-              className="flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#4F46E5] text-sm font-medium text-white shadow-sm transition-colors hover:bg-[#4338CA] active:bg-[#3730A3] disabled:cursor-not-allowed disabled:opacity-60"
+              className={cn(primaryBtnClassName, otpCode.length !== 6 && "opacity-60")}
             >
               {busy && <Loader2 className="size-3.5 animate-spin" />}
               <span>{busy ? "Verifying..." : "Verify & Activate Account"}</span>
@@ -681,14 +695,14 @@ export function AuthModal({ onClose }: AuthModalProps) {
                 value={otpEmail}
                 onChange={(e) => setOtpEmail(e.target.value)}
                 placeholder="name@domain.com"
-                className="h-9 w-full rounded-lg border border-[#D1D8E3] bg-[#F8FAFC] px-3 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:border-[#4F46E5] focus:outline-none dark:border-slate-800 dark:bg-[#0B0D14] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-[#4F46E5]"
+                className={inputClassName}
               />
             </div>
 
             <button
               type="submit"
               disabled={busy || !otpEmail.trim()}
-              className="flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#4F46E5] text-sm font-medium text-white shadow-sm transition-colors hover:bg-[#4338CA] active:bg-[#3730A3] disabled:cursor-not-allowed disabled:opacity-60"
+              className={primaryBtnClassName}
             >
               {busy ? (
                 <Loader2 className="size-3.5 animate-spin" />
@@ -820,7 +834,7 @@ export function AuthModal({ onClose }: AuthModalProps) {
             <button
               type="submit"
               disabled={busy || otpCode.length !== 6 || newPassword.length < 8}
-              className="mt-1 flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#4F46E5] text-sm font-medium text-white shadow-sm transition-colors hover:bg-[#4338CA] active:bg-[#3730A3] disabled:cursor-not-allowed disabled:opacity-60"
+              className={primaryBtnClassName}
             >
               {busy && <Loader2 className="size-3.5 animate-spin" />}
               <span>{busy ? "Updating password..." : "Reset Password"}</span>
@@ -847,19 +861,19 @@ export function AuthModal({ onClose }: AuthModalProps) {
         {view === "auth" && (
           <>
             {activeTab === "signup" && (
-              <div className="mb-2.5 flex items-center justify-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-50/90 px-2.5 py-1.5 text-[11px] font-semibold text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+              <div className="mb-4 flex items-center justify-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-50/90 px-3 py-2 text-xs font-semibold text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
                 <Coins className="size-3.5 shrink-0 text-amber-500 dark:text-amber-400" />
                 <span>Sign up to receive +5 Starter Hint Tokens</span>
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="space-y-2.5">
+            <form onSubmit={handleSubmit} className="space-y-4">
               {/* Full Name (Sign Up only) */}
               {activeTab === "signup" && (
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   <label
                     htmlFor="modal-fullname"
-                    className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
                   >
                     Full Name
                   </label>
@@ -871,16 +885,16 @@ export function AuthModal({ onClose }: AuthModalProps) {
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     placeholder="Alex Rivers"
-                    className="h-9 w-full rounded-lg border border-[#D1D8E3] bg-[#F8FAFC] px-3 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:border-[#4F46E5] focus:outline-none dark:border-slate-800 dark:bg-[#0B0D14] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-[#4F46E5]"
+                    className={inputClassName}
                   />
                 </div>
               )}
 
               {/* Email */}
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <label
                   htmlFor="modal-email"
-                  className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
                 >
                   Email address
                 </label>
@@ -893,17 +907,17 @@ export function AuthModal({ onClose }: AuthModalProps) {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="name@domain.com"
-                  className="h-9 w-full rounded-lg border border-[#D1D8E3] bg-[#F8FAFC] px-3 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:border-[#4F46E5] focus:outline-none dark:border-slate-800 dark:bg-[#0B0D14] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-[#4F46E5]"
+                  className={inputClassName}
                 />
               </div>
 
               {/* Passwords */}
               {activeTab === "login" ? (
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
                     <label
                       htmlFor="modal-password"
-                      className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
                     >
                       Password
                     </label>
@@ -915,7 +929,7 @@ export function AuthModal({ onClose }: AuthModalProps) {
                         setOtpEmail(email.trim().toLowerCase())
                         setView("forgot-email")
                       }}
-                      className="cursor-pointer text-[11px] font-medium text-[#4F46E5] transition-colors hover:text-[#4338CA] hover:underline dark:text-indigo-400 dark:hover:text-indigo-300"
+                      className="cursor-pointer text-xs font-medium text-indigo-600 transition-colors hover:text-indigo-500 hover:underline dark:text-indigo-400 dark:hover:text-indigo-300"
                     >
                       Forgot password?
                     </button>
@@ -930,25 +944,25 @@ export function AuthModal({ onClose }: AuthModalProps) {
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="••••••••"
-                      className="h-9 w-full rounded-lg border border-[#D1D8E3] bg-[#F8FAFC] px-3 pr-9 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:border-[#4F46E5] focus:outline-none dark:border-slate-800 dark:bg-[#0B0D14] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-[#4F46E5]"
+                      className={cn(inputClassName, "pr-10")}
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
                       tabIndex={-1}
-                      className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer text-slate-400 transition-colors hover:text-slate-600 dark:hover:text-slate-300"
+                      className="absolute top-1/2 right-3 -translate-y-1/2 cursor-pointer text-slate-400 transition-colors hover:text-slate-600 dark:hover:text-slate-300"
                       aria-label={showPassword ? "Hide password" : "Show password"}
                     >
-                      {showPassword ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                      {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                     </button>
                   </div>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div className="space-y-1">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
                     <label
                       htmlFor="modal-password"
-                      className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
                     >
                       Password
                     </label>
@@ -962,13 +976,13 @@ export function AuthModal({ onClose }: AuthModalProps) {
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder="••••••••"
-                        className="h-9 w-full rounded-lg border border-[#D1D8E3] bg-[#F8FAFC] px-2.5 pr-8 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:border-[#4F46E5] focus:outline-none dark:border-slate-800 dark:bg-[#0B0D14] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-[#4F46E5]"
+                        className={cn(inputClassName, "px-3 pr-9")}
                       />
                       <button
                         type="button"
                         onClick={() => setShowPassword(!showPassword)}
                         tabIndex={-1}
-                        className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-slate-400 transition-colors hover:text-slate-600 dark:hover:text-slate-300"
+                        className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer text-slate-400 transition-colors hover:text-slate-600 dark:hover:text-slate-300"
                         aria-label={showPassword ? "Hide password" : "Show password"}
                       >
                         {showPassword ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
@@ -976,10 +990,10 @@ export function AuthModal({ onClose }: AuthModalProps) {
                     </div>
                   </div>
 
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     <label
                       htmlFor="modal-confirm-password"
-                      className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
                     >
                       Confirm
                     </label>
@@ -993,13 +1007,13 @@ export function AuthModal({ onClose }: AuthModalProps) {
                         value={confirmPassword}
                         onChange={(e) => setConfirmPassword(e.target.value)}
                         placeholder="••••••••"
-                        className="h-9 w-full rounded-lg border border-[#D1D8E3] bg-[#F8FAFC] px-2.5 pr-8 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:border-[#4F46E5] focus:outline-none dark:border-slate-800 dark:bg-[#0B0D14] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-[#4F46E5]"
+                        className={cn(inputClassName, "px-3 pr-9")}
                       />
                       <button
                         type="button"
                         onClick={() => setShowConfirmPassword(!showConfirmPassword)}
                         tabIndex={-1}
-                        className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-slate-400 transition-colors hover:text-slate-600 dark:hover:text-slate-300"
+                        className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer text-slate-400 transition-colors hover:text-slate-600 dark:hover:text-slate-300"
                         aria-label={showConfirmPassword ? "Hide password" : "Show password"}
                       >
                         {showConfirmPassword ? (
@@ -1029,8 +1043,8 @@ export function AuthModal({ onClose }: AuthModalProps) {
 
               <button
                 type="submit"
-                disabled={busy || lockCountdown > 0 || (activeTab === "signup" && !policyAccepted)}
-                className="mt-1 flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#4F46E5] text-sm font-medium text-white shadow-sm transition-colors hover:bg-[#4338CA] active:bg-[#3730A3] disabled:cursor-not-allowed disabled:opacity-60"
+                disabled={busy || lockCountdown > 0}
+                className={cn(primaryBtnClassName, lockCountdown > 0 && "cursor-not-allowed opacity-60")}
               >
                 {busy && <Loader2 className="size-3.5 animate-spin" />}
                 {lockCountdown > 0 ? (
