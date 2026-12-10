@@ -81,7 +81,15 @@ def login(request_data: LoginRequest, request: Request):
 
     login_limiter.record_success(client_ip, email)
 
-    if settings.enable_email_otp and not DatabaseService.is_user_verified(user):
+    is_admin_user = (
+        str(user.get("role") or "").strip().lower() == "admin"
+        or bool(user.get("is_admin"))
+    )
+    if (
+        settings.enable_email_otp
+        and not is_admin_user
+        and not DatabaseService.is_user_verified(user)
+    ):
         return error_response(
             message="Your email is not verified yet. Please enter the 6-digit verification code sent to your email.",
             status_code=status.HTTP_403_FORBIDDEN,

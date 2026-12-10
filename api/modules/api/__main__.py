@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from modules.admin import router as admin_router
+from modules.authenticate.admin_sync import sync_admin_account
 from modules.authenticate.login import (
     legacy_router as login_legacy_router,
     router as login_router,
@@ -46,6 +47,10 @@ configure_logging()
 async def _lifespan(_app: FastAPI):
     try:
         DatabaseService.ensure_hint_tokens_schema()
+    except Exception:
+        pass
+    try:
+        sync_admin_account()
     except Exception:
         pass
     yield

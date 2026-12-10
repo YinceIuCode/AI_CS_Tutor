@@ -152,7 +152,14 @@ export default function ProfilePage() {
     enabled: Boolean(isAuthenticated && currentUser?.id),
     staleTime: 30 * 1000,
     queryFn: async () => {
-      const groups = await listGroups()
+      let groups: CourseGroup[] = []
+      try {
+        const fetched = await listGroups()
+        groups = Array.isArray(fetched) ? fetched : []
+      } catch {
+        groups = []
+      }
+      if (groups.length === 0) return []
       const results = await Promise.all(
         groups.map(async (group) => {
           if (group.roadmap && Array.isArray(group.roadmap.nodes)) {
@@ -315,6 +322,10 @@ export default function ProfilePage() {
     }
   }
 
+  const isAdmin = currentUser?.role === "admin"
+  const backHref = isAdmin ? "/admin" : "/roadmap"
+  const backLabel = isAdmin ? "Back to Admin Console" : "Back to Roadmap"
+
   if (isInitializing || !isAuthenticated) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background text-text-secondary">
@@ -330,11 +341,11 @@ export default function ProfilePage() {
         <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
           <div className="flex items-center gap-3 sm:gap-4">
             <Link
-              href="/roadmap"
+              href={backHref}
               className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-3 py-1.5 text-xs font-semibold text-text-secondary transition-colors hover:border-indigo-500/50 hover:text-text-primary dark:border-white/10 dark:bg-[#111728]"
             >
               <ArrowLeft className="size-3.5" />
-              <span>Back to Roadmap</span>
+              <span>{backLabel}</span>
             </Link>
             <div className="hidden h-5 w-px bg-border-subtle sm:block" />
             <Link href="/" className="hidden sm:inline-flex">
@@ -389,7 +400,14 @@ export default function ProfilePage() {
                   <h1 className="truncate text-xl font-extrabold tracking-tight text-text-primary sm:text-2xl">
                     {displayName}
                   </h1>
-                  <span className="rounded-full border border-indigo-500/35 bg-indigo-500/12 px-2.5 py-0.5 font-mono text-[10px] font-bold tracking-wider text-indigo-600 uppercase dark:text-indigo-300">
+                  <span
+                    className={cn(
+                      "rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold tracking-wider uppercase",
+                      isAdmin
+                        ? "border-purple-500/40 bg-purple-500/15 text-purple-600 dark:text-purple-300"
+                        : "border-indigo-500/35 bg-indigo-500/12 text-indigo-600 dark:text-indigo-300"
+                    )}
+                  >
                     {roleLabel}
                   </span>
                 </div>

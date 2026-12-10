@@ -142,8 +142,15 @@ export function UserProfileMenu({
         {!compact && (
           <>
             <div className={hideUserMetaBelow2xl ? "hidden text-left 2xl:block min-w-0" : "hidden text-left sm:block min-w-0"}>
-              <div className="text-xs leading-tight font-semibold text-text-primary truncate max-w-[120px]">
-                {displayName}
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs leading-tight font-semibold text-text-primary truncate max-w-[120px]">
+                  {displayName}
+                </span>
+                {isAdmin && (
+                  <span className="shrink-0 rounded-full border border-purple-500/40 bg-purple-500/20 px-1.5 py-0.5 text-[9px] leading-none font-bold uppercase tracking-wider text-purple-600 dark:text-purple-300">
+                    Admin
+                  </span>
+                )}
               </div>
               <div
                 className={`text-[10px] leading-tight font-medium ${statusTextColorClass}`}

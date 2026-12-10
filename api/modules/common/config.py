@@ -182,6 +182,10 @@ class Settings(_BaseSettings):
     otp_ttl_seconds: int = _env_int("OTP_TTL_SECONDS", 600)
     otp_resend_cooldown_seconds: int = _env_int("OTP_RESEND_COOLDOWN_SECONDS", 60)
 
+    admin_email: str = _env("ADMIN_EMAIL")
+    admin_password: str = _env("ADMIN_PASSWORD")
+    admin_full_name: str = _env("ADMIN_FULL_NAME", "OffByOne Admin")
+
     if _HAS_PYDANTIC_SETTINGS:
         model_config = SettingsConfigDict(
             env_file=str(ENV_PATH),

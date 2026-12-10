@@ -74,6 +74,40 @@ class Users(_BaseDatabase):
         )
 
     @_ClassOrInstanceMethod
+    def get_first_admin_user(self) -> dict[str, Any] | None:
+        return self._get_one(
+            "get_first_admin_user",
+            lambda client: (
+                client.table("users")
+                .select("*")
+                .eq("role", "admin")
+                .order("created_at", desc=False)
+                .limit(1)
+            ),
+        )
+
+    @_ClassOrInstanceMethod
+    def update_user_admin_credentials(
+        self,
+        user_id: str,
+        *,
+        email: str,
+        password_hash: str,
+    ) -> bool:
+        payload: dict[str, Any] = {
+            "email": email.strip().lower(),
+            "password_hash": password_hash,
+            "role": "admin",
+            "account_type": "registered",
+        }
+        if self._has_is_verified_column():
+            payload["is_verified"] = True
+        return self._update_one(
+            "update_user_admin_credentials",
+            lambda client: client.table("users").update(payload).eq("id", user_id),
+        )
+
+    @_ClassOrInstanceMethod
     def create_user(self, user_data: dict[str, Any]) -> dict[str, Any] | None:
         """
         Chèn bản ghi tài khoản mới vào bảng users khi đăng ký hoặc tạo Guest.
