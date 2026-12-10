@@ -2254,12 +2254,12 @@ function RoadmapContent() {
                 aria-label="OffByOne Home"
                 className="group flex shrink-0 items-center transition-opacity hover:opacity-95"
               >
-                <BrandLogo size="sm" showWordmark={false} priority />
+                <BrandLogo size="sm" showWordmark priority />
               </Link>
 
-              <div className="hidden h-5 w-px shrink-0 bg-border-subtle sm:block" />
+              <div className="hidden h-5 w-px shrink-0 border-l border-border-subtle dark:border-white/15 md:block" />
 
-              <span className="hidden shrink-0 whitespace-nowrap font-mono text-xs font-bold tracking-wider text-text-primary uppercase sm:inline">
+              <span className="hidden shrink-0 whitespace-nowrap font-mono text-xs font-bold tracking-wider text-text-primary uppercase md:inline">
                 Learning Roadmap
               </span>
             </div>
@@ -2495,8 +2495,12 @@ function RoadmapContent() {
                         Generate Your Interactive Skill Tree
                       </h2>
 
-                      <p className="mb-5 max-w-sm text-xs leading-relaxed text-[#4B5563] dark:text-[#787c99]">
+                      <p className="mb-2 max-w-sm text-xs leading-relaxed text-[#4B5563] dark:text-[#787c99]">
                         Upload your syllabus &amp; lecture PDFs to build an interactive skill tree.
+                      </p>
+
+                      <p className="mb-5 max-w-md text-xs leading-relaxed text-slate-400">
+                        Tip: Uploading PDFs will automatically create your first course, or click &ldquo;+ New Course&rdquo; above.
                       </p>
 
                       <button

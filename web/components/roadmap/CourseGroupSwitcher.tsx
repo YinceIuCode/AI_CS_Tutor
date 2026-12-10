@@ -121,17 +121,18 @@ export function CourseGroupSwitcher({
           type="button"
           disabled={isAtLimit}
           onClick={handleQuickCreateClick}
-          title={isAtLimit ? "Maximum 5 courses reached" : "Create new course"}
-          aria-label={isAtLimit ? "Maximum 5 courses reached" : "Create new course"}
-          className={`inline-flex w-8 shrink-0 items-center justify-center rounded-r-[11px] transition-all ${
+          title={isAtLimit ? "Maximum 5 courses reached" : "Create a new course"}
+          aria-label={isAtLimit ? "Maximum 5 courses reached" : "Create a new course"}
+          className={`inline-flex shrink-0 items-center justify-center rounded-r-[11px] transition-all ${
             isAtLimit
-              ? "opacity-40 cursor-not-allowed text-[#6B7280] dark:text-[#565f89]"
+              ? "w-8 opacity-40 cursor-not-allowed text-[#6B7280] dark:text-[#565f89]"
               : isEmpty
-              ? "cursor-pointer bg-indigo-600 text-white hover:bg-indigo-500 dark:bg-indigo-500/25 dark:text-indigo-300 dark:hover:bg-indigo-500/40"
-              : "cursor-pointer text-[#4F46E5] hover:bg-[#EEF2FF] dark:text-[#7aa2f7] dark:hover:bg-[#7aa2f7]/15"
+              ? "gap-1 px-2.5 text-xs font-semibold whitespace-nowrap cursor-pointer bg-indigo-600 text-white hover:bg-indigo-500 dark:bg-indigo-500/25 dark:text-indigo-200 dark:hover:bg-indigo-500/40"
+              : "w-8 cursor-pointer text-[#4F46E5] hover:bg-[#EEF2FF] dark:text-[#7aa2f7] dark:hover:bg-[#7aa2f7]/15"
           }`}
         >
-          <Plus className="size-3.5 stroke-[2.5]" />
+          <Plus className="size-3.5 shrink-0 stroke-[2.5]" />
+          {isEmpty && <span>New Course</span>}
         </button>
       </div>
 
