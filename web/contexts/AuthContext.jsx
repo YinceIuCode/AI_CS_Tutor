@@ -31,7 +31,8 @@ import { authService } from "@/services"
  * @property {boolean} isSwitchingRole
  * @property {React.Dispatch<React.SetStateAction<boolean>>} setIsSwitchingRole
  * @property {(email: string, password: string) => Promise<AuthUser>} login
- * @property {(userData: RegisterPayload) => Promise<AuthUser>} register
+ * @property {(userData: RegisterPayload) => Promise<import("@/services/authService").RegisterResult>} register
+ * @property {(email: string, otp: string) => Promise<AuthUser>} verifySignupOtp
  * @property {() => Promise<AuthUser>} loginAsGuest
  * @property {() => void} logout
  */
@@ -67,7 +68,20 @@ export function AuthProvider({ children }) {
   const register = React.useCallback(async (userData) => {
     setIsLoading(true)
     try {
-      const user = await authService.register(userData)
+      const result = await authService.register(userData)
+      if (result?.user) {
+        setCurrentUser(result.user)
+      }
+      return result
+    } finally {
+      setIsLoading(false)
+    }
+  }, [])
+
+  const verifySignupOtp = React.useCallback(async (email, otp) => {
+    setIsLoading(true)
+    try {
+      const user = await authService.verifySignupOtp(email, otp)
       setCurrentUser(user)
       return user
     } finally {
@@ -101,6 +115,7 @@ export function AuthProvider({ children }) {
       setIsSwitchingRole,
       login,
       register,
+      verifySignupOtp,
       loginAsGuest,
       logout,
     }),
@@ -112,6 +127,7 @@ export function AuthProvider({ children }) {
       setIsSwitchingRole,
       login,
       register,
+      verifySignupOtp,
       loginAsGuest,
       logout,
     ]

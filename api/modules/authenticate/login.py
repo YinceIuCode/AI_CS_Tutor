@@ -81,6 +81,13 @@ def login(request_data: LoginRequest, request: Request):
 
     login_limiter.record_success(client_ip, email)
 
+    if settings.enable_email_otp and not DatabaseService.is_user_verified(user):
+        return error_response(
+            message="Your email is not verified yet. Please enter the 6-digit verification code sent to your email.",
+            status_code=status.HTTP_403_FORBIDDEN,
+            details={"requiresVerification": True, "email": email},
+        )
+
     user_id = user["id"]
     if needs_upgrade:
         try:

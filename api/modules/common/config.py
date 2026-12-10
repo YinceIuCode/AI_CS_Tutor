@@ -170,6 +170,16 @@ class Settings(_BaseSettings):
 
     api_log_level: str = _env("API_LOG_LEVEL", "INFO")
 
+    enable_email_otp: bool = _parse_bool(os.getenv("ENABLE_EMAIL_OTP"), False)
+    gmail_client_id: str = _env("GMAIL_CLIENT_ID")
+    gmail_client_secret: str = _env("GMAIL_CLIENT_SECRET")
+    gmail_refresh_token: str = _env("GMAIL_REFRESH_TOKEN")
+    gmail_sender_email: str = _env("GMAIL_SENDER_EMAIL")
+    mail_from_name: str = _env("MAIL_FROM_NAME", "OffByOne AI")
+    gmail_timeout_seconds: float = _env_float("GMAIL_TIMEOUT_SECONDS", 15.0)
+    otp_ttl_seconds: int = _env_int("OTP_TTL_SECONDS", 600)
+    otp_resend_cooldown_seconds: int = _env_int("OTP_RESEND_COOLDOWN_SECONDS", 60)
+
     if _HAS_PYDANTIC_SETTINGS:
         model_config = SettingsConfigDict(
             env_file=str(ENV_PATH),

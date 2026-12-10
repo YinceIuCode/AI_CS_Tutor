@@ -22,9 +22,19 @@ export interface RegisterPayload {
   policyVersion?: string
 }
 
+export interface RegisterResult {
+  user: AuthUser | null
+  requiresVerification?: boolean
+  email?: string
+  resendCooldownSeconds?: number
+  message?: string
+}
+
 export interface AuthError extends Error {
   status?: number
   retryAfter?: number
+  requiresVerification?: boolean
+  email?: string
 }
 
 function generateUniqueId(): string {
@@ -169,6 +179,16 @@ export async function login(email: string, password: string): Promise<AuthUser |
         throw unauthErr
       }
 
+      if (err.status === 403 && (err.data?.details?.requiresVerification || err.data?.requiresVerification)) {
+        const verifyErr = new Error(
+          err.message || "Your email is not verified yet. Please enter your 6-digit OTP code."
+        ) as AuthError
+        verifyErr.status = 403
+        verifyErr.requiresVerification = true
+        verifyErr.email = err.data?.details?.email || normalizedEmail
+        throw verifyErr
+      }
+
       if (err.status === 0) {
         throw new Error(
           "Cannot connect to Authentication server. Please ensure the backend service is running."
@@ -185,7 +205,7 @@ export async function login(email: string, password: string): Promise<AuthUser |
   )
 }
 
-export async function register(userData: RegisterPayload = {}): Promise<AuthUser | null> {
+export async function register(userData: RegisterPayload = {}): Promise<RegisterResult> {
   const fullName = String(userData.fullName || "").trim()
   const normalizedEmail = String(userData.email || "").trim().toLowerCase()
   const password = String(userData.password || "")
@@ -218,6 +238,57 @@ export async function register(userData: RegisterPayload = {}): Promise<AuthUser
       },
       { skipAuthRefresh: true, unwrapEnvelope: false }
     )
+
+    const payload = data?.data || data
+    if (payload?.requiresVerification) {
+      return {
+        user: null,
+        requiresVerification: true,
+        email: payload.email || normalizedEmail,
+        resendCooldownSeconds: Number(payload.resendCooldownSeconds) || 60,
+        message:
+          data?.message ||
+          "Verification code sent to your email. Please enter the 6-digit OTP.",
+      }
+    }
+
+    const token = data?.accessToken || data?.data?.accessToken
+    if (token) {
+      setAccessToken(token)
+    }
+    const user = data?.user || data?.data?.user
+    if (user) {
+      return {
+        user: saveSessionUser(user),
+        requiresVerification: false,
+      }
+    }
+  } catch (err: any) {
+    if (err instanceof ApiError && err.status !== 0) {
+      throw err
+    }
+    throw new Error(
+      "Cannot connect to Authentication server. Please ensure the backend service is running."
+    )
+  }
+
+  throw new Error("Registration failed. Please try again.")
+}
+
+export async function verifySignupOtp(email: string, otp: string): Promise<AuthUser | null> {
+  const normalizedEmail = String(email || "").trim().toLowerCase()
+  const normalizedOtp = String(otp || "").replace(/\D/g, "").slice(0, 6)
+
+  if (!normalizedEmail || normalizedOtp.length !== 6) {
+    throw new Error("Please enter the complete 6-digit verification code.")
+  }
+
+  try {
+    const data = await apiClient.post<any>(
+      "/api/auth/verify-otp",
+      { email: normalizedEmail, otp: normalizedOtp },
+      { skipAuthRefresh: true, unwrapEnvelope: false }
+    )
     const token = data?.accessToken || data?.data?.accessToken
     if (token) {
       setAccessToken(token)
@@ -235,7 +306,122 @@ export async function register(userData: RegisterPayload = {}): Promise<AuthUser
     )
   }
 
-  throw new Error("Registration failed. Please try again.")
+  throw new Error("Verification failed. Please try again.")
+}
+
+export async function resendOtp(
+  email: string,
+  purpose: "signup" | "reset" = "signup"
+): Promise<{ resendCooldownSeconds: number; message: string }> {
+  const normalizedEmail = String(email || "").trim().toLowerCase()
+  if (!normalizedEmail || !normalizedEmail.includes("@")) {
+    throw new Error("Please enter a valid email address.")
+  }
+
+  try {
+    const data = await apiClient.post<any>(
+      "/api/auth/resend-otp",
+      { email: normalizedEmail, purpose },
+      { skipAuthRefresh: true, unwrapEnvelope: false }
+    )
+    const payload = data?.data || data
+    return {
+      resendCooldownSeconds: Number(payload?.resendCooldownSeconds) || 60,
+      message: data?.message || "A new 6-digit verification code has been sent to your email.",
+    }
+  } catch (err: any) {
+    if (err instanceof ApiError && err.status !== 0) {
+      const authErr = new Error(err.message || "Could not resend verification code.") as AuthError
+      authErr.status = err.status
+      authErr.retryAfter = err.retryAfter || err.data?.details?.retryAfter
+      throw authErr
+    }
+    throw new Error(
+      "Cannot connect to Authentication server. Please ensure the backend service is running."
+    )
+  }
+}
+
+export async function requestPasswordReset(
+  email: string
+): Promise<{ resendCooldownSeconds: number; message: string }> {
+  const normalizedEmail = String(email || "").trim().toLowerCase()
+  if (!normalizedEmail || !normalizedEmail.includes("@")) {
+    throw new Error("Please enter a valid email address.")
+  }
+
+  try {
+    const data = await apiClient.post<any>(
+      "/api/auth/forgot-password",
+      { email: normalizedEmail },
+      { skipAuthRefresh: true, unwrapEnvelope: false }
+    )
+    const payload = data?.data || data
+    return {
+      resendCooldownSeconds: Number(payload?.resendCooldownSeconds) || 60,
+      message: data?.message || "A 6-digit password reset code has been sent to your email.",
+    }
+  } catch (err: any) {
+    if (err instanceof ApiError && err.status !== 0) {
+      const authErr = new Error(err.message || "Could not send password reset code.") as AuthError
+      authErr.status = err.status
+      authErr.retryAfter = err.retryAfter || err.data?.details?.retryAfter
+      throw authErr
+    }
+    throw new Error(
+      "Cannot connect to Authentication server. Please ensure the backend service is running."
+    )
+  }
+}
+
+export async function resetPassword(payload: {
+  email: string
+  otp: string
+  newPassword: string
+  confirmPassword: string
+}): Promise<{ message: string }> {
+  const normalizedEmail = String(payload.email || "").trim().toLowerCase()
+  const normalizedOtp = String(payload.otp || "").replace(/\D/g, "").slice(0, 6)
+  const newPassword = String(payload.newPassword || "")
+  const confirmPassword = String(payload.confirmPassword || "")
+
+  if (!normalizedEmail || !normalizedEmail.includes("@")) {
+    throw new Error("Please enter a valid email address.")
+  }
+  if (normalizedOtp.length !== 6) {
+    throw new Error("Please enter the complete 6-digit reset code.")
+  }
+  if (newPassword.length < 8) {
+    throw new Error("New password must be at least 8 characters long.")
+  }
+  if (newPassword !== confirmPassword) {
+    throw new Error("New password and confirm password do not match.")
+  }
+
+  try {
+    const data = await apiClient.post<any>(
+      "/api/auth/reset-password",
+      {
+        email: normalizedEmail,
+        otp: normalizedOtp,
+        newPassword,
+        confirmPassword,
+      },
+      { skipAuthRefresh: true, unwrapEnvelope: false }
+    )
+    return {
+      message:
+        data?.message ||
+        "Password reset successfully! You can now log in with your new password.",
+    }
+  } catch (err: any) {
+    if (err instanceof ApiError && err.status !== 0) {
+      throw err
+    }
+    throw new Error(
+      "Cannot connect to Authentication server. Please ensure the backend service is running."
+    )
+  }
 }
 
 export async function loginAsGuest(): Promise<AuthUser | null> {
