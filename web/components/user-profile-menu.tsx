@@ -206,6 +206,15 @@ export function UserProfileMenu({
           </div>
 
           <div className="mt-1.5 space-y-1">
+            <Link
+              href="/profile"
+              onClick={() => setOpen(false)}
+              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-semibold text-text-primary transition-colors hover:bg-indigo-500/12 hover:text-indigo-500 dark:hover:text-indigo-300"
+            >
+              <User className="size-3.5 text-indigo-500 dark:text-indigo-400" />
+              <span>Profile</span>
+            </Link>
+
             {(isTutor || isAdmin) && (
               <Link
                 href="/admin"
