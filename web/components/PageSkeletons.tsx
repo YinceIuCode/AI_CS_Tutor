@@ -2,10 +2,25 @@
 
 import * as React from "react"
 
+function CenterSpinnerOverlay({ label }: { label: string }) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center"
+    >
+      <div className="flex flex-col items-center gap-3 rounded-2xl border border-white/10 bg-[#0d1117]/85 px-6 py-5 shadow-2xl backdrop-blur-md">
+        <div className="size-8 rounded-full border-2 border-indigo-400/30 border-t-indigo-400 animate-spin" />
+        <span className="text-sm font-medium text-slate-200">{label}</span>
+      </div>
+    </div>
+  )
+}
+
 export function RoadmapPageSkeleton() {
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-surface-secondary p-2.5 text-text-primary">
-      <div className="grid h-full min-h-0 w-full flex-1 grid-cols-1 gap-2.5 lg:grid-cols-12 overflow-hidden">
+    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-surface-secondary p-2.5 text-text-primary">
+      <div className="grid h-full min-h-0 w-full flex-1 grid-cols-1 gap-2.5 lg:grid-cols-12 overflow-hidden opacity-40 blur-[1px]">
         <section className="flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface shadow-sm lg:col-span-8 xl:col-span-9">
           <div className="grid h-13 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 border-b border-border-subtle bg-surface px-4 animate-pulse">
             <div className="flex items-center gap-2.5">
@@ -165,13 +180,15 @@ export function RoadmapPageSkeleton() {
           </div>
         </aside>
       </div>
+      <CenterSpinnerOverlay label="Loading roadmap..." />
     </div>
   )
 }
 
 export function WorkspacePageSkeleton() {
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#EEF1F6] dark:bg-[#0b0d14] text-[#111827] dark:text-slate-300">
+    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#EEF1F6] dark:bg-[#0b0d14] text-[#111827] dark:text-slate-300">
+      <div className="flex h-full w-full flex-col overflow-hidden opacity-40 blur-[1px]">
       <header className="flex h-14 w-full shrink-0 items-center justify-between gap-4 border-b border-[#D1D8E3] dark:border-slate-800/80 bg-[#F8FAFC]/95 dark:bg-[#0b0d14]/90 px-4 sm:px-6 animate-pulse">
         <div className="flex items-center gap-3">
           <div className="h-8 w-24 rounded-lg bg-slate-200 dark:bg-slate-800" />
@@ -237,6 +254,8 @@ export function WorkspacePageSkeleton() {
           </div>
         </div>
       </div>
+      </div>
+      <CenterSpinnerOverlay label="Loading lesson..." />
     </div>
   )
 }
