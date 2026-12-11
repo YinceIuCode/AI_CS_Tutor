@@ -202,20 +202,33 @@ export function RoadmapLoadingState({
   const [showFilesList, setShowFilesList] = React.useState(false)
   const [displayProgress, setDisplayProgress] = React.useState(4)
 
-  const displayProgressRef = React.useRef(4)
-  const targetProgressRef = React.useRef(4)
+  const displayProgressRef = React.useRef(2)
+  const targetProgressRef = React.useRef(2)
   const stepStartedAtRef = React.useRef<number>(Date.now())
-  const lastProcessedRef = React.useRef<number>(processedCount)
   const onFinishCompleteRef = React.useRef(onFinishComplete)
   onFinishCompleteRef.current = onFinishComplete
   const hasFiredCompleteRef = React.useRef(false)
 
-  if (lastProcessedRef.current !== processedCount) {
-    lastProcessedRef.current = processedCount
+  const allStagesDone = isDone || isCompleting
+
+  const safeTotalFiles = Math.max(1, totalCount, files.length)
+  const doneFilesCount = React.useMemo(() => {
+    if (allStagesDone) return safeTotalFiles
+    if (mode !== "upload") return processedCount
+    if (files.length > 0) {
+      return Math.min(
+        safeTotalFiles,
+        files.filter((f) => f.status === "indexed" || f.status === "cached").length
+      )
+    }
+    return 0
+  }, [allStagesDone, files, mode, processedCount, safeTotalFiles])
+
+  const lastDoneCountRef = React.useRef<number>(doneFilesCount)
+  if (lastDoneCountRef.current !== doneFilesCount) {
+    lastDoneCountRef.current = doneFilesCount
     stepStartedAtRef.current = Date.now()
   }
-
-  const allStagesDone = isDone || isCompleting
 
   React.useEffect(() => {
     if (!isCompleting && !isDone) {
@@ -254,16 +267,12 @@ export function RoadmapLoadingState({
   const targetProgress = React.useMemo(() => {
     if (allStagesDone) return 100
     if (mode === "upload") {
-      const safeTotal = Math.max(1, totalCount || files.length)
-      const basePct = (Math.min(processedCount, safeTotal) / safeTotal) * 100
+      if (doneFilesCount >= safeTotalFiles) return 100
+      const basePercent = (doneFilesCount / safeTotalFiles) * 100
+      const fileCapPercent = Math.min(96, ((doneFilesCount + 0.8) / safeTotalFiles) * 100)
       const stepElapsed = Math.max(0, (Date.now() - stepStartedAtRef.current) / 1000)
-      const inFileMax = (100 / safeTotal) * 0.85
-      const inFileTrickle = inFileMax * (1 - Math.exp(-stepElapsed / 5.5))
-      const computed = Math.min(96, Math.max(4, basePct + inFileTrickle))
-      if (typeof externalProgress === "number" && Number.isFinite(externalProgress)) {
-        return Math.min(96, Math.max(computed, externalProgress))
-      }
-      return computed
+      const inFileCreep = (fileCapPercent - basePercent) * (1 - Math.exp(-stepElapsed / 7.0))
+      return Math.min(fileCapPercent, Math.max(2, basePercent + inFileCreep))
     }
     const asymptotic = 92 * (1 - Math.exp(-elapsedSec / 13.5))
     if (
@@ -274,9 +283,20 @@ export function RoadmapLoadingState({
       return Math.min(95, Math.max(4, Math.max(asymptotic, externalProgress)))
     }
     return Math.min(92, Math.max(4, asymptotic))
-  }, [allStagesDone, elapsedSec, externalProgress, files.length, mode, processedCount, totalCount])
+  }, [allStagesDone, doneFilesCount, elapsedSec, externalProgress, mode, safeTotalFiles])
 
-  targetProgressRef.current = Math.max(targetProgressRef.current, targetProgress)
+  if (mode === "upload" && !allStagesDone) {
+    const strictUploadCap =
+      doneFilesCount >= safeTotalFiles
+        ? 100
+        : Math.min(96, ((doneFilesCount + 0.8) / safeTotalFiles) * 100)
+    targetProgressRef.current = Math.min(
+      strictUploadCap,
+      Math.max(targetProgressRef.current, targetProgress)
+    )
+  } else {
+    targetProgressRef.current = Math.max(targetProgressRef.current, targetProgress)
+  }
 
   React.useEffect(() => {
     if (!isCompleting) return
@@ -284,8 +304,6 @@ export function RoadmapLoadingState({
     let rafId = 0
     let dwellTimer: number | null = null
     const startPct = Math.min(99.5, displayProgressRef.current)
-    const rampStart = performance.now()
-    const rampDurationMs = 300
 
     const fireCompleteOnce = () => {
       if (hasFiredCompleteRef.current) return
@@ -293,6 +311,41 @@ export function RoadmapLoadingState({
       onFinishCompleteRef.current?.()
     }
 
+    if (mode === "upload") {
+      const completeSpeedPerSec = 55
+      const expectedMs = Math.ceil(((100 - startPct) / completeSpeedPerSec) * 1000)
+      const failsafeTimer = window.setTimeout(fireCompleteOnce, Math.max(700, expectedMs + 450))
+      let lastTime = performance.now()
+
+      const stepUploadComplete = (now: number) => {
+        const dt = Math.min(0.08, Math.max(0.001, (now - lastTime) / 1000))
+        lastTime = now
+        const next = Math.min(100, displayProgressRef.current + completeSpeedPerSec * dt)
+
+        if (next >= 99.5 || Math.abs(100 - next) < 0.5) {
+          displayProgressRef.current = 100
+          setDisplayProgress(100)
+          dwellTimer = window.setTimeout(fireCompleteOnce, 200)
+          return
+        }
+
+        displayProgressRef.current = next
+        setDisplayProgress(next)
+        rafId = window.requestAnimationFrame(stepUploadComplete)
+      }
+
+      rafId = window.requestAnimationFrame(stepUploadComplete)
+      return () => {
+        window.cancelAnimationFrame(rafId)
+        window.clearTimeout(failsafeTimer)
+        if (dwellTimer !== null) {
+          window.clearTimeout(dwellTimer)
+        }
+      }
+    }
+
+    const rampStart = performance.now()
+    const rampDurationMs = 300
     const failsafeTimer = window.setTimeout(fireCompleteOnce, 700)
 
     const stepRamp = (now: number) => {
@@ -320,7 +373,7 @@ export function RoadmapLoadingState({
         window.clearTimeout(dwellTimer)
       }
     }
-  }, [isCompleting])
+  }, [isCompleting, mode])
 
   React.useEffect(() => {
     if (isCompleting) return
@@ -332,6 +385,7 @@ export function RoadmapLoadingState({
 
     let rafId = 0
     let lastTime = performance.now()
+    const maxUploadSpeedPerSec = 22
 
     const tick = (now: number) => {
       const dt = Math.min(0.08, Math.max(0.001, (now - lastTime) / 1000))
@@ -340,7 +394,10 @@ export function RoadmapLoadingState({
       const cur = displayProgressRef.current
       if (target > cur + 0.05) {
         const diff = target - cur
-        const step = Math.min(diff, Math.max(diff * Math.min(1, dt * 6.5), dt * 6))
+        const step =
+          mode === "upload"
+            ? Math.min(diff, maxUploadSpeedPerSec * dt, Math.max(diff * Math.min(1, dt * 4.5), dt * 4))
+            : Math.min(diff, Math.max(diff * Math.min(1, dt * 6.5), dt * 6))
         const next = Math.min(target, cur + step)
         displayProgressRef.current = next
         setDisplayProgress(next)
@@ -352,7 +409,7 @@ export function RoadmapLoadingState({
     return () => {
       window.cancelAnimationFrame(rafId)
     }
-  }, [isCompleting, isDone])
+  }, [isCompleting, isDone, mode])
 
   const progressPct = Math.min(100, Math.max(0, Math.round(displayProgress)))
 
@@ -369,8 +426,8 @@ export function RoadmapLoadingState({
       ? "Roadmap Ready"
       : "Generating Learning Roadmap")
 
-  const displayTotalFiles = totalCount || files.length
-  const displayProcessedFiles = Math.min(displayTotalFiles, processedCount)
+  const displayTotalFiles = safeTotalFiles
+  const displayProcessedFiles = Math.min(displayTotalFiles, doneFilesCount)
 
   return (
     <div className="absolute inset-0 z-30 flex items-center justify-center overflow-hidden bg-[#EEF1F6]/85 dark:bg-[#0E1320]/90 backdrop-blur-[2px]">
