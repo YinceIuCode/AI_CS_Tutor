@@ -54,12 +54,43 @@ export interface ProblemDescriptionPanelProps {
 }
 
 /**
+ * Safely convert leaked HTML formatting tags (<br>, <b>, <strong>, <i>, <em>, <p>)
+ * into pure Markdown without touching C++ headers such as <iostream>, <iomanip>, <vector>.
+ */
+export function normalizeProblemMarkdown(raw: string): string {
+  if (!raw || typeof raw !== "string") return ""
+  return raw
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\s*(?:b|strong)\b[^>]*>([\s\S]*?)<\s*\/\s*(?:b|strong)\s*>/gi, "**$1**")
+    .replace(/<\s*(?:i|em)\b[^>]*>([\s\S]*?)<\s*\/\s*(?:i|em)\s*>/gi, "*$1*")
+    .replace(/<\s*p\b[^>]*>([\s\S]*?)<\s*\/\s*p\s*>/gi, "$1\n\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+}
+
+/**
  * Format inline backtick code snippets (e.g. `node->left`, `nullptr`, `O(1)`)
  * into styled semantic tokens without bringing in heavy markdown parsers.
  */
 function renderFormattedInlineText(text: string) {
   if (!text || typeof text !== "string") return null
-  return <TheoryInlineText text={text} />
+  const normalized = normalizeProblemMarkdown(text)
+  const lines = normalized.split("\n")
+  if (lines.length === 1) {
+    return <TheoryInlineText text={lines[0]} />
+  }
+  return (
+    <>
+      {lines.map((line, idx) => (
+        <React.Fragment key={idx}>
+          <TheoryInlineText text={line} />
+          {idx < lines.length - 1 && <br />}
+        </React.Fragment>
+      ))}
+    </>
+  )
 }
 
 /**
@@ -199,22 +230,24 @@ export function ProblemDescriptionPanel({
 
         {/* Description Body */}
         <div className="space-y-2.5">
-          {(typeof problem.description === "string"
-            ? problem.description
-            : typeof (problem.description as any)?.paragraph1 === "string"
-            ? [
-                (problem.description as any).paragraph1,
-                (problem.description as any).paragraph2,
-              ]
-                .filter(Boolean)
-                .join("\n\n")
-            : typeof (problem.description as any)?.description === "string"
-            ? (problem.description as any).description
-            : typeof (problem.description as any)?.summaryLead === "string"
-            ? (problem.description as any).summaryLead
-            : String(problem.description || "No description provided.")
+          {normalizeProblemMarkdown(
+            typeof problem.description === "string"
+              ? problem.description
+              : typeof (problem.description as any)?.paragraph1 === "string"
+              ? [
+                  (problem.description as any).paragraph1,
+                  (problem.description as any).paragraph2,
+                ]
+                  .filter(Boolean)
+                  .join("\n\n")
+              : typeof (problem.description as any)?.description === "string"
+              ? (problem.description as any).description
+              : typeof (problem.description as any)?.summaryLead === "string"
+              ? (problem.description as any).summaryLead
+              : String(problem.description || "No description provided.")
           )
-            .split("\n\n")
+            .split(/\n{2,}/)
+            .filter((para) => para.trim().length > 0)
             .map((para: string, i: number) => (
               <p key={i} className="text-[#4B5563] dark:text-text-secondary leading-relaxed">
                 {renderFormattedInlineText(para)}

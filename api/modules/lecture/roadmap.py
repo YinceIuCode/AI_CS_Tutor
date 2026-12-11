@@ -29,6 +29,10 @@ from modules.lecture.roadmap_generator import (
 )
 from services.database import DatabaseError, DatabaseService
 from services.gamification import evaluate_task_completion_rewards
+from services.gamification.achievements_catalog import (
+    extract_node_difficulty,
+    xp_for_node,
+)
 from services.rag.roadmap_pipeline import (
     evaluate_roadmap_completion,
     is_node_prefetching,
@@ -515,6 +519,12 @@ def get_roadmap_node_detail(
         if scheduled:
             is_generating = True
 
+    node_difficulty = extract_node_difficulty(node)
+    node_xp_reward = xp_for_node(
+        node_difficulty,
+        has_coding=has_coding,
+        task_types=expected_task_types or None,
+    )
     return success_response(
         {
             "id": node["id"],
@@ -524,6 +534,9 @@ def get_roadmap_node_detail(
             "description": node.get("description") or "",
             "complexity": complexity,
             "target_complexity": complexity,
+            "difficulty": node_difficulty.capitalize(),
+            "xpReward": node_xp_reward,
+            "xp_reward": node_xp_reward,
             "prerequisites": node.get("prerequisites") if isinstance(node.get("prerequisites"), list) else [],
             "groundingStatus": node.get("grounding_status") or "ungrounded",
             "hasCoding": has_coding,

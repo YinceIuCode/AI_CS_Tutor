@@ -58,6 +58,7 @@ import {
   setCachedRoadmap,
 } from "@/lib/roadmapCache"
 import { buildWorkspaceUrl } from "@/lib/workspaceUrl"
+import { getNodeXpReward } from "@/services/gamificationService"
 import {
   applyUserProgressToNodes,
   buildRoadmapPayload,
@@ -3246,20 +3247,7 @@ function RoadmapContent() {
                                     title="Complete all tasks in this node to earn XP toward your next Level Up (+3 Hint Tokens)"
                                     className="inline-flex items-center gap-0.5 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[9.5px] font-bold text-indigo-600 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
                                   >
-                                    +
-                                    {(() => {
-                                      const taskList = Array.isArray(node.tasks) ? node.tasks : []
-                                      if (taskList.length > 0) {
-                                        return taskList.reduce((acc: number, t: any) => {
-                                          const tt = String(t?.type || t?.task_type || "").toLowerCase()
-                                          if (tt === "coding") return acc + 100
-                                          if (tt === "quiz") return acc + 50
-                                          return acc + 25
-                                        }, 0)
-                                      }
-                                      return node.totalTasks === 2 ? 75 : 175
-                                    })()}{" "}
-                                    XP
+                                    +{getNodeXpReward(node)} XP
                                   </span>
                                 )}
                             </div>

@@ -100,7 +100,7 @@ export const DEFAULT_GAMIFICATION_SUMMARY: GamificationSummary = {
   nextLevelXp: 300,
   hintTokens: 0,
   unlockedCount: 0,
-  totalCount: 6,
+  totalCount: 12,
   achievements: [],
 }
 
@@ -122,6 +122,71 @@ export function dispatchGamificationRewards(
       detail: payload,
     })
   )
+}
+
+export type NodeDifficultyTier = "beginner" | "intermediate" | "advanced"
+
+export const DIFFICULTY_XP_TABLE: Record<
+  NodeDifficultyTier,
+  { theory: number; quiz: number; coding: number; total: number }
+> = {
+  beginner: { theory: 25, quiz: 50, coding: 100, total: 175 },
+  intermediate: { theory: 35, quiz: 75, coding: 140, total: 250 },
+  advanced: { theory: 50, quiz: 100, coding: 200, total: 350 },
+}
+
+export function normalizeDifficultyTier(raw: unknown): NodeDifficultyTier {
+  const s = String(raw ?? "").trim().toLowerCase()
+  if (s === "beginner" || s === "intermediate" || s === "advanced") return s
+  if (s.includes("adv") || s.includes("hard") || s.includes("capstone")) return "advanced"
+  if (s.includes("inter") || s.includes("med")) return "intermediate"
+  return "beginner"
+}
+
+export function getNodeDifficultyTier(node: any): NodeDifficultyTier {
+  if (!node || typeof node !== "object") return "beginner"
+  const raw =
+    node.difficulty ??
+    node.level ??
+    node.socraticProfile?.difficulty ??
+    node.socratic_profile?.difficulty ??
+    (node.isCapstone || node.node_type === "capstone" ? "advanced" : undefined)
+  return normalizeDifficultyTier(raw)
+}
+
+export function getNodeXpBreakdown(node: any): {
+  tier: NodeDifficultyTier
+  theory: number
+  quiz: number
+  coding: number
+  total: number
+} {
+  const tier = getNodeDifficultyTier(node)
+  const table = DIFFICULTY_XP_TABLE[tier]
+  const explicitXp = Number(node?.xpReward ?? node?.xp_reward ?? 0)
+  if (Number.isFinite(explicitXp) && explicitXp > 0) {
+    return { tier, theory: table.theory, quiz: table.quiz, coding: table.coding, total: explicitXp }
+  }
+  const taskList = Array.isArray(node?.tasks) ? node.tasks : []
+  if (taskList.length > 0) {
+    const sum = taskList.reduce((acc: number, t: any) => {
+      const tt = String(t?.type || t?.task_type || "").toLowerCase()
+      if (tt === "coding") return acc + table.coding
+      if (tt === "quiz") return acc + table.quiz
+      return acc + table.theory
+    }, 0)
+    return { tier, theory: table.theory, quiz: table.quiz, coding: table.coding, total: sum }
+  }
+  const hasCoding =
+    node?.hasCoding === false || node?.has_coding === false || node?.totalTasks === 2
+      ? false
+      : true
+  const total = hasCoding ? table.total : table.theory + table.quiz
+  return { tier, theory: table.theory, quiz: table.quiz, coding: table.coding, total }
+}
+
+export function getNodeXpReward(node: any): number {
+  return getNodeXpBreakdown(node).total
 }
 
 export async function fetchAchievementsSummary(): Promise<GamificationSummary> {

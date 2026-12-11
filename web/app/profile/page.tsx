@@ -582,8 +582,10 @@ export default function ProfilePage() {
               No achievements available yet. Start completing lessons to unlock badges!
             </p>
           ) : (
-            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
-              {summary.achievements.map((item) => (
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              {[...summary.achievements]
+                .sort((a, b) => Number(b.unlocked) - Number(a.unlocked))
+                .map((item) => (
                 <div
                   key={item.id}
                   className={cn(

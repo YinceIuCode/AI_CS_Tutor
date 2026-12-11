@@ -11,6 +11,10 @@ from pydantic import BaseModel, Field
 from modules.authenticate.dependencies import get_current_user
 from modules.common.response import error_response, success_response
 from services.database import DatabaseError, DatabaseService, DatabaseUnavailableError
+from services.gamification.achievements_catalog import (
+    extract_node_difficulty,
+    xp_for_node,
+)
 from services.rag.ingestion import (
     cache_document_bytes,
     cache_document_text,
@@ -732,6 +736,12 @@ def _format_roadmap_node(
     has_coding, expected_task_types = resolve_node_expected_task_types(
         node, existing_tasks=raw_tasks
     )
+    node_difficulty = extract_node_difficulty(node)
+    node_xp_reward = xp_for_node(
+        node_difficulty,
+        has_coding=has_coding,
+        task_types=expected_task_types or None,
+    )
     return {
         "id": node.get("id"),
         "groupId": node.get("group_id"),
@@ -739,6 +749,9 @@ def _format_roadmap_node(
         "label": node.get("label") or "",
         "description": node.get("description") or "",
         "complexity": node.get("target_complexity") or "O(N)",
+        "difficulty": node_difficulty.capitalize(),
+        "xpReward": node_xp_reward,
+        "xp_reward": node_xp_reward,
         "prerequisites": prerequisites,
         "totalTasks": total_tasks,
         "completedTasks": completed_count,

@@ -163,6 +163,33 @@ def compute_bfs_prefetch_order(
     return bfs_order
 
 
+def normalize_problem_markdown(text: str) -> str:
+    if not text:
+        return ""
+    cleaned = text.replace("\r\n", "\n").replace("\r", "\n")
+    cleaned = re.sub(r"<br\s*/?>", "\n", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(
+        r"<\s*(?:b|strong)\b[^>]*>([\s\S]*?)<\s*/\s*(?:b|strong)\s*>",
+        r"**\1**",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"<\s*(?:i|em)\b[^>]*>([\s\S]*?)<\s*/\s*(?:i|em)\s*>",
+        r"*\1*",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"<\s*p\b[^>]*>([\s\S]*?)<\s*/\s*p\s*>",
+        r"\1\n\n",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
+
+
 def _prefetch_worker_loop() -> None:
     global _ACTIVE_PREFETCH_NODE
     while True:
@@ -2969,6 +2996,7 @@ def _generate_node_tasks_locked(
                 "- Put only stdin/stdout I/O and the function/class usage inside main().\n"
                 "- ABSOLUTELY NO solution logic inside starterCode (NO business-logic if/else, NO solution loops, NO recursive solution calls, NO std::transform).\n"
                 "- Put the full working solution ONLY in the separate 'referenceSolution' key, NEVER in 'starterCode'.\n"
+                "- FORMATTING FOR 'problemStatement': Output pure Markdown ONLY (use '\\n\\n' for paragraphs, '**bold**' for emphasis, and wrap C++ header names in backticks such as `<iostream>`, `<iomanip>`, `<vector>`). NEVER output raw HTML tags like <br>, <b>, <strong>, <i>, or <p>.\n"
                 "Return ONLY valid JSON with keys: 'title', 'language' ('C++'), 'problemStatement', "
                 "'constraints' (object with keys 'allowed_headers': [str], 'forbidden_headers': [str], 'forbidden_keywords': [str], 'rule_summary': str), "
                 "'starterCode' (str), 'referenceSolution' (str), "
@@ -3042,8 +3070,8 @@ def _generate_node_tasks_locked(
 
             coding_content = {
                 "language": str(coding_raw.get("language") or "C++"),
-                "problemStatement": str(
-                    coding_raw.get("problemStatement") or f"Implement {label}."
+                "problemStatement": normalize_problem_markdown(
+                    str(coding_raw.get("problemStatement") or f"Implement {label}.")
                 ),
                 "constraints": normalized_constraints,
                 "starterCode": starter_code,
