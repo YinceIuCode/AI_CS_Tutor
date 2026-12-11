@@ -99,11 +99,22 @@ export function CourseGroupSwitcher({
             setIsCreatingInline(false)
           }}
           aria-expanded={isDropdownOpen}
-          className="inline-flex max-w-[165px] sm:max-w-[220px] md:max-w-[250px] cursor-pointer items-center gap-1.5 rounded-l-[11px] px-2.5 sm:px-3 text-xs font-bold text-[#111827] dark:text-[#c0caf5] hover:bg-[#EEF2FF]/70 dark:hover:bg-[#1f2437] transition-colors"
+          title={`${groups.length} of ${MAX_COURSE_GROUPS} course groups`}
+          className="inline-flex max-w-[195px] sm:max-w-[250px] md:max-w-[280px] cursor-pointer items-center gap-1.5 rounded-l-[11px] px-2.5 sm:px-3 text-xs font-bold text-[#111827] dark:text-[#c0caf5] hover:bg-[#EEF2FF]/70 dark:hover:bg-[#1f2437] transition-colors"
         >
           <FolderKanban className="size-3.5 shrink-0 text-[#4F46E5] dark:text-[#7aa2f7]" />
           <span className="truncate">
             {activeGroup ? activeGroup.name : "No Course"}
+          </span>
+          <span
+            title={`${groups.length} of ${MAX_COURSE_GROUPS} course groups`}
+            className={`shrink-0 text-[11px] font-medium rounded-full px-1.5 py-0.5 leading-none tabular-nums border ${
+              isAtLimit
+                ? "text-amber-700 border-amber-400/50 bg-amber-50 dark:text-amber-300 dark:border-amber-400/30 dark:bg-amber-500/10"
+                : "text-slate-600 bg-slate-200/70 border-slate-300/80 dark:text-slate-400 dark:bg-white/5 dark:border-white/10"
+            }`}
+          >
+            {groups.length}/{MAX_COURSE_GROUPS}
           </span>
           <ChevronDown
             className={`size-3.5 shrink-0 text-[#4B5563] dark:text-[#787c99] transition-transform duration-150 ${
