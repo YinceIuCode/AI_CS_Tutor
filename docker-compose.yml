@@ -1,11 +1,11 @@
 services:
-  cpp_tracer_image:
+  cpp-tracer-builder:
     build:
       context: ./api/sandbox/cpp_tracer
       dockerfile: Dockerfile
-    image: offbyone-cpp-tracer
-    profiles:
-      - sandbox-build
+    image: offbyone-cpp-tracer:latest
+    entrypoint: []
+    command: ["echo", "offbyone-cpp-tracer:latest built"]
     restart: "no"
 
   api:
@@ -13,6 +13,9 @@ services:
       context: ./api
       dockerfile: Dockerfile
     image: offbyone-api
+    depends_on:
+      cpp-tracer-builder:
+        condition: service_completed_successfully
     env_file:
       - ./api/.env
     environment:
