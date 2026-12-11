@@ -128,6 +128,7 @@ export function UserProfileMenu({
       <div ref={menuRef} className="relative">
       <button
         type="button"
+        data-tour="user-menu-btn"
         onClick={() => setOpen((prev) => !prev)}
         title={`${displayName} (${statusBadge})`}
         aria-label={`Account menu for ${displayName}`}

@@ -18,11 +18,13 @@ import {
   X,
 } from "lucide-react"
 import { ActionButton } from "@/components/ui/action-button"
+import { markRoadmapTourCompleteForWorkspace } from "@/components/OnboardingTour"
+import { useAuth } from "@/hooks"
 import { isCapstoneRoadmapNode } from "@/lib/graphLayout"
 import { buildWorkspaceUrl } from "@/lib/workspaceUrl"
 import { getNodeXpBreakdown } from "@/services/gamificationService"
 import type { NodeTaskStreamStage } from "@/services"
-import { formatNodeDifficultyBadge } from "./ragTypes"
+import { formatNormalizedDifficulty, getNormalizedDifficulty } from "./ragTypes"
 
 export interface InspectorPrerequisite {
   id: string
@@ -84,6 +86,7 @@ export function NodeInspectorPanel({
   onLinkExistingFile,
 }: NodeInspectorPanelProps) {
   const router = useRouter()
+  const { currentUser } = useAuth()
   const [showLinkList, setShowLinkList] = React.useState(false)
   const [openingTaskId, setOpeningTaskId] = React.useState<string | null>(null)
 
@@ -188,7 +191,7 @@ export function NodeInspectorPanel({
                 </span>
                 {(node.target_complexity || node.complexity) && (
                   <span className="rounded-md border border-[#C5DCEF] bg-[#FFFFFF] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#1D6FA5] dark:border-[#292e42] dark:bg-[#16161e] dark:text-[#7dcfff]">
-                    {formatNodeDifficultyBadge(node.target_complexity || node.complexity)}
+                    {formatNormalizedDifficulty(getNormalizedDifficulty(node))}
                   </span>
                 )}
               </div>
@@ -531,6 +534,7 @@ export function NodeInspectorPanel({
                       type="button"
                       disabled={Boolean(openingTaskId || isEntering)}
                       onClick={() => {
+                        markRoadmapTourCompleteForWorkspace(currentUser?.id)
                         setOpeningTaskId(task.id)
                         router.push(taskHref)
                       }}
@@ -557,24 +561,27 @@ export function NodeInspectorPanel({
             <span>Complete Prerequisites First</span>
           </button>
         ) : (
-          <ActionButton
-            isLoading={isGenerating || isEntering}
-            loadingText={isGenerating ? "Generating Lesson..." : "Opening..."}
-            icon={needsLazyGen ? <Sparkles className="size-3.5" /> : undefined}
-            trailingIcon={
-              needsLazyGen ? (
-                <ArrowRight className="size-3.5 stroke-[2.2]" />
-              ) : (
-                <ArrowRight className="size-4 stroke-[2.2]" />
-              )
-            }
-            onClick={() =>
-              onEnterWorkspace(node, isUngrounded ? "?unverified=1" : "")
-            }
-            className="flex h-9 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] px-3 text-xs font-bold text-white shadow-sm transition-all dark:bg-[#7aa2f7] dark:hover:bg-[#89b4fa] dark:text-[#16161e]"
-          >
-            <span>{needsLazyGen ? "Generate & Start Lesson" : "Enter Workspace"}</span>
-          </ActionButton>
+          <div data-tour="go-to-node-btn">
+            <ActionButton
+              isLoading={isGenerating || isEntering}
+              loadingText={isGenerating ? "Generating Lesson..." : "Opening..."}
+              icon={needsLazyGen ? <Sparkles className="size-3.5" /> : undefined}
+              trailingIcon={
+                needsLazyGen ? (
+                  <ArrowRight className="size-3.5 stroke-[2.2]" />
+                ) : (
+                  <ArrowRight className="size-4 stroke-[2.2]" />
+                )
+              }
+              onClick={() => {
+                markRoadmapTourCompleteForWorkspace(currentUser?.id)
+                onEnterWorkspace(node, isUngrounded ? "?unverified=1" : "")
+              }}
+              className="flex h-9 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] px-3 text-xs font-bold text-white shadow-sm transition-all dark:bg-[#7aa2f7] dark:hover:bg-[#89b4fa] dark:text-[#16161e]"
+            >
+              <span>{needsLazyGen ? "Generate & Start Lesson" : "Enter Workspace"}</span>
+            </ActionButton>
+          </div>
         )}
       </div>
     </div>

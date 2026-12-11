@@ -12,6 +12,7 @@ import {
   CloudUpload,
   Database,
   FileText,
+  HelpCircle,
   Loader2,
   Lock,
   Plus,
@@ -34,11 +35,12 @@ import {
   computeOverallIngestionPercent,
   estimatePdfMetrics,
   estimateRoadmapEta,
+  formatNormalizedDifficulty,
   formatPdfBytes,
   getIngestionEtaSummary,
+  getNormalizedDifficulty,
   inferRoleFromFileName,
   matchLectureFileToNode,
-  resolveNodeDifficulty,
   type CourseGroup,
   type DifficultyFilter,
   type NodeGroundingStatus,
@@ -48,6 +50,11 @@ import {
 import { UserProfileMenu } from "@/components/user-profile-menu"
 import { BrandLogo } from "@/components/brand-logo"
 import { ThemeToggleButton } from "@/components/theme-toggle-button"
+import {
+  RoadmapOnboardingTour,
+  markRoadmapTourCompleteForWorkspace,
+  resetOnboardingTour,
+} from "@/components/OnboardingTour"
 import { ActionButton } from "@/components/ui/action-button"
 import { useAuth, useUserProgress, useSmoothProgress } from "@/hooks"
 import {
@@ -851,8 +858,8 @@ function RoadmapContent() {
       advanced: 0,
     }
     for (const n of groundedNodes) {
-      const level = resolveNodeDifficulty(n)
-      if (level) counts[level] += 1
+      const level = getNormalizedDifficulty(n)
+      counts[level] += 1
     }
     return counts
   }, [groundedNodes])
@@ -2286,7 +2293,7 @@ function RoadmapContent() {
         className="hidden"
       />
       <main className="relative z-10 grid h-full min-h-0 w-full flex-1 grid-cols-1 gap-2.5 lg:grid-cols-12 overflow-hidden">
-        <section className="flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface shadow-sm lg:col-span-8 xl:col-span-9">
+        <section className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface shadow-sm lg:col-span-8 xl:col-span-9">
           <div className="grid h-13 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-3 border-b border-border-subtle bg-surface px-3 sm:px-4">
             <div className="flex min-w-0 items-center gap-2.5 justify-self-start">
               <Link
@@ -2329,6 +2336,15 @@ function RoadmapContent() {
                   <span className="hidden md:inline">Admin</span>
                 </Link>
               )}
+              <button
+                type="button"
+                onClick={() => resetOnboardingTour(currentUser?.id)}
+                title="Replay Quick Guide"
+                aria-label="Replay Quick Guide"
+                className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[#D1D8E3] bg-[#FFFFFF] text-[#4B5563] hover:border-[#4F46E5]/50 hover:text-[#4F46E5] dark:border-[#292e42] dark:bg-[#1a1b26] dark:text-[#787c99] dark:hover:border-indigo-400/50 dark:hover:text-indigo-300 transition-colors"
+              >
+                <HelpCircle className="size-4" />
+              </button>
               <ThemeToggleButton />
               <UserProfileMenu compact />
             </div>
@@ -2368,8 +2384,7 @@ function RoadmapContent() {
                           : "text-text-secondary hover:text-text-primary"
                       }`}
                     >
-                      {item.label}
-                      {count > 0 ? ` (${count})` : ""}
+                      {item.label} ({count})
                     </button>
                   )
                 })}
@@ -2552,6 +2567,7 @@ function RoadmapContent() {
 
                       <button
                         type="button"
+                        data-tour="pdf-upload"
                         onClick={(e) => {
                           e.stopPropagation()
                           stageFileInputRef.current?.click()
@@ -2839,6 +2855,7 @@ function RoadmapContent() {
 
                         <button
                           type="button"
+                          data-tour="generate-btn"
                           disabled={isAnyFileChunking || !hasReadyFiles || isGenerating}
                           onClick={handleGenerateFromActiveGroup}
                           title={
@@ -3033,6 +3050,19 @@ function RoadmapContent() {
               </ActionButton>
             )}
           </div>
+
+          <RoadmapOnboardingTour
+            groupsCount={courseGroups.length}
+            hasActiveGroup={Boolean(activeGroup)}
+            activeGroupFilesCount={activeGroup?.files.length || 0}
+            isUploadingOrChunking={Boolean(isUploadingBatch || isAnyFileChunking)}
+            uploadError={uploadError}
+            hasReadyFiles={hasReadyFiles}
+            isGenerating={isGenerating}
+            isGeneratedReady={isGeneratedReady}
+            selectedNodeId={selectedNodeId}
+            nodesCount={groundedNodes.length}
+          />
         </section>
 
         <aside className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-[#C5DCEF] bg-[#F8FBFE] dark:border-[#292e42] dark:bg-[#1a1b26] lg:col-span-4 xl:col-span-3 shadow-sm dark:shadow-xl transition-colors">
@@ -3073,6 +3103,7 @@ function RoadmapContent() {
 
               <button
                 type="button"
+                data-tour="sources-btn"
                 onClick={() => setIsRagSourcesModalOpen(true)}
                 className="relative inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[#C5DCEF] bg-[#FFFFFF] px-2.5 font-mono text-[11px] font-semibold text-[#1D6FA5] hover:border-[#1D6FA5] hover:bg-[#E3F0FA] dark:border-[#292e42] dark:bg-[#1a1b26] dark:text-[#c0caf5] dark:hover:border-[#7aa2f7]/60 dark:hover:bg-[#24283b] transition-colors"
                 title="Manage Knowledge Sources"
@@ -3229,15 +3260,8 @@ function RoadmapContent() {
                     const isCompleted = node.status === "completed"
                     const isCurrent = node.status === "current"
                     const isLocked = !isCompleted && !isCurrent
-                    const normalizedDiff = resolveNodeDifficulty(node)
-                    const diffLabel =
-                      normalizedDiff === "beginner"
-                        ? "Beginner"
-                        : normalizedDiff === "intermediate"
-                        ? "Intermediate"
-                        : normalizedDiff === "advanced"
-                        ? "Advanced"
-                        : null
+                    const normalizedDiff = getNormalizedDifficulty(node)
+                    const diffLabel = formatNormalizedDifficulty(normalizedDiff)
                     return (
                       <div
                         key={node.id}
@@ -3330,13 +3354,17 @@ function RoadmapContent() {
               </div>
             </div>
 
-          <div className="shrink-0 p-3.5 border-t border-[#D1D8E3] bg-[#F8FAFC] dark:border-[#292e42] dark:bg-[#16161e]/90">
+          <div
+            data-tour="go-to-node-btn"
+            className="shrink-0 p-3.5 border-t border-[#D1D8E3] bg-[#F8FAFC] dark:border-[#292e42] dark:bg-[#16161e]/90"
+          >
             {isGeneratedReady && targetResumeNode ? (
               <ActionButton
                 isLoading={isResumingWorkspace}
                 loadingText="Opening..."
                 trailingIcon={<ArrowRight className="size-4 stroke-[2.2] shrink-0" />}
                 onClick={() => {
+                  markRoadmapTourCompleteForWorkspace(currentUser?.id)
                   setIsResumingWorkspace(true)
                   router.push(getWorkspaceRouteForNode(targetResumeNode))
                 }}

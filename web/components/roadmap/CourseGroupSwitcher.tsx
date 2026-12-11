@@ -127,6 +127,7 @@ export function CourseGroupSwitcher({
 
         <button
           type="button"
+          data-tour="group-create"
           disabled={isAtLimit}
           onClick={handleQuickCreateClick}
           title={isAtLimit ? "Maximum 5 courses reached" : "Create a new course"}
@@ -262,7 +263,7 @@ export function CourseGroupSwitcher({
 
           <div className="mt-2 border-t border-slate-200/80 pt-2 dark:border-white/10">
             {isCreatingInline ? (
-              <div className="flex items-center gap-1.5">
+              <div data-tour="group-create-form" className="flex items-center gap-1.5">
                 <input
                   type="text"
                   autoFocus

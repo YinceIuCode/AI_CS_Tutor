@@ -4,7 +4,7 @@ import * as React from "react"
 import { Handle, Position } from "@xyflow/react"
 import { Check, FileText, Lock, Sparkles, Trophy } from "lucide-react"
 import { isCapstoneRoadmapNode } from "@/lib/graphLayout"
-import { formatNodeDifficultyBadge } from "./ragTypes"
+import { formatNormalizedDifficulty, getNormalizedDifficulty } from "./ragTypes"
 
 function CustomRoadmapNode({ data }) {
   const status = data?.status || "locked"
@@ -210,7 +210,10 @@ function CustomRoadmapNode({ data }) {
       )}
 
       {/* ==================== 1. MULTI-RING SKILL ORB (76x76px) ==================== */}
-      <div className="relative flex size-[76px] items-center justify-center">
+      <div
+        data-tour={data?.shortCode === "01" ? "first-node" : undefined}
+        className="relative flex size-[76px] items-center justify-center"
+      >
         {/* Left Target Port anchored cleanly outside the Left Rim of the Orb */}
         <Handle
           type="target"
@@ -335,8 +338,7 @@ function CustomRoadmapNode({ data }) {
 
         <div className="mt-1 flex w-full items-center justify-center gap-1.5 whitespace-nowrap font-mono text-[10.5px] tabular-nums">
           {(() => {
-            const rawBadge = data?.target_complexity || data?.complexity || "O(N)"
-            const displayBadge = formatNodeDifficultyBadge(rawBadge) || rawBadge
+            const displayBadge = formatNormalizedDifficulty(getNormalizedDifficulty(data))
             return (
               <span
                 className={`truncate max-w-[116px] ${complexityColor}`}

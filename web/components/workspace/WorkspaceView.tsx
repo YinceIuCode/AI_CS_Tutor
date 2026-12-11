@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { WorkspaceOnboardingTip } from "@/components/OnboardingTour"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
 import Editor, { loader, type OnMount, type BeforeMount } from "@monaco-editor/react"
 
@@ -2529,6 +2530,7 @@ function WorkspaceViewInner({
 
   return (
     <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#EEF1F6] dark:bg-[#0b0d14] font-sans text-[#111827] dark:text-slate-300 selection:bg-indigo-500/30 selection:text-white">
+      <WorkspaceOnboardingTip />
       {/* ==================== 1. UNIFIED STICKY TOPBAR (STICKY TOP-0 Z-40) ==================== */}
       <header className="flex h-14 w-full shrink-0 items-center justify-between gap-3 lg:gap-4 border-b border-[#D1D8E3] dark:border-slate-800/80 bg-[#F8FAFC]/95 dark:bg-[#0b0d14]/90 px-4 sm:px-6 z-40 backdrop-blur-md">
         {/* Left cluster */}

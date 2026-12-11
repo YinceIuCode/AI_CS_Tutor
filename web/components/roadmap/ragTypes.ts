@@ -68,14 +68,21 @@ export function formatNodeDifficultyBadge(raw: unknown): string {
   return String(raw || "").trim()
 }
 
-export function resolveNodeDifficulty(
-  node: any
-): Exclude<DifficultyFilter, "all"> | null {
-  if (!node || typeof node !== "object") return null
+export type NormalizedDifficulty = "beginner" | "intermediate" | "advanced"
+
+export function formatNormalizedDifficulty(level: NormalizedDifficulty): string {
+  if (level === "advanced") return "Advanced"
+  if (level === "intermediate") return "Intermediate"
+  return "Beginner"
+}
+
+export function getNormalizedDifficulty(node: any): NormalizedDifficulty {
+  if (!node || typeof node !== "object") return "beginner"
   const candidates = [
     node.difficulty,
     node.level,
     node.socratic_profile?.difficulty,
+    node.socraticProfile?.difficulty,
     node.target_complexity,
     node.complexity,
   ]
@@ -83,7 +90,11 @@ export function resolveNodeDifficulty(
     const normalized = normalizeNodeDifficulty(raw)
     if (normalized) return normalized
   }
-  return null
+  return "beginner"
+}
+
+export function resolveNodeDifficulty(node: any): NormalizedDifficulty {
+  return getNormalizedDifficulty(node)
 }
 
 export function formatPdfBytes(bytes: number): string {

@@ -153,15 +153,23 @@ def calculate_level_and_rank(total_xp: int) -> dict[str, Any]:
     }
 
 
-def normalize_difficulty(difficulty: str | None) -> str:
-    raw = str(difficulty or "").strip().lower()
+def _match_difficulty_token(raw_value: Any) -> str | None:
+    raw = str(raw_value or "").strip().lower()
+    if not raw:
+        return None
     if raw in DIFFICULTY_XP_REWARDS:
         return raw
-    if "adv" in raw or "hard" in raw or "capstone" in raw:
+    if "adv" in raw or "hard" in raw or "capstone" in raw or "nâng cao" in raw or "nang cao" in raw:
         return "advanced"
-    if "inter" in raw or "med" in raw:
+    if "inter" in raw or "med" in raw or "trung bình" in raw or "trung binh" in raw:
         return "intermediate"
-    return "beginner"
+    if "beg" in raw or "easy" in raw or "basic" in raw or "cơ bản" in raw or "co ban" in raw or "nền tảng" in raw or "nen tang" in raw:
+        return "beginner"
+    return None
+
+
+def normalize_difficulty(difficulty: str | None) -> str:
+    return _match_difficulty_token(difficulty) or "beginner"
 
 
 def extract_node_difficulty(node: dict[str, Any] | None) -> str:
@@ -169,8 +177,17 @@ def extract_node_difficulty(node: dict[str, Any] | None) -> str:
         return "beginner"
     profile = node.get("socratic_profile") or node.get("socraticProfile")
     profile_diff = profile.get("difficulty") if isinstance(profile, dict) else None
-    raw = node.get("difficulty") or node.get("level") or profile_diff
-    return normalize_difficulty(str(raw) if raw is not None else None)
+    for candidate in (
+        node.get("difficulty"),
+        node.get("level"),
+        profile_diff,
+        node.get("target_complexity"),
+        node.get("complexity"),
+    ):
+        matched = _match_difficulty_token(candidate)
+        if matched:
+            return matched
+    return "beginner"
 
 
 def _resolve_task_type(task_type: str | None, task_id: str | None = None) -> str:
