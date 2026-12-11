@@ -3,6 +3,7 @@
 import * as React from "react"
 import Link from "next/link"
 import { WorkspaceOnboardingTip } from "@/components/OnboardingTour"
+import { WorkspacePageSkeleton } from "@/components/PageSkeletons"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
 import Editor, { loader, type OnMount, type BeforeMount } from "@monaco-editor/react"
 
@@ -2462,33 +2463,8 @@ function WorkspaceViewInner({
     return null
   }, [taskDetail, activeTask.title])
 
-  if (isInitializing || !isAuthenticated) {
-    return (
-      <div className="flex min-h-svh items-center justify-center bg-surface-secondary font-mono text-xs text-cyan">
-        Verifying session...
-      </div>
-    )
-  }
-
-  if (isLoadingNode) {
-    return (
-      <div className="flex h-screen w-screen flex-col bg-[#EEF1F6] dark:bg-[#0b0d14] text-[#111827] dark:text-slate-300">
-        <div className="flex h-14 w-full shrink-0 items-center justify-between border-b border-[#D1D8E3] dark:border-slate-800/80 bg-[#F8FAFC] dark:bg-[#0b0d14] px-6">
-          <div className="flex items-center gap-3 animate-pulse">
-            <div className="h-7 w-24 rounded-lg bg-[#E2E8F0] dark:bg-slate-800" />
-            <div className="h-5 w-48 rounded bg-[#E2E8F0] dark:bg-slate-800" />
-          </div>
-          <div className="h-8 w-52 rounded-xl bg-[#E2E8F0] dark:bg-slate-800 animate-pulse" />
-        </div>
-        <div className="mx-auto w-full max-w-[1440px] flex-1 p-6 space-y-6 animate-pulse">
-          <div className="h-28 w-full rounded-xl bg-[#FFFFFF] dark:bg-[#121520] border border-[#D1D8E3] dark:border-slate-800" />
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <div className="lg:col-span-8 h-96 rounded-xl bg-[#FFFFFF] dark:bg-[#121520] border border-[#D1D8E3] dark:border-slate-800" />
-            <div className="lg:col-span-4 h-64 rounded-xl bg-[#FFFFFF] dark:bg-[#121520] border border-[#D1D8E3] dark:border-slate-800" />
-          </div>
-        </div>
-      </div>
-    )
+  if (isInitializing || !isAuthenticated || isLoadingNode) {
+    return <WorkspacePageSkeleton />
   }
 
   if (nodeLoadError || !hasLoadedRealNode) {
@@ -2529,7 +2505,7 @@ function WorkspaceViewInner({
   }
 
   return (
-    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#EEF1F6] dark:bg-[#0b0d14] font-sans text-[#111827] dark:text-slate-300 selection:bg-indigo-500/30 selection:text-white">
+    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#EEF1F6] dark:bg-[#0b0d14] font-sans text-[#111827] dark:text-slate-300 selection:bg-indigo-500/30 selection:text-white transition-opacity duration-200">
       <WorkspaceOnboardingTip />
       {/* ==================== 1. UNIFIED STICKY TOPBAR (STICKY TOP-0 Z-40) ==================== */}
       <header className="flex h-14 w-full shrink-0 items-center justify-between gap-3 lg:gap-4 border-b border-[#D1D8E3] dark:border-slate-800/80 bg-[#F8FAFC]/95 dark:bg-[#0b0d14]/90 px-4 sm:px-6 z-40 backdrop-blur-md">

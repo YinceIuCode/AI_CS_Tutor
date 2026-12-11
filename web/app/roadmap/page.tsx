@@ -60,6 +60,7 @@ import {
   RoadmapLoadingState,
   SkeletonSkillTreeBackdrop,
 } from "@/components/RoadmapLoadingState"
+import { RoadmapPageSkeleton } from "@/components/PageSkeletons"
 import { ActionButton } from "@/components/ui/action-button"
 import { useAuth, useUserProgress, useSmoothProgress } from "@/hooks"
 import {
@@ -2305,12 +2306,41 @@ function RoadmapContent() {
   const unlockedCount = isGeneratedReady ? (roadmapData?.unlockedCount ?? 0) : 0
   const totalCount = isGeneratedReady ? (roadmapData?.totalCount ?? 0) : 0
 
-  if (isInitializing || !isAuthenticated) {
-    return (
-      <div className="flex min-h-svh items-center justify-center bg-surface-secondary font-mono text-xs text-cyan">
-        Verifying session...
-      </div>
-    )
+  const [hasCompletedInitialLoad, setHasCompletedInitialLoad] = React.useState(false)
+
+  React.useEffect(() => {
+    if (
+      !hasCompletedInitialLoad &&
+      !isInitializing &&
+      isAuthenticated &&
+      isProgressLoaded &&
+      !isLoadingGroups &&
+      !isLoadingRoadmap
+    ) {
+      setHasCompletedInitialLoad(true)
+    }
+  }, [
+    hasCompletedInitialLoad,
+    isInitializing,
+    isAuthenticated,
+    isProgressLoaded,
+    isLoadingGroups,
+    isLoadingRoadmap,
+  ])
+
+  const isInitialLoading = !hasCompletedInitialLoad
+
+  if (
+    isInitializing ||
+    !isAuthenticated ||
+    (isInitialLoading &&
+      !isGenerating &&
+      !isUploadingBatch &&
+      !isAnyFileChunking &&
+      !isUploadCompleting &&
+      pendingGeneratedRoadmap === null)
+  ) {
+    return <RoadmapPageSkeleton />
   }
 
   return (
@@ -2388,7 +2418,11 @@ function RoadmapContent() {
             </div>
           </div>
 
-          <div className="relative min-h-0 flex-1 overflow-hidden bg-[#EEF1F6] dark:bg-[#0E1320] select-none">
+          <div
+            className={`relative min-h-0 flex-1 overflow-hidden bg-[#EEF1F6] dark:bg-[#0E1320] select-none transition-opacity duration-200 ${
+              isLoadingRoadmap ? "opacity-50 pointer-events-none" : "opacity-100"
+            }`}
+          >
             {isGeneratedReady && groundedNodes.length > 0 && (
               <div
                 role="tablist"
@@ -2529,6 +2563,7 @@ function RoadmapContent() {
             )}
 
             {isProgressLoaded &&
+              !isLoadingRoadmap &&
               !isGenerating &&
               pendingGeneratedRoadmap === null &&
               !isGeneratedReady &&
@@ -2966,18 +3001,20 @@ function RoadmapContent() {
             )}
           </div>
 
-          <RoadmapOnboardingTour
-            groupsCount={courseGroups.length}
-            hasActiveGroup={Boolean(activeGroup)}
-            activeGroupFilesCount={activeGroup?.files.length || 0}
-            isUploadingOrChunking={Boolean(isUploadingBatch || isAnyFileChunking)}
-            uploadError={uploadError}
-            hasReadyFiles={hasReadyFiles}
-            isGenerating={isGenerating}
-            isGeneratedReady={isGeneratedReady}
-            selectedNodeId={selectedNodeId}
-            nodesCount={groundedNodes.length}
-          />
+          {!isInitialLoading && (
+            <RoadmapOnboardingTour
+              groupsCount={courseGroups.length}
+              hasActiveGroup={Boolean(activeGroup)}
+              activeGroupFilesCount={activeGroup?.files.length || 0}
+              isUploadingOrChunking={Boolean(isUploadingBatch || isAnyFileChunking)}
+              uploadError={uploadError}
+              hasReadyFiles={hasReadyFiles}
+              isGenerating={isGenerating}
+              isGeneratedReady={isGeneratedReady}
+              selectedNodeId={selectedNodeId}
+              nodesCount={groundedNodes.length}
+            />
+          )}
         </section>
 
         <aside className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-[#C5DCEF] bg-[#F8FBFE] dark:border-[#292e42] dark:bg-[#1a1b26] lg:col-span-4 xl:col-span-3 shadow-sm dark:shadow-xl transition-colors">
@@ -3261,6 +3298,21 @@ function RoadmapContent() {
                       </div>
                     )
                   })
+                ) : isLoadingRoadmap ? (
+                  <div className="space-y-2 py-1 animate-pulse">
+                    {[0, 1, 2, 3].map((idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-center gap-3 rounded-xl border border-slate-200/70 dark:border-[#292e42] bg-white/70 dark:bg-[#16161e] p-3"
+                      >
+                        <div className="size-7 shrink-0 rounded-full bg-slate-200 dark:bg-[#24283b]" />
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <div className="h-3 w-4/5 rounded bg-slate-200 dark:bg-[#24283b]" />
+                          <div className="h-2.5 w-1/2 rounded bg-slate-200/70 dark:bg-[#1f2335]" />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 ) : (
                   <div className="flex flex-col items-center justify-center py-8 text-center text-xs text-[#6B8DAA] dark:text-[#565f89]">
                     <p>No nodes match this filter.</p>
@@ -3373,13 +3425,7 @@ function RoadmapContent() {
 
 export default function RoadmapPage() {
   return (
-    <React.Suspense
-      fallback={
-        <div className="flex min-h-screen items-center justify-center bg-surface-primary text-text-secondary text-sm">
-          Loading learning roadmap...
-        </div>
-      }
-    >
+    <React.Suspense fallback={<RoadmapPageSkeleton />}>
       <RoadmapContent />
     </React.Suspense>
   )
