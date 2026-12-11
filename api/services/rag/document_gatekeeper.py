@@ -20,20 +20,19 @@ ALLOWED_DOC_TYPES: frozenset[str] = frozenset(
     }
 )
 
-LAYER1_REJECT_REASON_VI = (
-    "Tài liệu không đủ nội dung chữ học thuật để tạo lộ trình (0 chunks hoặc quá ngắn). "
-    "Vui lòng tải lên slide bài giảng, giáo trình hoặc đề cương môn học."
+LAYER1_REJECT_REASON = (
+    "Insufficient academic text extracted (0 chunks or too short). "
+    "Please upload lecture slides, textbooks, or a course syllabus with readable text."
 )
 
-LAYER2_REJECT_REASON_VI = (
-    "Hệ thống phát hiện đây là giấy tờ cá nhân/hành chính "
-    "(giấy chứng nhận, bảng điểm, CV hoặc hóa đơn), không phải tài liệu học tập."
+LAYER2_REJECT_REASON = (
+    "This file appears to be a personal or administrative document "
+    "(e.g., certificate, transcript, resume, or invoice) rather than study material."
 )
 
-LAYER3_DEFAULT_REJECT_REASON_VI = (
-    "Tài liệu này không phải tài liệu học tập chuyên môn hợp lệ "
-    "(ví dụ: slide bài giảng, giáo trình, đề cương môn học hoặc tài liệu ôn thi). "
-    "Vui lòng tải lên tài liệu học tập thực thụ."
+LAYER3_DEFAULT_REJECT_REASON = (
+    "This document does not appear to be valid academic study material. "
+    "Please upload lecture slides, notes, or a course syllabus."
 )
 
 _ADMIN_PHRASES: tuple[str, ...] = (
@@ -69,17 +68,17 @@ _CLASSIFIER_SYSTEM_PROMPT = (
     "You are a strict Fail-Closed Academic Document Gatekeeper for a university learning platform.\n"
     "Your job is to classify whether an uploaded document is genuine educational/study material.\n"
     "CRITICAL RULES:\n"
-    "- Việc tài liệu có tên trường Đại học, tên ngành học (CNTT, Khoa học máy tính...) hoặc vài từ khóa công nghệ "
-    "KHÔNG biến nó thành tài liệu học tập. Giấy chứng nhận, bằng khen, bảng điểm, CV xin việc, hóa đơn, hợp đồng, "
-    "truyện, hoặc bảng checklist công việc cá nhân đều PHẢI bị từ chối (is_study_material: false).\n"
-    "- Chỉ chấp nhận tài liệu có kiến thức giảng dạy, khái niệm chuyên môn, cấu trúc bài học/chương mục "
-    "hoặc đề cương môn học thực thụ.\n"
+    "- Mentioning a university name, a major/department name (e.g., CS, IT, Engineering), or a few technical keywords "
+    "does NOT make a file study material. Certificates, awards, academic transcripts, resumes/CVs, invoices, contracts, "
+    "fiction/stories, or personal checklists MUST be rejected (is_study_material: false).\n"
+    "- Only accept documents containing real instructional knowledge, domain concepts, lesson/chapter structure, "
+    "or a genuine course syllabus.\n"
     "- When in doubt, reject (is_study_material: false).\n"
     "Return ONLY a single valid JSON object with exact keys:\n"
     '{"is_study_material": boolean, '
     '"doc_type": "lecture_slide|textbook|syllabus|study_notes|exam_practice|certificate|transcript|resume|invoice|checklist|other", '
     '"confidence": float (0.0 to 1.0), '
-    '"reason_vi": string (1 concise Vietnamese sentence explaining the decision)}'
+    '"reason": string (1-2 concise English sentences clearly explaining why the file is or is not study material)}'
 )
 
 
@@ -89,7 +88,7 @@ class GatekeeperResult:
     layer_rejected: int | None = None
     doc_type: str = "unknown"
     confidence: float = 0.0
-    reason_vi: str = ""
+    reason: str = ""
 
 
 def _clean_text(text: str) -> str:
@@ -126,7 +125,7 @@ def validate_academic_document(
             layer_rejected=1,
             doc_type="empty_or_too_short",
             confidence=1.0,
-            reason_vi=LAYER1_REJECT_REASON_VI,
+            reason=LAYER1_REJECT_REASON,
         )
 
     filename_lower = (filename or "").lower()
@@ -145,7 +144,7 @@ def validate_academic_document(
             layer_rejected=2,
             doc_type="administrative",
             confidence=1.0,
-            reason_vi=LAYER2_REJECT_REASON_VI,
+            reason=LAYER2_REJECT_REASON,
         )
 
     sample = _sample_text_for_classifier(cleaned, max_chars=2500)
@@ -176,7 +175,7 @@ def validate_academic_document(
             layer_rejected=3,
             doc_type="other",
             confidence=0.0,
-            reason_vi=LAYER3_DEFAULT_REJECT_REASON_VI,
+            reason=LAYER3_DEFAULT_REJECT_REASON,
         )
 
     if not isinstance(raw, dict):
@@ -185,7 +184,7 @@ def validate_academic_document(
             layer_rejected=3,
             doc_type="other",
             confidence=0.0,
-            reason_vi=LAYER3_DEFAULT_REJECT_REASON_VI,
+            reason=LAYER3_DEFAULT_REJECT_REASON,
         )
 
     is_study = raw.get("is_study_material") is True
@@ -194,7 +193,7 @@ def validate_academic_document(
         confidence = float(raw.get("confidence", 0.0))
     except (TypeError, ValueError):
         confidence = 0.0
-    reason_vi = str(raw.get("reason_vi") or "").strip()
+    reason = str(raw.get("reason") or raw.get("reason_vi") or "").strip()
 
     if is_study and doc_type in ALLOWED_DOC_TYPES and confidence >= MIN_CLASSIFIER_CONFIDENCE:
         logger.info(
@@ -208,7 +207,7 @@ def validate_academic_document(
             layer_rejected=None,
             doc_type=doc_type,
             confidence=confidence,
-            reason_vi=reason_vi,
+            reason=reason,
         )
 
     logger.info(
@@ -223,5 +222,5 @@ def validate_academic_document(
         layer_rejected=3,
         doc_type=doc_type or "other",
         confidence=confidence,
-        reason_vi=reason_vi or LAYER3_DEFAULT_REJECT_REASON_VI,
+        reason=reason or LAYER3_DEFAULT_REJECT_REASON,
     )

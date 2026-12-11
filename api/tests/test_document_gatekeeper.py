@@ -41,7 +41,7 @@ def test_layer1_rejects_zero_chunks_and_short_text(client, auth_override, monkey
     )
     assert res_zero.is_valid is False
     assert res_zero.layer_rejected == 1
-    assert "0 chunks" in res_zero.reason_vi
+    assert "Insufficient academic text extracted (0 chunks or too short)" in res_zero.reason
 
     res_short = gk.validate_academic_document(
         filename="too_short.pdf",
@@ -90,7 +90,7 @@ def test_layer2_rejects_sv5t_certificate_with_university_name(client, auth_overr
     )
     assert res.is_valid is False
     assert res.layer_rejected == 2
-    assert "giấy tờ cá nhân/hành chính" in res.reason_vi
+    assert "personal or administrative document" in res.reason
     llm_mock.assert_not_called()
 
     from modules.lecture import groups as groups_mod
@@ -108,7 +108,7 @@ def test_layer2_rejects_sv5t_certificate_with_university_name(client, auth_overr
     )
     assert resp.status_code == 422
     err_msg = resp.json().get("detail") or resp.json().get("message") or ""
-    assert "giấy tờ cá nhân/hành chính" in err_msg
+    assert "personal or administrative document" in err_msg
     create_mock.assert_not_called()
 
 
@@ -142,7 +142,7 @@ def test_layer2_and_layer3_reject_invoice_and_cv(client, auth_override, monkeypa
             "is_study_material": False,
             "doc_type": "resume",
             "confidence": 0.96,
-            "reason_vi": "Đây là hồ sơ xin việc (CV), không phải tài liệu học tập.",
+            "reason": "This file is a personal resume/CV rather than academic study material.",
         },
     )
 
@@ -172,6 +172,7 @@ def test_layer2_and_layer3_reject_invoice_and_cv(client, auth_override, monkeypa
     )
     assert res_fail_closed.is_valid is False
     assert res_fail_closed.layer_rejected == 3
+    assert "does not appear to be valid academic study material" in res_fail_closed.reason
 
 
 def test_real_lecture_or_syllabus_passes_gatekeeper(client, auth_override, monkeypatch):
@@ -192,7 +193,7 @@ def test_real_lecture_or_syllabus_passes_gatekeeper(client, auth_override, monke
             "is_study_material": True,
             "doc_type": "syllabus",
             "confidence": 0.95,
-            "reason_vi": "Đây là đề cương môn học hợp lệ có đầy đủ mục tiêu và chương mục.",
+            "reason": "Valid university course syllabus with learning outcomes and chapter outline.",
         },
     )
 
@@ -268,7 +269,7 @@ def test_roadmap_pipeline_blocks_zero_chunks_and_fixes_grounding(monkeypatch):
         roadmap_pipeline.generate_group_skeleton("grp-empty", "u-1")
 
     assert exc_info.value.status_code == 422
-    assert "0 chunks" in exc_info.value.detail
+    assert "No valid academic content found (0 chunks)" in exc_info.value.detail
     llm_mock.assert_not_called()
 
     monkeypatch.setattr(

@@ -241,7 +241,7 @@ async def upload_group_document(
     if not gate_result.is_valid:
         raise HTTPException(
             status_code=422,
-            detail=gate_result.reason_vi,
+            detail=gate_result.reason,
         )
 
     if full_text:
@@ -440,7 +440,7 @@ async def retry_group_document(
     if not gate_result.is_valid:
         raise HTTPException(
             status_code=422,
-            detail=gate_result.reason_vi,
+            detail=gate_result.reason,
         )
 
     for h in dict.fromkeys(x for x in (old_hash, file_hash) if x):

@@ -1267,7 +1267,7 @@ def generate_group_skeleton(
     if total_valid_chunks == 0:
         raise HTTPException(
             status_code=422,
-            detail="Không có nội dung tài liệu hợp lệ (0 chunks) để tạo lộ trình.",
+            detail="No valid academic content found (0 chunks) to generate a learning roadmap.",
         )
 
     bump_group_generation_epoch(group_id)

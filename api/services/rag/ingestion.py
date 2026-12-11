@@ -626,7 +626,7 @@ def process_uploaded_pdf_background(
                         stage="error",
                         processed_chunks=0,
                         total_chunks=0,
-                        error_message=gate_result.reason_vi,
+                        error_message=gate_result.reason,
                     )
                     try:
                         DatabaseService.delete_chunks_by_file_hash(file_hash)
@@ -639,7 +639,7 @@ def process_uploaded_pdf_background(
                             DatabaseService.update_document(doc_id, {"status": "error"})
                     except Exception:
                         logger.warning("Failed to rollback document record doc_id=%s", doc_id)
-                    raise HTTPException(status_code=422, detail=gate_result.reason_vi)
+                    raise HTTPException(status_code=422, detail=gate_result.reason)
 
             if full_text:
                 cache_document_text(file_hash, full_text)
