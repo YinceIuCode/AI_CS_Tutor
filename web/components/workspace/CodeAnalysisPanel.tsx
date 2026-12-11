@@ -440,13 +440,9 @@ export function CodeAnalysisPanel({
                         </span>
                       </div>
                       <div className="mt-2.5 space-y-1 text-[11px] font-mono text-text-secondary">
-                        <div className="flex items-center gap-2 text-success">
-                          <Check className="size-3" />
-                          <span>Compiling with g++ (C++17, -O2)...</span>
-                        </div>
                         <div className="flex items-center gap-2 text-[#7aa2f7]">
                           <span className="size-1.5 rounded-full bg-[#7aa2f7]" />
-                          <span>Executing sandboxed test vectors...</span>
+                          <span>Compiling &amp; running test cases in sandbox...</span>
                         </div>
                       </div>
                     </div>

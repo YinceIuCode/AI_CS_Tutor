@@ -102,16 +102,14 @@ function ZeroThinkingIndicator({ activeMode }: { activeMode: "theory" | "quiz" |
     setPhase("scan")
     const timer = window.setTimeout(() => {
       setPhase("think")
-    }, 1500)
+    }, 2500)
     return () => window.clearTimeout(timer)
   }, [activeMode])
 
   const statusText =
     phase === "scan"
-      ? activeMode === "coding"
-        ? "Inspecting your code..."
-        : "Scanning lecture context..."
-      : "OffByOne AI is thinking..."
+      ? "Zero is searching your lecture slides..."
+      : "Drafting a Socratic hint..."
 
   return (
     <div className="flex items-center gap-2.5 py-0.5">

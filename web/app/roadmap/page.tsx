@@ -55,6 +55,7 @@ import {
   markRoadmapTourCompleteForWorkspace,
   resetOnboardingTour,
 } from "@/components/OnboardingTour"
+import { RoadmapLoadingState } from "@/components/RoadmapLoadingState"
 import { ActionButton } from "@/components/ui/action-button"
 import { useAuth, useUserProgress, useSmoothProgress } from "@/hooks"
 import {
@@ -2894,117 +2895,42 @@ function RoadmapContent() {
               </div>
             )}
 
+            {!isGenerating &&
+              pendingGeneratedRoadmap === null &&
+              !isGeneratedReady &&
+              isUploadingBatch && (
+                <RoadmapLoadingState
+                  title="Uploading & Validating PDF"
+                  subtitle={uploadProgress?.currentFile || "Checking academic document..."}
+                  statusText={
+                    uploadProgress
+                      ? `Validating PDF ${Math.min(uploadProgress.completed + 1, uploadProgress.total)}/${uploadProgress.total}...`
+                      : "Validating academic PDF content..."
+                  }
+                />
+              )}
+
             {(isGenerating || pendingGeneratedRoadmap !== null) && (() => {
               const displayStage = getPipelineDisplay(pipelineStage, pipelineElapsedSec)
               const isDone =
                 (isPipelineCompleting || Boolean(pendingGeneratedRoadmap)) &&
                 pipelineSmooth.isFinished
               const totalFilesCount = pendingGeneratedRoadmap?.filesCount || Math.max(1, activeFiles.length)
-              const smoothPct = Math.round(pipelineSmooth.displayProgress)
-              const roadmapEta = estimateRoadmapEta(totalFilesCount)
+              const liveStatusText = isDone
+                ? "Skill tree ready!"
+                : pipelineStage === "generating_nodes" && nodesGenProgress && nodesGenProgress.total > 0
+                ? `Preparing starter lessons: ${nodesGenProgress.completed}/${nodesGenProgress.readyTarget || Math.min(2, nodesGenProgress.total)} nodes (${nodesGenProgress.total} total)...`
+                : `${displayStage.label} (${totalFilesCount} ${totalFilesCount === 1 ? "file" : "files"})`
               return (
-                <div className="absolute top-1/2 left-1/2 z-30 w-[92%] max-w-[440px] -translate-x-1/2 -translate-y-1/2">
-                  <div className="rounded-xl border border-[#292e42] bg-[#16161e] p-5 shadow-2xl text-[#c0caf5]">
-                    <div className="flex items-center justify-between gap-3 border-b border-[#292e42] pb-3.5">
-                      <div className="flex min-w-0 items-center gap-3">
-                        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-[#7aa2f7]/30 bg-[#7aa2f7]/10 text-[#7aa2f7]">
-                          {isDone ? (
-                            <CheckCircle2 className="size-4.5 text-emerald-400" />
-                          ) : (
-                            <Sparkles className="size-4.5 animate-spin" />
-                          )}
-                        </div>
-                        <div className="min-w-0">
-                          <h2 className="text-sm font-bold text-white">
-                            {isDone ? "Roadmap Ready" : "Skill Tree Pipeline"}
-                          </h2>
-                          <p className="truncate font-mono text-[10.5px] text-[#787c99]">
-                            {generatingLabel}
-                          </p>
-                        </div>
-                      </div>
-                      <span className="shrink-0 rounded-md border border-[#292e42] bg-[#1a1b26] px-2 py-1 font-mono text-[10.5px] tabular-nums text-[#a9b1d6]">
-                        Elapsed: {pipelineSmooth.elapsedSec.toFixed(1)}s
-                      </span>
-                    </div>
-
-                    <div className="mt-4 space-y-2.5">
-                      <div className="flex h-6 items-center justify-between gap-2.5 font-mono text-xs">
-                        <div className="flex min-w-0 items-center gap-2">
-                          {isDone ? (
-                            <CheckCircle2 className="size-3.5 shrink-0 text-emerald-400" />
-                          ) : (
-                            <Loader2 className="size-3.5 shrink-0 animate-spin text-[#7aa2f7]" />
-                          )}
-                          <span
-                            key={isDone ? "finished" : displayStage.key}
-                            className="truncate text-[#c0caf5] animate-[pipelineTickerIn_260ms_ease-out]"
-                          >
-                            {isDone
-                              ? "Skill tree ready!"
-                              : pipelineStage === "generating_nodes" && nodesGenProgress && nodesGenProgress.total > 0
-                              ? `Preparing starter lessons: ${nodesGenProgress.completed}/${nodesGenProgress.readyTarget || Math.min(2, nodesGenProgress.total)} nodes (${nodesGenProgress.total} total)...`
-                              : `${displayStage.label} (${totalFilesCount} ${totalFilesCount === 1 ? "file" : "files"})`}
-                          </span>
-                        </div>
-                        <span className="shrink-0 font-semibold tabular-nums text-[#7aa2f7]">
-                          {smoothPct}%
-                        </span>
-                      </div>
-
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#24283b]">
-                        <div
-                          className={`relative h-full overflow-hidden rounded-full ${
-                            pipelineSmooth.isRamping
-                              ? ""
-                              : "transition-all duration-300 ease-out"
-                          } ${
-                            isDone
-                              ? "bg-emerald-400"
-                              : "bg-gradient-to-r from-[#7aa2f7] to-[#7dcfff]"
-                          }`}
-                          style={{ width: `${Math.max(2, Math.min(100, pipelineSmooth.displayProgress))}%` }}
-                        >
-                          {!isDone && <span className="progress-bar-shimmer" />}
-                        </div>
-                      </div>
-
-                      {!isDone && (
-                        <div className="flex items-start gap-2 rounded-lg border border-cyan-500/20 bg-[#131726] px-2.5 py-2 text-[10.5px] leading-relaxed text-[#a9b1d6]">
-                          <Clock className="mt-0.5 size-3.5 shrink-0 text-[#7dcfff]" />
-                          <span>
-                            <strong className="font-semibold text-[#c0caf5]">
-                              Estimated: ~2–3 minutes to unlock your first lessons.
-                            </strong>{" "}
-                            Remaining nodes will continue generating in the background.
-                          </span>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="mt-4 flex items-center justify-end gap-2 border-t border-[#292e42] pt-3">
-                      {isDone ? (
-                        <button
-                          type="button"
-                          onClick={handleConfirmPendingRoadmap}
-                          className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 px-4 text-xs font-bold text-white shadow-md transition-all hover:from-indigo-500 hover:to-violet-500"
-                        >
-                          <span>Next / Go to Roadmap</span>
-                          <ArrowRight className="size-3.5" />
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={handleCancelGeneration}
-                          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[#3b4261] bg-[#1a1b26] px-3 font-mono text-[11px] font-medium text-[#a9b1d6] transition-colors hover:border-red-400/50 hover:bg-red-500/10 hover:text-red-300"
-                        >
-                          <X className="size-3.5" />
-                          <span>Cancel</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
+                <RoadmapLoadingState
+                  title={isDone ? "Roadmap Ready" : "Skill Tree Pipeline"}
+                  subtitle={generatingLabel}
+                  statusText={liveStatusText}
+                  isDone={isDone}
+                  externalProgress={pipelineSmooth.displayProgress}
+                  onCancel={handleCancelGeneration}
+                  onConfirmReady={handleConfirmPendingRoadmap}
+                />
               )
             })()}
           </div>
