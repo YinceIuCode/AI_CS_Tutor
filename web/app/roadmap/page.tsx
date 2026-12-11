@@ -8,6 +8,7 @@ import {
   AlertCircle,
   ArrowRight,
   CheckCircle2,
+  ChevronDown,
   Clock,
   CloudUpload,
   Database,
@@ -55,7 +56,10 @@ import {
   markRoadmapTourCompleteForWorkspace,
   resetOnboardingTour,
 } from "@/components/OnboardingTour"
-import { RoadmapLoadingState } from "@/components/RoadmapLoadingState"
+import {
+  RoadmapLoadingState,
+  SkeletonSkillTreeBackdrop,
+} from "@/components/RoadmapLoadingState"
 import { ActionButton } from "@/components/ui/action-button"
 import { useAuth, useUserProgress, useSmoothProgress } from "@/hooks"
 import {
@@ -231,6 +235,7 @@ function RoadmapContent() {
   const [selectedNodeId, setSelectedNodeId] = React.useState<string | null>(null)
   const [selectedResumeNodeId, setSelectedResumeNodeId] = React.useState<string | null>(null)
   const [isRagSourcesModalOpen, setIsRagSourcesModalOpen] = React.useState(false)
+  const [showStagedFilesList, setShowStagedFilesList] = React.useState(false)
   const [uploadProgress, setUploadProgress] = React.useState<{
     completed: number
     total: number
@@ -2491,8 +2496,15 @@ function RoadmapContent() {
               </div>
             )}
 
-            {isProgressLoaded && !isGenerating && !isGeneratedReady && (
-              <div className="absolute top-1/2 left-1/2 z-20 w-[92%] max-w-lg -translate-x-1/2 -translate-y-1/2">
+            {isProgressLoaded &&
+              !isGenerating &&
+              pendingGeneratedRoadmap === null &&
+              !isGeneratedReady &&
+              !isUploadingBatch &&
+              !isAnyFileChunking && (
+              <>
+                {(activeGroup?.files.length || 0) > 0 && <SkeletonSkillTreeBackdrop />}
+                <div className="absolute top-1/2 left-1/2 z-20 w-[92%] max-w-lg -translate-x-1/2 -translate-y-1/2">
                 <input
                   ref={stageFileInputRef}
                   type="file"
@@ -2607,248 +2619,168 @@ function RoadmapContent() {
                           handleUploadFilesToActiveGroup(e.dataTransfer.files)
                         }
                       }}
-                      className={`rounded-xl border p-4 transition-colors ${
+                      className={`rounded-2xl border p-5 transition-colors shadow-2xl backdrop-blur-md ${
                         isDraggingFile
-                          ? "border-[#7aa2f7] bg-[#7aa2f7]/10"
-                          : "border-[#D1D8E3] dark:border-[#292e42] bg-[#F8FAFC] dark:bg-[#1a1b26]"
+                          ? "border-indigo-400 bg-indigo-500/15"
+                          : "border-indigo-500/30 bg-[#141826]/95 text-[#c0caf5]"
                       }`}
                     >
-                      <div className="mb-3 flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <h2 className="text-sm font-bold text-[#111827] dark:text-[#c0caf5]">
-                            Course Documents ({activeGroup?.files.length || 0})
-                          </h2>
-                          <p className="text-[11px] text-[#4B5563] dark:text-[#787c99]">
-                            Click role badge to switch between Syllabus and Lecture before generating.
-                          </p>
+                      <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-3.5">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-emerald-400/35 bg-emerald-500/15 text-emerald-400">
+                            <CheckCircle2 className="size-4.5" />
+                          </div>
+                          <div className="min-w-0">
+                            <h2 className="text-sm font-bold text-white">
+                              Course Documents Ready
+                            </h2>
+                            <p className="truncate font-mono text-[11px] text-emerald-300/90">
+                              ✓ {readyFilesCount} {readyFilesCount === 1 ? "file" : "files"} ready ·{" "}
+                              {activeGroupChunks} chunks indexed
+                            </p>
+                          </div>
                         </div>
-                        {(isAnyFileChunking || (hadPreprocessActivity && uploadSmooth.isFinished)) && (
-                          <span
-                            className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] font-semibold ${
-                              isAnyFileChunking
-                                ? "border-[#4F46E5]/30 bg-[#EEF2FF] text-[#4F46E5] dark:border-[#7aa2f7]/35 dark:bg-[#7aa2f7]/15 dark:text-[#7aa2f7]"
-                                : "border-emerald-500/35 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300"
+
+                        <button
+                          type="button"
+                          onClick={() => setShowStagedFilesList((prev) => !prev)}
+                          className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-white/15 bg-[#0e1220] px-2.5 py-1.5 font-mono text-[11px] font-semibold text-indigo-200 hover:border-indigo-400/50 hover:bg-indigo-500/15 transition-colors"
+                        >
+                          <FileText className="size-3.5 text-indigo-400" />
+                          <span>Manage files ({activeFiles.length})</span>
+                          <ChevronDown
+                            className={`size-3.5 transition-transform duration-150 ${
+                              showStagedFilesList ? "rotate-180" : ""
                             }`}
-                          >
-                            {isAnyFileChunking ? (
-                              <Loader2 className="size-3 animate-spin shrink-0" />
-                            ) : (
-                              <CheckCircle2 className="size-3 shrink-0" />
-                            )}
-                            <span>
-                              {isAnyFileChunking
-                                ? `Processing ${preprocessCurrentIndex}/${preprocessTotalFiles} ${preprocessTotalFiles === 1 ? "file" : "files"}...`
-                                : `Completed ${readyFilesCount}/${activeFiles.length} ${activeFiles.length === 1 ? "file" : "files"}`}
-                            </span>
-                          </span>
-                        )}
+                          />
+                        </button>
                       </div>
 
-                      {(isAnyFileChunking || (hadPreprocessActivity && activeFiles.length > 0)) && (
-                        <div className="mb-3 space-y-1.5 rounded-lg border border-[#4F46E5]/25 bg-[#EEF2FF]/60 px-3 py-2.5 dark:border-[#7aa2f7]/25 dark:bg-[#131726]">
-                          <div className="flex items-center justify-between gap-2 text-[11px]">
-                            <span className="min-w-0 truncate font-mono text-[#374151] dark:text-[#c0caf5]">
-                              {isAnyFileChunking
-                                ? activeChunkingFileName
-                                  ? `Processing ${preprocessCurrentIndex}/${preprocessTotalFiles} ${preprocessTotalFiles === 1 ? "file" : "files"} · ${activeChunkingFileName}`
-                                  : `Processing ${preprocessCurrentIndex}/${preprocessTotalFiles} ${preprocessTotalFiles === 1 ? "file" : "files"}...`
-                                : `Completed ${readyFilesCount}/${activeFiles.length} ${activeFiles.length === 1 ? "file" : "files"} in ${uploadSmooth.elapsedSec.toFixed(1)}s`}
-                            </span>
-                            <div className="flex shrink-0 items-center gap-2 font-mono text-[10.5px] tabular-nums">
-                              <span className="text-[#6B7280] dark:text-[#787c99]">
-                                Elapsed: {uploadSmooth.elapsedSec.toFixed(1)}s
-                              </span>
-                              <span className="font-bold text-[#4F46E5] dark:text-[#7aa2f7]">
-                                {overallIngestionPercent}%
-                              </span>
-                            </div>
-                          </div>
-                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#CBD5E1]/70 dark:bg-[#24283b]">
-                            <div
-                              className={`relative h-full overflow-hidden rounded-full transition-all duration-500 ease-out ${
-                                !isAnyFileChunking && overallIngestionPercent >= 100
-                                  ? "bg-emerald-500 dark:bg-emerald-400"
-                                  : "bg-gradient-to-r from-[#4F46E5] to-[#7c3aed] dark:from-[#7aa2f7] dark:to-[#bb9af7]"
-                              }`}
-                              style={{
-                                width: `${Math.max(2, Math.min(100, overallIngestionPercent))}%`,
-                              }}
-                            >
-                              {isAnyFileChunking && <span className="progress-bar-shimmer" />}
-                            </div>
-                          </div>
-                        </div>
-                      )}
+                      <p className="mt-3 text-xs leading-relaxed text-slate-400">
+                        Your materials are indexed and ready. Add more PDFs if needed, or click{" "}
+                        <span className="font-semibold text-slate-200">Generate Roadmap</span> to build
+                        your interactive Skill Tree.
+                      </p>
 
-                      {(() => {
-                        const stageIngestionEta = getIngestionEtaSummary(activeGroup?.files || [], {
-                          elapsedSec: uploadSmooth.elapsedSec,
-                          completedCount: preprocessCompletedFiles,
-                        })
-                        if (!stageIngestionEta) return null
-                        return (
-                          <div
-                            className={`mb-3 flex items-start gap-2 rounded-lg border px-3 py-2 text-[11px] leading-relaxed ${
-                              stageIngestionEta.isCacheHit
-                                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                                : "border-indigo-500/30 bg-indigo-500/10 text-indigo-800 dark:text-indigo-200"
-                            }`}
-                          >
-                            {stageIngestionEta.isCacheHit ? (
-                              <Zap className="mt-0.5 size-3.5 shrink-0 text-emerald-500 dark:text-emerald-400" />
-                            ) : (
-                              <Clock className="mt-0.5 size-3.5 shrink-0 text-indigo-500 dark:text-cyan-400" />
-                            )}
-                            <span>
-                              {stageIngestionEta.isCacheHit ? (
-                                "Matched pre-seeded chunks — finishing up in a few seconds!"
-                              ) : (
-                                <>
-                                  <strong className="font-semibold">
-                                    Estimated time: {stageIngestionEta.etaLabel}.
-                                  </strong>{" "}
-                                  Keep this tab open — you can safely switch tabs and check back shortly.
-                                </>
-                              )}
-                            </span>
-                          </div>
-                        )
-                      })()}
-
-                      <div className="max-h-[210px] space-y-2 overflow-y-auto pr-1 custom-description-scrollbar">
-                        {(activeGroup?.files || []).map((item) => {
-                          const isSyllabus = item.role === "syllabus"
-                          const isInProgress =
-                            item.status === "indexing" || item.status === "reading"
-                          const progressMeta = isInProgress ? getFileProgressDisplay(item) : null
-                          return (
-                            <div
-                              key={item.id}
-                              className="rounded-lg border border-[#D1D8E3] dark:border-[#292e42] bg-[#FFFFFF] dark:bg-[#16161e] px-3 py-2 space-y-1.5"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="flex min-w-0 items-center gap-2.5">
-                                  <FileText className="size-4 shrink-0 text-[#4F46E5] dark:text-[#7aa2f7]" />
-                                  <div className="min-w-0">
-                                    <span className="block truncate text-xs font-semibold text-[#111827] dark:text-[#c0caf5]">
-                                      {item.name}
-                                    </span>
-                                    <div className="flex items-center gap-2 font-mono text-[10px] text-[#4B5563] dark:text-[#565f89]">
-                                      <span className="shrink-0">
-                                        {item.sizeLabel}
-                                        {item.pages > 0 ? ` • ${item.pages} pages` : ""}
+                      {showStagedFilesList && (
+                        <div className="mt-3 max-h-[200px] space-y-2 overflow-y-auto rounded-xl border border-white/10 bg-[#0b0f1b] p-2.5 pr-1.5 custom-description-scrollbar">
+                          {(activeGroup?.files || []).map((item) => {
+                            const isSyllabus = item.role === "syllabus"
+                            return (
+                              <div
+                                key={item.id}
+                                className="rounded-lg border border-white/10 bg-[#141826] px-3 py-2 space-y-1.5"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex min-w-0 items-center gap-2.5">
+                                    <FileText className="size-4 shrink-0 text-indigo-400" />
+                                    <div className="min-w-0">
+                                      <span className="block truncate text-xs font-semibold text-slate-100">
+                                        {item.name}
                                       </span>
-                                      {progressMeta ? (
-                                        item.stage === "queued" ? (
-                                          <span className="truncate text-[#64748B] dark:text-[#787c99]">
-                                            {progressMeta.label}
+                                      <div className="flex items-center gap-2 font-mono text-[10px] text-slate-400">
+                                        <span className="shrink-0">
+                                          {item.sizeLabel}
+                                          {item.pages > 0 ? ` • ${item.pages} pages` : ""}
+                                        </span>
+                                        {item.status === "cached" ? (
+                                          <span
+                                            title="Loaded instantly from existing vectors"
+                                            className="inline-flex items-center gap-1 font-semibold text-emerald-400"
+                                          >
+                                            <span>• {item.chunks} chunks</span>
+                                            <span className="text-cyan-300">⚡ Instant</span>
                                           </span>
+                                        ) : item.status === "error" ? (
+                                          <span className="font-semibold text-rose-400">Error</span>
                                         ) : (
-                                          <span className="inline-flex items-center gap-1 text-[#bb9af7] truncate">
-                                            <Loader2 className="size-2.5 animate-spin shrink-0" />
-                                            <span className="truncate">{progressMeta.label}</span>
+                                          <span className="font-semibold text-emerald-400">
+                                            • {item.chunks} chunks
                                           </span>
-                                        )
-                                      ) : item.status === "cached" ? (
-                                        <span
-                                          title="Loaded instantly from existing vectors"
-                                          className="inline-flex items-center gap-1 font-semibold text-emerald-400"
-                                        >
-                                          <span>• {item.chunks} chunks</span>
-                                          <span className="text-[#2ac3de] dark:text-[#7dcfff]">
-                                            ⚡ Instant
-                                          </span>
-                                        </span>
-                                      ) : item.status === "error" ? (
-                                        <span className="font-semibold text-red-400">Error</span>
-                                      ) : (
-                                        <span className="font-semibold text-emerald-400">
-                                          • {item.chunks} chunks
-                                        </span>
-                                      )}
+                                        )}
+                                      </div>
                                     </div>
+                                  </div>
+
+                                  <div className="flex shrink-0 items-center gap-1.5">
+                                    <ActionButton
+                                      isLoading={togglingRoleFileIds.has(item.id)}
+                                      loadingText="Updating..."
+                                      spinnerClassName="size-2.5"
+                                      onClick={() => handleToggleFileRole(item.id)}
+                                      className={`inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px] font-bold uppercase transition-colors ${
+                                        isSyllabus
+                                          ? "border-purple-400/50 bg-purple-500/15 text-purple-300"
+                                          : "border-indigo-400/50 bg-indigo-500/15 text-indigo-300"
+                                      }`}
+                                    >
+                                      <span>{isSyllabus ? "Syllabus" : "Lecture"}</span>
+                                    </ActionButton>
+                                    <ActionButton
+                                      isLoading={deletingFileIds.has(item.id)}
+                                      loadingText=""
+                                      icon={<X className="size-3.5" />}
+                                      spinnerClassName="size-3.5"
+                                      onClick={() => handleDeleteFile(item.id)}
+                                      aria-label={`Remove ${item.name}`}
+                                      className="inline-flex cursor-pointer items-center justify-center rounded p-1 text-slate-400 hover:bg-rose-500/15 hover:text-rose-400"
+                                    />
                                   </div>
                                 </div>
 
-                                <div className="flex shrink-0 items-center gap-1.5">
-                                  <ActionButton
-                                    isLoading={togglingRoleFileIds.has(item.id)}
-                                    loadingText="Updating..."
-                                    spinnerClassName="size-2.5"
-                                    onClick={() => handleToggleFileRole(item.id)}
-                                    className={`inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px] font-bold uppercase transition-colors ${
-                                      isSyllabus
-                                        ? "border-[#bb9af7]/50 bg-[#bb9af7]/15 text-[#7c3aed] dark:text-[#bb9af7]"
-                                        : "border-[#7aa2f7]/50 bg-[#7aa2f7]/15 text-[#1d4ed8] dark:text-[#7aa2f7]"
-                                    }`}
-                                  >
-                                    <span>{isSyllabus ? "Syllabus" : "Lecture"}</span>
-                                  </ActionButton>
-                                  <ActionButton
-                                    isLoading={deletingFileIds.has(item.id)}
-                                    loadingText=""
-                                    icon={<X className="size-3.5" />}
-                                    spinnerClassName="size-3.5"
-                                    onClick={() => handleDeleteFile(item.id)}
-                                    aria-label={`Remove ${item.name}`}
-                                    className="inline-flex cursor-pointer items-center justify-center rounded p-1 text-[#4B5563] dark:text-[#565f89] hover:bg-red-500/15 hover:text-red-400"
-                                  />
-                                </div>
+                                {item.status === "error" && (
+                                  <div className="flex items-start justify-between gap-2 rounded-md border border-rose-500/25 bg-rose-500/10 px-2 py-1">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setExpandedErrorIds((prev) => ({
+                                          ...prev,
+                                          [item.id]: !prev[item.id],
+                                        }))
+                                      }
+                                      title={item.errorMessage || "Indexing failed"}
+                                      className={`min-w-0 flex-1 cursor-pointer text-left font-mono text-[10px] text-rose-300 hover:text-rose-200 ${
+                                        expandedErrorIds[item.id]
+                                          ? "whitespace-pre-wrap break-all"
+                                          : "truncate"
+                                      }`}
+                                    >
+                                      {item.errorMessage || "Embedding failed."}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={retryingFileIds.has(item.id)}
+                                      onClick={() => handleRetryFile(item.id)}
+                                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded bg-rose-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-rose-200 hover:bg-rose-500/30 disabled:cursor-not-allowed disabled:opacity-50 transition-colors"
+                                    >
+                                      {retryingFileIds.has(item.id) ? (
+                                        <Loader2 className="size-2.5 animate-spin" />
+                                      ) : (
+                                        <RotateCcw className="size-2.5" />
+                                      )}
+                                      Retry
+                                    </button>
+                                  </div>
+                                )}
                               </div>
-
-                              <FileProgressBar file={item} />
-
-                              {item.status === "error" && (
-                                <div className="flex items-start justify-between gap-2 rounded-md border border-red-500/25 bg-red-500/10 px-2 py-1">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setExpandedErrorIds((prev) => ({
-                                        ...prev,
-                                        [item.id]: !prev[item.id],
-                                      }))
-                                    }
-                                    title={item.errorMessage || "Indexing failed"}
-                                    className={`min-w-0 flex-1 cursor-pointer text-left font-mono text-[10px] text-red-400 hover:text-red-300 ${
-                                      expandedErrorIds[item.id]
-                                        ? "whitespace-pre-wrap break-all"
-                                        : "truncate"
-                                    }`}
-                                  >
-                                    {item.errorMessage || "Embedding failed (check Ollama)."}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={retryingFileIds.has(item.id)}
-                                    onClick={() => handleRetryFile(item.id)}
-                                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded bg-red-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-red-300 hover:bg-red-500/30 disabled:cursor-not-allowed disabled:opacity-50 transition-colors"
-                                  >
-                                    {retryingFileIds.has(item.id) ? (
-                                      <Loader2 className="size-2.5 animate-spin" />
-                                    ) : (
-                                      <RotateCcw className="size-2.5" />
-                                    )}
-                                    Retry
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                          )
-                        })}
-                      </div>
-
-                      {uploadError && (
-                        <p className="mt-2 text-[11px] font-semibold text-red-400">
-                          {uploadError}
-                        </p>
+                            )
+                          })}
+                        </div>
                       )}
 
-                      <div className="mt-4 flex items-center justify-between gap-2">
+                      {uploadError && (
+                        <div className="mt-3 flex items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                          <AlertCircle className="mt-0.5 size-3.5 shrink-0 text-rose-400" />
+                          <span>{uploadError}</span>
+                        </div>
+                      )}
+
+                      <div className="mt-4 flex items-center justify-between gap-2 border-t border-white/10 pt-3.5">
                         <button
                           type="button"
                           disabled={isUploadingBatch || isGenerating}
                           onClick={() => stageFileInputRef.current?.click()}
-                          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-[#D1D8E3] dark:border-[#3b4261] bg-[#FFFFFF] dark:bg-[#24283b] px-3 text-xs font-semibold text-[#111827] dark:text-[#c0caf5] hover:border-[#7aa2f7] transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-white/15 bg-[#1a1f33] px-3.5 text-xs font-semibold text-slate-200 hover:border-indigo-400/60 hover:bg-[#222842] transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           <Plus className="size-3.5" />
                           <span>Add more PDFs</span>
@@ -2860,55 +2792,66 @@ function RoadmapContent() {
                           disabled={isAnyFileChunking || !hasReadyFiles || isGenerating}
                           onClick={handleGenerateFromActiveGroup}
                           title={
-                            isAnyFileChunking
-                              ? `Processing ${preprocessCurrentIndex}/${preprocessTotalFiles} ${preprocessTotalFiles === 1 ? "file" : "files"}...`
-                              : !hasReadyFiles
+                            !hasReadyFiles
                               ? "Upload and index at least 1 PDF before generating roadmap"
                               : "Generate Skill Tree from indexed documents"
                           }
-                          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] dark:bg-[#7aa2f7] dark:hover:bg-[#89b4fa] px-4 text-xs font-bold text-white dark:text-[#16161e] shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 px-4 text-xs font-bold text-white shadow-md shadow-indigo-950/50 transition-all disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                          {isAnyFileChunking ? (
-                            <>
-                              <Loader2 className="size-3.5 animate-spin" />
-                              <span>
-                                Processing {preprocessCurrentIndex}/{preprocessTotalFiles}{" "}
-                                {preprocessTotalFiles === 1 ? "file" : "files"}...
-                              </span>
-                            </>
-                          ) : isGenerating ? (
-                            <>
-                              <Loader2 className="size-3.5 animate-spin" />
-                              <span>Starting...</span>
-                            </>
-                          ) : (
-                            <>
-                              <span>Generate Roadmap</span>
-                              <ArrowRight className="size-3.5" />
-                            </>
-                          )}
+                          <span>Generate Roadmap</span>
+                          <ArrowRight className="size-3.5" />
                         </button>
                       </div>
                     </div>
                   )}
                 </div>
               </div>
+              </>
             )}
 
             {!isGenerating &&
               pendingGeneratedRoadmap === null &&
               !isGeneratedReady &&
-              isUploadingBatch && (
-                <RoadmapLoadingState
-                  title="Uploading & Validating PDF"
-                  subtitle={uploadProgress?.currentFile || "Checking academic document..."}
-                  statusText={
-                    uploadProgress
-                      ? `Validating PDF ${Math.min(uploadProgress.completed + 1, uploadProgress.total)}/${uploadProgress.total}...`
-                      : "Validating academic PDF content..."
-                  }
-                />
-              )}
+              (isUploadingBatch || isAnyFileChunking) && (() => {
+                const activeFile = activeFiles.find(
+                  (f) => f.status === "indexing" || f.status === "reading"
+                )
+                const uploadStage: "validate" | "extract" | "index" = isUploadingBatch
+                  ? "validate"
+                  : activeFile?.stage === "embedding" || activeFile?.stage === "saving"
+                  ? "index"
+                  : "extract"
+                const processedCount = isUploadingBatch
+                  ? uploadProgress?.completed || 0
+                  : preprocessCompletedFiles
+                const totalCount = isUploadingBatch
+                  ? uploadProgress?.total || 1
+                  : Math.max(1, preprocessTotalFiles)
+                const currentFileLabel =
+                  uploadProgress?.currentFile ||
+                  activeChunkingFileName ||
+                  activeFile?.name ||
+                  "Checking academic document..."
+                const uploadPct = isUploadingBatch
+                  ? Math.round((processedCount / Math.max(1, totalCount)) * 100)
+                  : overallIngestionPercent
+                const statusMsg = isUploadingBatch
+                  ? `Validating PDF ${Math.min(processedCount + 1, totalCount)}/${totalCount}...`
+                  : `Indexing PDF ${Math.min(preprocessCurrentIndex, totalCount)}/${totalCount}...`
+                return (
+                  <RoadmapLoadingState
+                    mode="upload"
+                    title="Uploading & Indexing PDFs"
+                    subtitle={currentFileLabel}
+                    statusText={statusMsg}
+                    processedCount={processedCount}
+                    totalCount={totalCount}
+                    externalProgress={uploadPct}
+                    activeUploadStage={uploadStage}
+                    files={activeFiles}
+                  />
+                )
+              })()}
 
             {(isGenerating || pendingGeneratedRoadmap !== null) && (() => {
               const displayStage = getPipelineDisplay(pipelineStage, pipelineElapsedSec)
@@ -2923,7 +2866,8 @@ function RoadmapContent() {
                 : `${displayStage.label} (${totalFilesCount} ${totalFilesCount === 1 ? "file" : "files"})`
               return (
                 <RoadmapLoadingState
-                  title={isDone ? "Roadmap Ready" : "Skill Tree Pipeline"}
+                  mode="generate"
+                  title={isDone ? "Roadmap Ready" : "Generating Learning Roadmap"}
                   subtitle={generatingLabel}
                   statusText={liveStatusText}
                   isDone={isDone}
