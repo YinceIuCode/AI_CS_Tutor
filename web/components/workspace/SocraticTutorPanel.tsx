@@ -108,7 +108,7 @@ function ZeroThinkingIndicator({ activeMode }: { activeMode: "theory" | "quiz" |
 
   const statusText =
     phase === "scan"
-      ? "Zero is searching your lecture slides..."
+      ? "OffByOne AI is searching your lecture slides..."
       : "Drafting a Socratic hint..."
 
   return (

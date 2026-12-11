@@ -59,7 +59,7 @@ const UPLOAD_STAGES: Array<{ id: string; label: string }> = [
 
 const MICRO_TIPS: string[] = [
   "Tip: OffByOne checks your PDF against our academic guardrail to keep your roadmap focused.",
-  "Tip: Stuck on a problem? Ask Zero AI Tutor for a Socratic hint instead of spoiling the answer.",
+  "Tip: Stuck on a problem? Ask OffByOne AI for a Socratic hint instead of spoiling the answer.",
   "Tip: You can upload additional lecture slides anytime via the Sources button.",
   "Tip: Click any unlocked node on your Skill Tree to jump into Theory, Quiz, or Practice.",
   "Tip: Click the '?' button on the top bar anytime to replay the quick guide.",

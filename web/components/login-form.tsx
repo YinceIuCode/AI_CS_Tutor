@@ -229,7 +229,7 @@ export function LoginForm({
               <span className="text-[#4F46E5] dark:text-[#6366F1]">Think again.</span>
             </h1>
             <p className="text-xs xl:text-sm font-sans text-[#475569] dark:text-[#94A3B8] max-w-lg leading-relaxed">
-              Debug real off-by-one errors across memory buffers and algorithm bounds with Socratic AI companion Zero.
+              Debug real off-by-one errors across memory buffers and algorithm bounds with Socratic AI companion OffByOne AI.
             </p>
           </div>
 
