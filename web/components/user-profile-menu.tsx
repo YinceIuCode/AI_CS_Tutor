@@ -45,10 +45,12 @@ export function UserProfileMenu({
   compact = false,
   xpCompact = false,
   hideUserMetaBelow2xl = false,
+  triggerTourId = "user-menu-btn",
 }: {
   compact?: boolean
   xpCompact?: boolean
   hideUserMetaBelow2xl?: boolean
+  triggerTourId?: string
 } = {}) {
   const router = useRouter()
   const { currentUser, logout } = useAuth()
@@ -128,7 +130,7 @@ export function UserProfileMenu({
       <div ref={menuRef} className="relative">
       <button
         type="button"
-        data-tour="user-menu-btn"
+        data-tour={triggerTourId}
         onClick={() => setOpen((prev) => !prev)}
         title={`${displayName} (${statusBadge})`}
         aria-label={`Account menu for ${displayName}`}
@@ -236,6 +238,7 @@ export function UserProfileMenu({
             </Link>
 
             <a
+              data-tour="send-feedback-item"
               href={FEEDBACK_FORM_URL}
               target="_blank"
               rel="noopener noreferrer"

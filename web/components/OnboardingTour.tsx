@@ -141,9 +141,11 @@ interface SpotlightRect {
 function TargetSpotlight({
   selector,
   label,
+  align = "center",
 }: {
   selector: string | null
   label?: string
+  align?: "center" | "right"
 }) {
   const [rect, setRect] = React.useState<SpotlightRect | null>(null)
 
@@ -188,13 +190,15 @@ function TargetSpotlight({
 
   const pad = 5
   const viewportHeight = typeof window !== "undefined" ? window.innerHeight : 800
+  const viewportWidth = typeof window !== "undefined" ? window.innerWidth : 1280
   const showPointerAbove = rect.top + rect.height + 48 > viewportHeight
+  const useRightAlign = align === "right" || viewportWidth - (rect.left + rect.width) < 120
 
   return (
     <>
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed z-[65] rounded-xl ring-2 ring-indigo-400 shadow-[0_0_24px_rgba(99,102,241,0.55)] animate-pulse transition-all duration-150"
+        className="pointer-events-none fixed z-[65] rounded-xl ring-2 ring-indigo-400 shadow-[0_0_24px_rgba(99,102,241,0.65)] animate-pulse transition-all duration-150"
         style={{
           top: rect.top - pad,
           left: rect.left - pad,
@@ -205,9 +209,13 @@ function TargetSpotlight({
       {label && (
         <div
           aria-hidden="true"
-          className="pointer-events-none fixed z-[65] flex -translate-x-1/2 items-center gap-1 rounded-full border border-indigo-400/70 bg-indigo-600 px-2.5 py-1 font-mono text-[10.5px] font-bold text-white shadow-lg shadow-indigo-950/60 whitespace-nowrap"
+          className={`pointer-events-none fixed z-[65] flex items-center gap-1 rounded-full border border-indigo-400/70 bg-indigo-600 px-2.5 py-1 font-mono text-[10.5px] font-bold text-white shadow-lg shadow-indigo-950/60 whitespace-nowrap ${
+            useRightAlign ? "" : "-translate-x-1/2"
+          }`}
           style={{
-            left: rect.left + rect.width / 2,
+            ...(useRightAlign
+              ? { right: Math.max(12, viewportWidth - (rect.left + rect.width)) }
+              : { left: rect.left + rect.width / 2 }),
             top: showPointerAbove ? Math.max(8, rect.top - 36) : rect.top + rect.height + 10,
           }}
         >
@@ -551,18 +559,24 @@ export function WorkspaceOnboardingTip() {
   const { currentUser } = useAuth()
   const userId = currentUser?.id ? String(currentUser.id) : null
   const [visible, setVisible] = React.useState(false)
+  const [tipStep, setTipStep] = React.useState<"workspace_intro" | "workspace_feedback">(
+    "workspace_intro"
+  )
 
   React.useEffect(() => {
     if (!userId) return
     if (getOnboardingStatus(userId) === "workspace_tip") {
       setVisible(true)
+      setTipStep("workspace_intro")
     } else {
       setVisible(false)
     }
   }, [userId])
 
-  const message =
-    "You're in! Work through the lesson tabs here and ask the Socratic AI Tutor whenever you need a hint. If you run into any issues, click your profile menu and hit 'Send Feedback'!"
+  const isStep1 = tipStep === "workspace_intro"
+  const message = isStep1
+    ? "You're in! Work through the lesson tabs above and click 'OffByOne AI' anytime you need a Socratic hint."
+    : "Run into any bugs or have suggestions? Click your profile menu in the top-right corner and select 'Send Feedback' anytime!"
   const typedMessage = useTypewriter(visible ? message : "", 14)
 
   const handleComplete = () => {
@@ -570,57 +584,85 @@ export function WorkspaceOnboardingTip() {
     setVisible(false)
   }
 
+  const handleNext = () => {
+    if (isStep1) {
+      setTipStep("workspace_feedback")
+    } else {
+      handleComplete()
+    }
+  }
+
   if (!visible) return null
 
   return (
-    <div
-      role="dialog"
-      aria-label="Workspace Quick Tip"
-      className="pointer-events-none fixed top-[60px] left-1/2 z-[66] w-[92%] max-w-2xl -translate-x-1/2"
-    >
-      <div className="pointer-events-auto flex items-start gap-3 rounded-2xl border border-indigo-400/50 bg-slate-900/95 px-4 py-3 text-slate-100 shadow-2xl shadow-indigo-950/60 backdrop-blur-md">
-        <div className="relative mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border border-indigo-400/40 bg-indigo-500/20 text-indigo-300">
-          <Bot className="size-5" />
-          <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full bg-emerald-400 ring-2 ring-slate-900" />
-        </div>
+    <>
+      {isStep1 ? (
+        <TargetSpotlight selector="workspace-tabs" label="Your lesson tabs" align="center" />
+      ) : (
+        <>
+          <TargetSpotlight
+            selector="workspace-user-menu"
+            label="Profile menu → Send Feedback"
+            align="right"
+          />
+          <TargetSpotlight selector="send-feedback-item" />
+        </>
+      )}
 
-        <div className="min-w-0 flex-1">
-          <div className="mb-1 flex items-center gap-2">
-            <span className="inline-flex items-center gap-1 font-mono text-[10.5px] font-bold uppercase tracking-wider text-indigo-300">
-              <Sparkles className="size-3" />
-              <span>OffByOne Guide</span>
-            </span>
-            <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
-              Ready to Learn
-            </span>
+      <div
+        role="dialog"
+        aria-label="Workspace Quick Tip"
+        className="pointer-events-none fixed bottom-6 left-1/2 z-[66] w-[92%] max-w-xl -translate-x-1/2"
+      >
+        <div className="pointer-events-auto flex items-start gap-3 rounded-2xl border border-indigo-400/50 bg-slate-900/95 px-4 py-3 text-slate-100 shadow-2xl shadow-indigo-950/60 backdrop-blur-md">
+          <div className="relative mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border border-indigo-400/40 bg-indigo-500/20 text-indigo-300">
+            <Bot className="size-5" />
+            <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full bg-emerald-400 ring-2 ring-slate-900" />
           </div>
-          <p className="min-h-[2rem] text-xs leading-relaxed text-slate-100 sm:text-[13px]">
-            {typedMessage}
-            {typedMessage.length < message.length && (
-              <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-indigo-400 align-middle" />
-            )}
-          </p>
-        </div>
 
-        <div className="flex shrink-0 flex-col items-end gap-1.5">
-          <button
-            type="button"
-            onClick={handleComplete}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[10.5px] text-slate-400 hover:bg-white/5 hover:text-slate-200 transition-colors"
-          >
-            <span>Skip</span>
-            <X className="size-3" />
-          </button>
+          <div className="min-w-0 flex-1">
+            <div className="mb-1 flex items-center gap-2">
+              <span className="inline-flex items-center gap-1 font-mono text-[10.5px] font-bold uppercase tracking-wider text-indigo-300">
+                <Sparkles className="size-3" />
+                <span>OffByOne Guide</span>
+              </span>
+              <span className="rounded-full border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-indigo-200 tabular-nums">
+                Step {isStep1 ? "1/2" : "2/2"}
+              </span>
+            </div>
+            <p className="min-h-[2.25rem] text-xs leading-relaxed text-slate-100 sm:text-[13px]">
+              {typedMessage}
+              {typedMessage.length < message.length && (
+                <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-indigo-400 align-middle" />
+              )}
+            </p>
+          </div>
 
-          <button
-            type="button"
-            onClick={handleComplete}
-            className="mt-0.5 inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 shadow-sm hover:bg-emerald-400 transition-colors whitespace-nowrap"
-          >
-            <span>Start Learning!</span>
-          </button>
+          <div className="flex shrink-0 flex-col items-end gap-1.5">
+            <button
+              type="button"
+              onClick={handleComplete}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[10.5px] text-slate-400 hover:bg-white/5 hover:text-slate-200 transition-colors"
+            >
+              <span>Skip</span>
+              <X className="size-3" />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleNext}
+              className={`mt-0.5 inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold shadow-sm transition-colors whitespace-nowrap ${
+                isStep1
+                  ? "bg-indigo-500 text-white hover:bg-indigo-400"
+                  : "bg-emerald-500 text-slate-950 hover:bg-emerald-400"
+              }`}
+            >
+              <span>{isStep1 ? "Next" : "Start Learning!"}</span>
+              {isStep1 && <ArrowRight className="size-3.5" />}
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+    </>
   )
 }

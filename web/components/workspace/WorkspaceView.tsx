@@ -2574,7 +2574,10 @@ function WorkspaceViewInner({
         </div>
 
         {/* Center cluster (3-Step Segmented Stepper) */}
-        <div className="hidden md:flex shrink-0 items-center rounded-xl border border-[#D1D8E3] dark:border-slate-800 bg-[#E4E9F2] dark:bg-[#0d0f17] p-1 gap-1">
+        <div
+          data-tour="workspace-tabs"
+          className="hidden md:flex shrink-0 items-center rounded-xl border border-[#D1D8E3] dark:border-slate-800 bg-[#E4E9F2] dark:bg-[#0d0f17] p-1 gap-1"
+        >
           {stepperTasks.map((st) => (
             <button
               key={st.id}
@@ -2651,7 +2654,7 @@ function WorkspaceViewInner({
           <div className="h-4 w-px bg-[#D1D8E3] dark:bg-slate-800 hidden sm:block" />
 
           <ThemeToggleButton />
-          <UserProfileMenu xpCompact hideUserMetaBelow2xl />
+          <UserProfileMenu xpCompact hideUserMetaBelow2xl triggerTourId="workspace-user-menu" />
         </div>
       </header>
 
