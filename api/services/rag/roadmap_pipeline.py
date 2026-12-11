@@ -40,7 +40,7 @@ _ROADMAP_GEN_LOCK = threading.Lock()
 _ROADMAP_GEN_PROGRESS: dict[str, dict[str, Any]] = {}
 _NODE_GENERATION_MAX_WORKERS = 4
 _NODE_GENERATION_MAX_RETRIES = 2
-_INITIAL_READY_NODE_COUNT = 2
+_INITIAL_READY_NODE_COUNT = 1
 
 
 def set_roadmap_generation_progress(

@@ -45,7 +45,7 @@ const GENERATE_STAGES: TimedStage[] = [
   },
   {
     id: "finalize",
-    label: "Finalizing interactive roadmap...",
+    label: "Generating Node 01 so you can start right away...",
     startSec: 28,
     endSec: Number.POSITIVE_INFINITY,
   },
@@ -325,7 +325,7 @@ export function RoadmapLoadingState({
 
             {mode === "generate" && (
               <p className="text-[11px] text-slate-400">
-                Building a full multi-node Skill Tree usually takes 20–45 seconds.
+                Preparing your Skill Tree and Node 01 (remaining lessons will generate in the background).
               </p>
             )}
           </div>
