@@ -1173,6 +1173,43 @@ function RoadmapContent() {
   const [isPipelineCompleting, setIsPipelineCompleting] = React.useState(false)
   const [readyToCommitRoadmap, setReadyToCommitRoadmap] = React.useState(false)
   const pendingAutoOpenCommitRef = React.useRef<(() => void) | null>(null)
+  const [isUploadCompleting, setIsUploadCompleting] = React.useState(false)
+  const wasUploadActiveRef = React.useRef(false)
+
+  React.useEffect(() => {
+    setIsUploadCompleting(false)
+    wasUploadActiveRef.current = false
+  }, [activeGroupId])
+
+  React.useEffect(() => {
+    const isActivelyUploading = Boolean(
+      !isGenerating &&
+        pendingGeneratedRoadmap === null &&
+        !isGeneratedReady &&
+        (isUploadingBatch || isAnyFileChunking)
+    )
+    if (isActivelyUploading) {
+      wasUploadActiveRef.current = true
+      setIsUploadCompleting(false)
+      return
+    }
+    if (wasUploadActiveRef.current) {
+      wasUploadActiveRef.current = false
+      if (!uploadError && readyFilesCount > 0 && !isGenerating && !isGeneratedReady) {
+        setIsUploadCompleting(true)
+      } else {
+        setIsUploadCompleting(false)
+      }
+    }
+  }, [
+    isUploadingBatch,
+    isAnyFileChunking,
+    isGenerating,
+    pendingGeneratedRoadmap,
+    isGeneratedReady,
+    uploadError,
+    readyFilesCount,
+  ])
 
   const pipelineSmooth = useSmoothProgress({
     active: isGenerating && !isPipelineCompleting && !pendingGeneratedRoadmap,
@@ -1182,18 +1219,13 @@ function RoadmapContent() {
     asymptoticTauSec: 70,
   })
 
-  React.useEffect(() => {
-    if (!isPipelineCompleting || !pipelineSmooth.isFinished || !readyToCommitRoadmap) return
-    const timer = window.setTimeout(() => {
-      const commit = pendingAutoOpenCommitRef.current
-      pendingAutoOpenCommitRef.current = null
-      setReadyToCommitRoadmap(false)
-      commit?.()
-    }, 250)
-    return () => {
-      window.clearTimeout(timer)
-    }
-  }, [isPipelineCompleting, pipelineSmooth.isFinished, readyToCommitRoadmap])
+  const handleGenerateFinishComplete = React.useCallback(() => {
+    if (!readyToCommitRoadmap) return
+    const commit = pendingAutoOpenCommitRef.current
+    pendingAutoOpenCommitRef.current = null
+    setReadyToCommitRoadmap(false)
+    commit?.()
+  }, [readyToCommitRoadmap])
 
   React.useEffect(() => {
     if (!activeGroupId || !isUuid(activeGroupId) || isGenerating) return
@@ -2501,7 +2533,8 @@ function RoadmapContent() {
               pendingGeneratedRoadmap === null &&
               !isGeneratedReady &&
               !isUploadingBatch &&
-              !isAnyFileChunking && (
+              !isAnyFileChunking &&
+              !isUploadCompleting && (
               <>
                 {(activeGroup?.files.length || 0) > 0 && <SkeletonSkillTreeBackdrop />}
                 <div className="absolute top-1/2 left-1/2 z-20 w-[92%] max-w-lg -translate-x-1/2 -translate-y-1/2">
@@ -2812,7 +2845,7 @@ function RoadmapContent() {
             {!isGenerating &&
               pendingGeneratedRoadmap === null &&
               !isGeneratedReady &&
-              (isUploadingBatch || isAnyFileChunking) && (() => {
+              (isUploadingBatch || isAnyFileChunking || isUploadCompleting) && (() => {
                 const activeFile = activeFiles.find(
                   (f) => f.status === "indexing" || f.status === "reading"
                 )
@@ -2821,59 +2854,71 @@ function RoadmapContent() {
                   : activeFile?.stage === "embedding" || activeFile?.stage === "saving"
                   ? "index"
                   : "extract"
-                const processedCount = isUploadingBatch
+                const processedCount = isUploadCompleting
+                  ? Math.max(1, activeFiles.length)
+                  : isUploadingBatch
                   ? uploadProgress?.completed || 0
                   : preprocessCompletedFiles
-                const totalCount = isUploadingBatch
+                const totalCount = isUploadCompleting
+                  ? Math.max(1, activeFiles.length)
+                  : isUploadingBatch
                   ? uploadProgress?.total || 1
                   : Math.max(1, preprocessTotalFiles)
-                const currentFileLabel =
-                  uploadProgress?.currentFile ||
-                  activeChunkingFileName ||
-                  activeFile?.name ||
-                  "Checking academic document..."
-                const uploadPct = isUploadingBatch
+                const currentFileLabel = isUploadCompleting
+                  ? `${readyFilesCount} ${readyFilesCount === 1 ? "file" : "files"} indexed`
+                  : uploadProgress?.currentFile ||
+                    activeChunkingFileName ||
+                    activeFile?.name ||
+                    "Checking academic document..."
+                const uploadPct = isUploadCompleting
+                  ? 100
+                  : isUploadingBatch
                   ? Math.round((processedCount / Math.max(1, totalCount)) * 100)
                   : overallIngestionPercent
-                const statusMsg = isUploadingBatch
+                const statusMsg = isUploadCompleting
+                  ? "All files indexed!"
+                  : isUploadingBatch
                   ? `Validating PDF ${Math.min(processedCount + 1, totalCount)}/${totalCount}...`
                   : `Indexing PDF ${Math.min(preprocessCurrentIndex, totalCount)}/${totalCount}...`
                 return (
                   <RoadmapLoadingState
                     mode="upload"
-                    title="Uploading & Indexing PDFs"
+                    title={isUploadCompleting ? "Documents Indexed" : "Uploading & Indexing PDFs"}
                     subtitle={currentFileLabel}
                     statusText={statusMsg}
+                    isCompleting={isUploadCompleting}
                     processedCount={processedCount}
                     totalCount={totalCount}
                     externalProgress={uploadPct}
                     activeUploadStage={uploadStage}
                     files={activeFiles}
+                    onFinishComplete={() => setIsUploadCompleting(false)}
                   />
                 )
               })()}
 
             {(isGenerating || pendingGeneratedRoadmap !== null) && (() => {
               const displayStage = getPipelineDisplay(pipelineStage, pipelineElapsedSec)
-              const isDone =
-                (isPipelineCompleting || Boolean(pendingGeneratedRoadmap)) &&
-                pipelineSmooth.isFinished
+              const isCompletingGen = isPipelineCompleting || Boolean(pendingGeneratedRoadmap)
+              const isDone = isCompletingGen && pipelineSmooth.isFinished && !readyToCommitRoadmap
               const totalFilesCount = pendingGeneratedRoadmap?.filesCount || Math.max(1, activeFiles.length)
-              const liveStatusText = isDone
+              const liveStatusText = isCompletingGen
                 ? "Skill tree ready!"
                 : pipelineStage === "generating_nodes" && nodesGenProgress && nodesGenProgress.total > 0
-                ? `Preparing starter lessons: ${nodesGenProgress.completed}/${nodesGenProgress.readyTarget || Math.min(2, nodesGenProgress.total)} nodes (${nodesGenProgress.total} total)...`
+                ? `Preparing starter lessons: ${nodesGenProgress.completed}/${nodesGenProgress.readyTarget || Math.min(1, nodesGenProgress.total)} nodes (${nodesGenProgress.total} total)...`
                 : `${displayStage.label} (${totalFilesCount} ${totalFilesCount === 1 ? "file" : "files"})`
               return (
                 <RoadmapLoadingState
                   mode="generate"
-                  title={isDone ? "Roadmap Ready" : "Generating Learning Roadmap"}
+                  title={isCompletingGen ? "Roadmap Ready" : "Generating Learning Roadmap"}
                   subtitle={generatingLabel}
                   statusText={liveStatusText}
                   isDone={isDone}
+                  isCompleting={isCompletingGen}
                   externalProgress={pipelineSmooth.displayProgress}
                   onCancel={handleCancelGeneration}
                   onConfirmReady={handleConfirmPendingRoadmap}
+                  onFinishComplete={handleGenerateFinishComplete}
                 />
               )
             })()}

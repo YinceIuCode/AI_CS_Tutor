@@ -169,6 +169,7 @@ export interface RoadmapLoadingStateProps {
   subtitle?: string
   statusText?: string
   isDone?: boolean
+  isCompleting?: boolean
   externalProgress?: number | null
   processedCount?: number
   totalCount?: number
@@ -176,6 +177,7 @@ export interface RoadmapLoadingStateProps {
   files?: RagFile[]
   onCancel?: () => void
   onConfirmReady?: () => void
+  onFinishComplete?: () => void
 }
 
 export function RoadmapLoadingState({
@@ -184,6 +186,7 @@ export function RoadmapLoadingState({
   subtitle,
   statusText,
   isDone = false,
+  isCompleting = false,
   externalProgress = null,
   processedCount = 0,
   totalCount = 0,
@@ -191,23 +194,39 @@ export function RoadmapLoadingState({
   files = [],
   onCancel,
   onConfirmReady,
+  onFinishComplete,
 }: RoadmapLoadingStateProps) {
   const [elapsedSec, setElapsedSec] = React.useState(0)
   const [tipIndex, setTipIndex] = React.useState(0)
   const [tipVisible, setTipVisible] = React.useState(true)
   const [showFilesList, setShowFilesList] = React.useState(false)
+  const [displayProgress, setDisplayProgress] = React.useState(4)
+
+  const displayProgressRef = React.useRef(4)
+  const targetProgressRef = React.useRef(4)
+  const stepStartedAtRef = React.useRef<number>(Date.now())
+  const lastProcessedRef = React.useRef<number>(processedCount)
+  const onFinishCompleteRef = React.useRef(onFinishComplete)
+  onFinishCompleteRef.current = onFinishComplete
+
+  if (lastProcessedRef.current !== processedCount) {
+    lastProcessedRef.current = processedCount
+    stepStartedAtRef.current = Date.now()
+  }
+
+  const allStagesDone = isDone || isCompleting
 
   React.useEffect(() => {
-    if (isDone) return
+    if (allStagesDone) return
     const startedAt = Date.now()
     const timer = window.setInterval(() => {
       setElapsedSec((Date.now() - startedAt) / 1000)
     }, 200)
     return () => window.clearInterval(timer)
-  }, [isDone, mode])
+  }, [allStagesDone, mode])
 
   React.useEffect(() => {
-    if (isDone) return
+    if (allStagesDone) return
     let fadeTimer: number | null = null
     const interval = window.setInterval(() => {
       setTipVisible(false)
@@ -223,29 +242,101 @@ export function RoadmapLoadingState({
         window.clearTimeout(fadeTimer)
       }
     }
-  }, [isDone])
+  }, [allStagesDone])
 
-  const progressPct = React.useMemo(() => {
-    if (isDone) return 100
+  const targetProgress = React.useMemo(() => {
+    if (allStagesDone) return 100
     if (mode === "upload") {
+      const safeTotal = Math.max(1, totalCount || files.length)
+      const basePct = (Math.min(processedCount, safeTotal) / safeTotal) * 100
+      const stepElapsed = Math.max(0, (Date.now() - stepStartedAtRef.current) / 1000)
+      const inFileMax = (100 / safeTotal) * 0.85
+      const inFileTrickle = inFileMax * (1 - Math.exp(-stepElapsed / 5.5))
+      const computed = Math.min(96, Math.max(4, basePct + inFileTrickle))
       if (typeof externalProgress === "number" && Number.isFinite(externalProgress)) {
-        return Math.min(99, Math.max(4, Math.round(externalProgress)))
+        return Math.min(96, Math.max(computed, externalProgress))
       }
-      if (totalCount > 0) {
-        return Math.min(99, Math.max(4, Math.round((processedCount / totalCount) * 100)))
-      }
-      return Math.min(90, Math.max(5, Math.round(90 * (1 - Math.exp(-elapsedSec / 10)))))
+      return computed
     }
+    const asymptotic = 92 * (1 - Math.exp(-elapsedSec / 13.5))
     if (
       typeof externalProgress === "number" &&
       Number.isFinite(externalProgress) &&
       externalProgress > 0
     ) {
-      return Math.min(99, Math.max(4, Math.round(externalProgress)))
+      return Math.min(95, Math.max(4, Math.max(asymptotic, externalProgress)))
     }
-    const raw = 92 * (1 - Math.exp(-elapsedSec / 13.5))
-    return Math.min(92, Math.max(4, Math.round(raw)))
-  }, [elapsedSec, externalProgress, isDone, mode, processedCount, totalCount])
+    return Math.min(92, Math.max(4, asymptotic))
+  }, [allStagesDone, elapsedSec, externalProgress, files.length, mode, processedCount, totalCount])
+
+  targetProgressRef.current = Math.max(targetProgressRef.current, targetProgress)
+
+  React.useEffect(() => {
+    if (isCompleting) {
+      let rafId = 0
+      let dwellTimer: number | null = null
+      const startPct = Math.min(99.5, displayProgressRef.current)
+      const rampStart = performance.now()
+      const rampDurationMs = 300
+
+      const stepRamp = (now: number) => {
+        const t = Math.min(1, (now - rampStart) / rampDurationMs)
+        const eased = 1 - Math.pow(1 - t, 3)
+        const next = startPct + (100 - startPct) * eased
+        displayProgressRef.current = next
+        setDisplayProgress(next)
+
+        if (t < 1) {
+          rafId = window.requestAnimationFrame(stepRamp)
+        } else {
+          displayProgressRef.current = 100
+          setDisplayProgress(100)
+          dwellTimer = window.setTimeout(() => {
+            onFinishCompleteRef.current?.()
+          }, 200)
+        }
+      }
+
+      rafId = window.requestAnimationFrame(stepRamp)
+      return () => {
+        window.cancelAnimationFrame(rafId)
+        if (dwellTimer !== null) {
+          window.clearTimeout(dwellTimer)
+        }
+      }
+    }
+
+    if (isDone) {
+      displayProgressRef.current = 100
+      setDisplayProgress(100)
+      return
+    }
+
+    let rafId = 0
+    let lastTime = performance.now()
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.08, Math.max(0.001, (now - lastTime) / 1000))
+      lastTime = now
+      const target = targetProgressRef.current
+      const cur = displayProgressRef.current
+      if (target > cur + 0.05) {
+        const diff = target - cur
+        const step = Math.min(diff, Math.max(diff * Math.min(1, dt * 6.5), dt * 6))
+        const next = Math.min(target, cur + step)
+        displayProgressRef.current = next
+        setDisplayProgress(next)
+      }
+      rafId = window.requestAnimationFrame(tick)
+    }
+
+    rafId = window.requestAnimationFrame(tick)
+    return () => {
+      window.cancelAnimationFrame(rafId)
+    }
+  }, [isCompleting, isDone])
+
+  const progressPct = Math.min(100, Math.max(0, Math.round(displayProgress)))
 
   const uploadStageIdx =
     activeUploadStage === "index" ? 2 : activeUploadStage === "extract" ? 1 : 0
@@ -253,8 +344,10 @@ export function RoadmapLoadingState({
   const resolvedTitle =
     title ||
     (mode === "upload"
-      ? "Uploading & Indexing PDFs"
-      : isDone
+      ? allStagesDone
+        ? "Documents Indexed"
+        : "Uploading & Indexing PDFs"
+      : allStagesDone
       ? "Roadmap Ready"
       : "Generating Learning Roadmap")
 
@@ -270,7 +363,7 @@ export function RoadmapLoadingState({
           <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-3.5">
             <div className="flex min-w-0 items-center gap-3">
               <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-indigo-400/35 bg-indigo-500/15 text-indigo-300">
-                {isDone ? (
+                {allStagesDone ? (
                   <CheckCircle2 className="size-4.5 text-emerald-400" />
                 ) : mode === "upload" ? (
                   <UploadCloud className="size-4.5 animate-pulse" />
@@ -296,7 +389,7 @@ export function RoadmapLoadingState({
           <div className="mt-4 space-y-2">
             <div className="flex items-center justify-between gap-2 font-mono text-xs">
               <span className="truncate text-slate-200">
-                {isDone
+                {allStagesDone
                   ? mode === "upload"
                     ? "All files indexed!"
                     : "Skill tree ready!"
@@ -312,14 +405,14 @@ export function RoadmapLoadingState({
 
             <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800/90">
               <div
-                className={`relative h-full overflow-hidden rounded-full transition-all duration-300 ease-out ${
-                  isDone
+                className={`relative h-full overflow-hidden rounded-full ${
+                  allStagesDone
                     ? "bg-emerald-400"
                     : "bg-gradient-to-r from-indigo-500 via-indigo-400 to-cyan-400"
                 }`}
-                style={{ width: `${progressPct}%` }}
+                style={{ width: `${Math.min(100, Math.max(0, displayProgress))}%` }}
               >
-                {!isDone && <span className="progress-bar-shimmer" />}
+                {!allStagesDone && <span className="progress-bar-shimmer" />}
               </div>
             </div>
 
@@ -392,8 +485,8 @@ export function RoadmapLoadingState({
           <div className="mt-3.5 space-y-2 rounded-xl border border-white/8 bg-[#0e1220]/90 p-3">
             {mode === "upload"
               ? UPLOAD_STAGES.map((stage, idx) => {
-                  const stageDone = isDone || idx < uploadStageIdx
-                  const stageActive = !isDone && idx === uploadStageIdx
+                  const stageDone = allStagesDone || idx < uploadStageIdx
+                  const stageActive = !allStagesDone && idx === uploadStageIdx
                   return (
                     <div
                       key={stage.id}
@@ -417,9 +510,9 @@ export function RoadmapLoadingState({
                   )
                 })
               : GENERATE_STAGES.map((stage) => {
-                  const stageDone = isDone || elapsedSec >= stage.endSec
+                  const stageDone = allStagesDone || elapsedSec >= stage.endSec
                   const stageActive =
-                    !isDone && elapsedSec >= stage.startSec && elapsedSec < stage.endSec
+                    !allStagesDone && elapsedSec >= stage.startSec && elapsedSec < stage.endSec
                   return (
                     <div
                       key={stage.id}
