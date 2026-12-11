@@ -208,6 +208,7 @@ export function RoadmapLoadingState({
   const lastProcessedRef = React.useRef<number>(processedCount)
   const onFinishCompleteRef = React.useRef(onFinishComplete)
   onFinishCompleteRef.current = onFinishComplete
+  const hasFiredCompleteRef = React.useRef(false)
 
   if (lastProcessedRef.current !== processedCount) {
     lastProcessedRef.current = processedCount
@@ -215,6 +216,12 @@ export function RoadmapLoadingState({
   }
 
   const allStagesDone = isDone || isCompleting
+
+  React.useEffect(() => {
+    if (!isCompleting && !isDone) {
+      hasFiredCompleteRef.current = false
+    }
+  }, [isCompleting, isDone])
 
   React.useEffect(() => {
     if (allStagesDone) return
@@ -272,40 +279,51 @@ export function RoadmapLoadingState({
   targetProgressRef.current = Math.max(targetProgressRef.current, targetProgress)
 
   React.useEffect(() => {
-    if (isCompleting) {
-      let rafId = 0
-      let dwellTimer: number | null = null
-      const startPct = Math.min(99.5, displayProgressRef.current)
-      const rampStart = performance.now()
-      const rampDurationMs = 300
+    if (!isCompleting) return
 
-      const stepRamp = (now: number) => {
-        const t = Math.min(1, (now - rampStart) / rampDurationMs)
-        const eased = 1 - Math.pow(1 - t, 3)
-        const next = startPct + (100 - startPct) * eased
-        displayProgressRef.current = next
-        setDisplayProgress(next)
+    let rafId = 0
+    let dwellTimer: number | null = null
+    const startPct = Math.min(99.5, displayProgressRef.current)
+    const rampStart = performance.now()
+    const rampDurationMs = 300
 
-        if (t < 1) {
-          rafId = window.requestAnimationFrame(stepRamp)
-        } else {
-          displayProgressRef.current = 100
-          setDisplayProgress(100)
-          dwellTimer = window.setTimeout(() => {
-            onFinishCompleteRef.current?.()
-          }, 200)
-        }
-      }
-
-      rafId = window.requestAnimationFrame(stepRamp)
-      return () => {
-        window.cancelAnimationFrame(rafId)
-        if (dwellTimer !== null) {
-          window.clearTimeout(dwellTimer)
-        }
-      }
+    const fireCompleteOnce = () => {
+      if (hasFiredCompleteRef.current) return
+      hasFiredCompleteRef.current = true
+      onFinishCompleteRef.current?.()
     }
 
+    const failsafeTimer = window.setTimeout(fireCompleteOnce, 700)
+
+    const stepRamp = (now: number) => {
+      const t = Math.min(1, (now - rampStart) / rampDurationMs)
+      const eased = 1 - Math.pow(1 - t, 3)
+      const next = startPct + (100 - startPct) * eased
+
+      if (t >= 1 || next >= 99.5 || Math.abs(100 - next) < 0.5) {
+        displayProgressRef.current = 100
+        setDisplayProgress(100)
+        dwellTimer = window.setTimeout(fireCompleteOnce, 200)
+        return
+      }
+
+      displayProgressRef.current = next
+      setDisplayProgress(next)
+      rafId = window.requestAnimationFrame(stepRamp)
+    }
+
+    rafId = window.requestAnimationFrame(stepRamp)
+    return () => {
+      window.cancelAnimationFrame(rafId)
+      window.clearTimeout(failsafeTimer)
+      if (dwellTimer !== null) {
+        window.clearTimeout(dwellTimer)
+      }
+    }
+  }, [isCompleting])
+
+  React.useEffect(() => {
+    if (isCompleting) return
     if (isDone) {
       displayProgressRef.current = 100
       setDisplayProgress(100)

@@ -1221,12 +1221,18 @@ function RoadmapContent() {
   })
 
   const handleGenerateFinishComplete = React.useCallback(() => {
-    if (!readyToCommitRoadmap) return
     const commit = pendingAutoOpenCommitRef.current
     pendingAutoOpenCommitRef.current = null
     setReadyToCommitRoadmap(false)
-    commit?.()
-  }, [readyToCommitRoadmap])
+    if (commit) {
+      commit()
+    } else {
+      setPendingGeneratedRoadmap(null)
+      setNodesGenProgress(null)
+      setIsPipelineCompleting(false)
+      setIsGenerating(false)
+    }
+  }, [])
 
   React.useEffect(() => {
     if (!activeGroupId || !isUuid(activeGroupId) || isGenerating) return
@@ -1539,8 +1545,6 @@ function RoadmapContent() {
       const nodes = Array.isArray(finalResult.nodes) ? finalResult.nodes : []
       if (controller.signal.aborted) return
 
-      setIsPipelineCompleting(true)
-
       const latestGroups = await listGroups().catch(() => null)
       if (controller.signal.aborted) return
       const refreshedGroup = latestGroups?.find((g) => g.id === targetGroupId)
@@ -1598,6 +1602,7 @@ function RoadmapContent() {
         setIsGenerating(false)
       }
       setReadyToCommitRoadmap(true)
+      setIsPipelineCompleting(true)
     } catch (err: any) {
       if (controller.signal.aborted || err?.name === "AbortError") return
       pendingAutoOpenCommitRef.current = null
@@ -2935,7 +2940,6 @@ function RoadmapContent() {
             {(isGenerating || pendingGeneratedRoadmap !== null) && (() => {
               const displayStage = getPipelineDisplay(pipelineStage, pipelineElapsedSec)
               const isCompletingGen = isPipelineCompleting || Boolean(pendingGeneratedRoadmap)
-              const isDone = isCompletingGen && pipelineSmooth.isFinished && !readyToCommitRoadmap
               const totalFilesCount = pendingGeneratedRoadmap?.filesCount || Math.max(1, activeFiles.length)
               const liveStatusText = isCompletingGen
                 ? "Skill tree ready!"
@@ -2948,7 +2952,6 @@ function RoadmapContent() {
                   title={isCompletingGen ? "Roadmap Ready" : "Generating Learning Roadmap"}
                   subtitle={generatingLabel}
                   statusText={liveStatusText}
-                  isDone={isDone}
                   isCompleting={isCompletingGen}
                   externalProgress={pipelineSmooth.displayProgress}
                   onCancel={handleCancelGeneration}
