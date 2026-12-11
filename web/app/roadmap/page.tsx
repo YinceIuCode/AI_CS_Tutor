@@ -5,6 +5,7 @@ import Link from "next/link"
 import { useRouter, useSearchParams, usePathname } from "next/navigation"
 import { useQueryClient } from "@tanstack/react-query"
 import {
+  AlertCircle,
   ArrowRight,
   CheckCircle2,
   Clock,
@@ -231,7 +232,11 @@ function RoadmapContent() {
   const [nodeFilter, setNodeFilter] = React.useState<"in_progress" | "completed" | "all">(
     () => urlFilter || "all"
   )
-  const [refreshToast, setRefreshToast] = React.useState<string | null>(null)
+  const [refreshToast, setRefreshToast] = React.useState<{
+    message: string
+    variant: "success" | "error"
+  } | null>(null)
+  const toastTimerRef = React.useRef<number | null>(null)
 
   React.useEffect(() => {
     if (!isInitializing && !isAuthenticated) {
@@ -580,12 +585,20 @@ function RoadmapContent() {
 
   const isGeneratedReady = Boolean(!isGenerating && roadmapData && roadmapData.nodes?.length)
 
-  const showToastNotice = React.useCallback((message: string) => {
-    setRefreshToast(message)
-    window.setTimeout(() => {
-      setRefreshToast((cur) => (cur === message ? null : cur))
-    }, 2800)
-  }, [])
+  const showToastNotice = React.useCallback(
+    (message: string, variant: "success" | "error" = "success", durationMs?: number) => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current)
+      }
+      setRefreshToast({ message, variant })
+      const timeout = durationMs ?? (variant === "error" ? 7500 : 3000)
+      toastTimerRef.current = window.setTimeout(() => {
+        setRefreshToast((cur) => (cur?.message === message ? null : cur))
+        toastTimerRef.current = null
+      }, timeout)
+    },
+    []
+  )
 
   const scheduleFileIndexing = React.useCallback((groupId: string, fileIds: string[]) => {
     window.setTimeout(() => {
@@ -1335,7 +1348,7 @@ function RoadmapContent() {
       }
 
       if (!res.synced) {
-        setRefreshToast(res.message || "All documents are already synced.")
+        showToastNotice(res.message || "All documents are already synced.", "success", 4000)
       } else {
         const parts: string[] = []
         if (res.added_nodes_count > 0) {
@@ -1346,15 +1359,20 @@ function RoadmapContent() {
             `${res.updated_nodes_count} ${res.updated_nodes_count === 1 ? "node" : "nodes"} marked Update Available`
           )
         }
-        setRefreshToast(parts.length > 0 ? `Synced: ${parts.join(", ")}` : "Roadmap synced.")
+        showToastNotice(
+          parts.length > 0 ? `Synced: ${parts.join(", ")}` : "Roadmap synced.",
+          "success",
+          4000
+        )
       }
-      window.setTimeout(() => setRefreshToast(null), 4000)
     } catch (err: any) {
-      setUploadError(err?.message || "Failed to sync roadmap with new documents.")
+      const msg = err?.message || "Failed to sync roadmap with new documents."
+      setUploadError(msg)
+      showToastNotice(msg, "error", 7500)
     } finally {
       setIsSyncingRoadmap(false)
     }
-  }, [activeGroup, isSyncingRoadmap, isGenerating, currentUser?.id, queryClient])
+  }, [activeGroup, isSyncingRoadmap, isGenerating, currentUser?.id, queryClient, showToastNotice])
 
   const handleGenerateFromActiveGroup = React.useCallback(async () => {
     if (!activeGroup || activeGroup.files.length === 0 || isGenerating) return
@@ -1543,7 +1561,7 @@ function RoadmapContent() {
       )
       const cleanErrMsg = rawErrMsg.replace(/^422:\s*/i, "").trim()
       setUploadError(cleanErrMsg)
-      showToastNotice(cleanErrMsg)
+      showToastNotice(cleanErrMsg, "error", 7500)
       setIsPipelineCompleting(false)
       setIsGenerating(false)
     } finally {
@@ -1714,7 +1732,9 @@ function RoadmapContent() {
         (f) => f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf")
       )
       if (!files.length) {
-        setUploadError("Please select valid PDF files (.pdf).")
+        const msg = "Please select valid PDF files (.pdf)."
+        setUploadError(msg)
+        showToastNotice(msg, "error", 6500)
         return
       }
       setUploadError(null)
@@ -1722,7 +1742,9 @@ function RoadmapContent() {
       let targetGroup = activeGroup
       if (!targetGroup) {
         if (courseGroups.length >= MAX_COURSE_GROUPS) {
-          setUploadError(`Max ${MAX_COURSE_GROUPS}/${MAX_COURSE_GROUPS} course groups reached.`)
+          const msg = `Max ${MAX_COURSE_GROUPS}/${MAX_COURSE_GROUPS} course groups reached.`
+          setUploadError(msg)
+          showToastNotice(msg, "error", 6500)
           return
         }
         try {
@@ -1733,7 +1755,9 @@ function RoadmapContent() {
           setCachedActiveGroupId(currentUser?.id, targetGroup.id)
           syncRoadmapUrl(targetGroup.id, nodeFilter)
         } catch (err: any) {
-          setUploadError(err?.message || "Failed to create course group for upload.")
+          const msg = err?.message || "Failed to create course group for upload."
+          setUploadError(msg)
+          showToastNotice(msg, "error", 7500)
           return
         }
       }
@@ -1770,7 +1794,7 @@ function RoadmapContent() {
       const isBatch = total > 1
       let completedCount = 0
       let cacheHitCount = 0
-      const failedFiles: string[] = []
+      const failedDetails: Array<{ name: string; reason: string }> = []
 
       setUploadProgress({ completed: 0, total, currentFile: files[0]?.name })
 
@@ -1795,9 +1819,13 @@ function RoadmapContent() {
               }
             }
           } catch (err: any) {
-            failedFiles.push(file.name)
+            const reason =
+              (typeof err?.message === "string" && err.message.trim()) ||
+              `Không thể tải lên "${file.name}". Vui lòng kiểm tra định dạng và nội dung tài liệu.`
+            failedDetails.push({ name: file.name, reason })
             if (!isBatch) {
-              setUploadError(err?.message || `Failed to upload "${file.name}".`)
+              setUploadError(reason)
+              showToastNotice(reason, "error", 7500)
             }
           } finally {
             completedCount += 1
@@ -1810,20 +1838,21 @@ function RoadmapContent() {
         }
       } finally {
         setUploadProgress(null)
+        if (stageFileInputRef.current) {
+          stageFileInputRef.current.value = ""
+        }
       }
 
       if (isBatch) {
         const succeededCount = uploadedDocs.length
-        if (failedFiles.length > 0) {
-          const preview = failedFiles.slice(0, 2).join(", ")
-          setUploadError(
-            `Failed to upload ${failedFiles.length}/${total} file(s): ${preview}${
-              failedFiles.length > 2 ? "..." : ""
-            }`
-          )
-          showToastNotice(
-            `Loaded ${succeededCount}/${total} files (${failedFiles.length} failed)`
-          )
+        if (failedDetails.length > 0) {
+          const firstFailure = failedDetails[0]
+          const summary =
+            failedDetails.length === 1
+              ? `Từ chối "${firstFailure.name}": ${firstFailure.reason}`
+              : `Từ chối ${failedDetails.length}/${total} file (ví dụ "${firstFailure.name}"): ${firstFailure.reason}`
+          setUploadError(summary)
+          showToastNotice(summary, "error", 8000)
         } else if (cacheHitCount > 0) {
           showToastNotice(
             `Loaded ${succeededCount}/${total} files (${cacheHitCount} instant cache ${
@@ -1871,6 +1900,7 @@ function RoadmapContent() {
       )
       if (!files.length) return
 
+      let uploadedAny = false
       if (isUuid(activeGroup.id)) {
         for (const file of files) {
           try {
@@ -1878,16 +1908,22 @@ function RoadmapContent() {
               role: "lecture",
               pinnedNodeIds: [nodeId],
             })
+            uploadedAny = true
             setCourseGroups((prev) =>
               prev.map((g) =>
                 g.id === activeGroup.id ? { ...g, files: [...g.files, uploaded] } : g
               )
             )
           } catch (err: any) {
-            setUploadError(err?.message || `Failed to upload "${file.name}".`)
+            const reason =
+              (typeof err?.message === "string" && err.message.trim()) ||
+              `Failed to upload "${file.name}".`
+            setUploadError(reason)
+            showToastNotice(reason, "error", 7500)
           }
         }
       } else {
+        uploadedAny = true
         const now = Date.now()
         const pinnedFiles: RagFile[] = files.map((file, idx) => {
           const metrics = estimatePdfMetrics(file.size)
@@ -1915,8 +1951,10 @@ function RoadmapContent() {
         )
       }
 
-      const node = mergedActiveNodes.find((n: any) => n.id === nodeId)
-      showToastNotice(`Pinned "${files[0].name}" to ${node?.label || nodeId}.`)
+      if (uploadedAny) {
+        const node = mergedActiveNodes.find((n: any) => n.id === nodeId)
+        showToastNotice(`Pinned "${files[0].name}" to ${node?.label || nodeId}.`)
+      }
     },
     [activeGroup, mergedActiveNodes, scheduleFileIndexing, showToastNotice]
   )
@@ -2128,6 +2166,8 @@ function RoadmapContent() {
           retryFileInputRef.current?.click()
         } else {
           const message = err?.message || "Failed to retry document indexing."
+          setUploadError(message)
+          showToastNotice(message, "error", 7500)
           setCourseGroups((prev) =>
             prev.map((g) =>
               g.id === groupId
@@ -2151,7 +2191,7 @@ function RoadmapContent() {
         })
       }
     },
-    [retryingFileIds]
+    [retryingFileIds, showToastNotice]
   )
 
   const handleRetryFile = React.useCallback(
@@ -2525,6 +2565,16 @@ function RoadmapContent() {
                       <p className="mt-3 text-xs text-slate-400/70">
                         Academic PDFs only • Original files stay private.
                       </p>
+
+                      {uploadError && (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="mt-4 flex w-full items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-left text-xs leading-relaxed text-rose-600 dark:text-rose-200"
+                        >
+                          <AlertCircle className="mt-0.5 size-4 shrink-0 text-rose-500 dark:text-rose-400" />
+                          <span className="flex-1">{uploadError}</span>
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div
@@ -3350,9 +3400,28 @@ function RoadmapContent() {
       />
 
       {refreshToast && (
-        <div className="fixed right-5 bottom-5 z-50 flex items-center gap-2 rounded-lg border border-[#bb9af7]/50 bg-[#16161e] px-3.5 py-2 font-mono text-xs text-[#c0caf5] shadow-xl">
-          <CheckCircle2 className="size-4 text-emerald-400" />
-          <span>{refreshToast}</span>
+        <div
+          role={refreshToast.variant === "error" ? "alert" : "status"}
+          className={`fixed right-5 bottom-5 z-[70] flex max-w-md items-start gap-2.5 rounded-xl border px-4 py-3 text-xs leading-relaxed shadow-2xl backdrop-blur-md ${
+            refreshToast.variant === "error"
+              ? "border-rose-500/60 bg-rose-950/95 text-rose-100"
+              : "border-[#bb9af7]/50 bg-[#16161e]/95 font-mono text-[#c0caf5]"
+          }`}
+        >
+          {refreshToast.variant === "error" ? (
+            <AlertCircle className="mt-0.5 size-4 shrink-0 text-rose-400" />
+          ) : (
+            <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-400" />
+          )}
+          <span className="flex-1">{refreshToast.message}</span>
+          <button
+            type="button"
+            onClick={() => setRefreshToast(null)}
+            aria-label="Dismiss notification"
+            className="ml-1 shrink-0 rounded p-0.5 opacity-70 hover:opacity-100 transition-opacity cursor-pointer"
+          >
+            <X className="size-3.5" />
+          </button>
         </div>
       )}
     </div>

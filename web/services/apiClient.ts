@@ -148,6 +148,44 @@ async function rawFetchWithAuth(
   return response
 }
 
+export function extractApiErrorMessage(data: any, status: number): string {
+  const extractField = (val: any): string => {
+    if (typeof val === "string") return val.trim()
+    if (Array.isArray(val)) {
+      return val
+        .map((item) => {
+          if (typeof item === "string") return item.trim()
+          if (item && typeof item === "object") {
+            return String(
+              item.reason_vi || item.reason || item.message || item.msg || item.detail || ""
+            ).trim()
+          }
+          return ""
+        })
+        .filter(Boolean)
+        .join("; ")
+    }
+    if (val && typeof val === "object") {
+      return String(
+        val.reason_vi || val.reason || val.message || val.msg || val.detail || val.error || ""
+      ).trim()
+    }
+    return ""
+  }
+
+  if (typeof data === "string" && data.trim()) {
+    return data.trim()
+  }
+  if (typeof data === "object" && data !== null) {
+    const candidates = [data.detail, data.message, data.error, data.reason_vi, data.reason]
+    for (const candidate of candidates) {
+      const parsed = extractField(candidate)
+      if (parsed) return parsed
+    }
+  }
+  return `Request failed with status ${status}`
+}
+
 async function request<T = any>(
   endpoint: string,
   options: ApiRequestOptions = {}
@@ -164,11 +202,7 @@ async function request<T = any>(
   const data = isJson ? await response.json().catch(() => null) : await response.text()
 
   if (!response.ok) {
-    const errorMessage =
-      (typeof data === "object" &&
-        data !== null &&
-        (data.message || data.detail || data.error)) ||
-      `Request failed with status ${response.status}`
+    const errorMessage = extractApiErrorMessage(data, response.status)
     const retryAfter =
       typeof data === "object" && data !== null ? data.details?.retryAfter : undefined
     throw new ApiError(errorMessage, response.status, data, retryAfter)

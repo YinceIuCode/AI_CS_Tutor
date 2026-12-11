@@ -1,4 +1,4 @@
-import { apiClient, type SseEvent } from "./apiClient"
+import { ApiError, apiClient, extractApiErrorMessage, type SseEvent } from "./apiClient"
 
 export type RagFileStatus = "reading" | "indexing" | "indexed" | "cached" | "error"
 export type RagIngestionStage = "queued" | "extracting" | "embedding" | "saving" | "done" | "error"
@@ -187,6 +187,22 @@ export async function uploadGroupPdf(
     `/api/groups/${encodeURIComponent(groupId)}/documents`,
     formData
   )
+  const rejectedList = Array.isArray(res?.rejected)
+    ? res.rejected
+    : Array.isArray(res?.errors)
+    ? res.errors
+    : Array.isArray(res?.failed)
+    ? res.failed
+    : []
+  if (rejectedList.length > 0 || (typeof res?.failed === "number" && res.failed > 0)) {
+    const firstItem = rejectedList[0]
+    const reason =
+      (typeof firstItem === "string"
+        ? firstItem
+        : firstItem?.reason_vi || firstItem?.reason || firstItem?.message || firstItem?.detail) ||
+      extractApiErrorMessage(res, 422)
+    throw new ApiError(`${file.name}: ${reason}`, 422, res)
+  }
   return mapBackendDocument(res?.document || res?.data?.document || res?.data || res)
 }
 
