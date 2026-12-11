@@ -105,9 +105,6 @@ export function CourseGroupSwitcher({
           <span className="truncate">
             {activeGroup ? activeGroup.name : "No Course"}
           </span>
-          <span className="shrink-0 font-mono text-[10.5px] font-semibold text-[#4B5563] dark:text-[#bb9af7] tabular-nums">
-            ({groups.length}/{MAX_COURSE_GROUPS})
-          </span>
           <ChevronDown
             className={`size-3.5 shrink-0 text-[#4B5563] dark:text-[#787c99] transition-transform duration-150 ${
               isDropdownOpen ? "rotate-180" : ""
@@ -137,21 +134,25 @@ export function CourseGroupSwitcher({
       </div>
 
       {isDropdownOpen && (
-        <div className="absolute top-[calc(100%+8px)] left-1/2 -translate-x-1/2 z-50 w-[300px] overflow-hidden rounded-xl border border-[#D1D8E3] dark:border-[#292e42] bg-[#FFFFFF] dark:bg-[#16161e] shadow-2xl">
-          <div className="flex items-center justify-between border-b border-[#E2E8F0] dark:border-[#292e42] px-3 py-2">
-            <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#4B5563] dark:text-[#787c99]">
-              Course Groups ({groups.length}/{MAX_COURSE_GROUPS})
+        <div className="absolute top-[calc(100%+8px)] left-1/2 -translate-x-1/2 z-50 w-72 rounded-xl border border-[#D1D8E3] bg-white/95 p-2 shadow-2xl shadow-slate-900/15 backdrop-blur-xl dark:border-white/15 dark:bg-[#0f1526]/95 dark:shadow-black/70">
+          <div className="flex items-center justify-between px-2 pt-0.5 pb-2 border-b border-slate-200/80 dark:border-white/10">
+            <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Course Groups
+            </span>
+            <span className="rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 font-mono text-[10px] font-bold text-indigo-600 tabular-nums dark:text-indigo-300">
+              {groups.length} / {MAX_COURSE_GROUPS}
             </span>
           </div>
 
-          <div className="max-h-[240px] overflow-y-auto p-1.5 space-y-1">
+          <div className="mt-1.5 max-h-[240px] space-y-1 overflow-y-auto">
             {groups.length === 0 ? (
-              <p className="px-3 py-4 text-center text-xs text-[#787c99]">
+              <p className="px-3 py-4 text-center text-xs text-slate-400">
                 No course groups yet. Create one below or upload PDFs.
               </p>
             ) : (
               groups.map((group) => {
                 const isActive = group.id === activeGroupId
+                const nodeCount = group.roadmap?.nodes?.length || 0
                 return (
                   <div
                     key={group.id}
@@ -161,16 +162,18 @@ export function CourseGroupSwitcher({
                         setIsDropdownOpen(false)
                       }
                     }}
-                    className={`flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 transition-colors cursor-pointer ${
+                    className={`group flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 transition-colors cursor-pointer ${
                       isActive
-                        ? "bg-[#EEF2FF] dark:bg-[#24283b] text-[#4F46E5] dark:text-white"
-                        : "hover:bg-[#F1F5F9] dark:hover:bg-[#1a1b26] text-[#111827] dark:text-[#c0caf5]"
+                        ? "border-indigo-500/40 bg-indigo-500/15 text-indigo-700 dark:text-white"
+                        : "border-transparent text-slate-900 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-white/[0.05]"
                     }`}
                   >
-                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
                       <span
-                        className={`size-2 shrink-0 rounded-full ${
-                          group.roadmap ? "bg-emerald-400" : "bg-[#565f89]"
+                        className={`size-2 shrink-0 rounded-full transition-all ${
+                          isActive
+                            ? "bg-indigo-400 shadow-[0_0_8px_rgba(129,140,248,0.8)]"
+                            : "bg-slate-400/60 dark:bg-slate-600/60"
                         }`}
                       />
                       {editingGroupId === group.id ? (
@@ -185,24 +188,34 @@ export function CourseGroupSwitcher({
                             if (e.key === "Enter") commitRename(group.id)
                             if (e.key === "Escape") setEditingGroupId(null)
                           }}
-                          className="min-w-0 flex-1 rounded border border-[#7aa2f7] bg-[#FFFFFF] dark:bg-[#16161e] px-1.5 py-0.5 text-xs font-bold text-[#111827] dark:text-white focus:outline-none"
+                          className="min-w-0 flex-1 rounded border border-indigo-400 bg-white px-1.5 py-0.5 text-xs font-bold text-slate-900 focus:outline-none dark:bg-[#0b0f19] dark:text-white"
                         />
                       ) : (
                         <div className="min-w-0">
                           <span className="block truncate text-xs font-bold">
                             {group.name}
                           </span>
-                          <span className="font-mono text-[9.5px] text-[#4B5563] dark:text-[#787c99]">
-                            {group.files.length} file{group.files.length !== 1 ? "s" : ""} •{" "}
-                            {group.roadmap ? `${group.roadmap.nodes.length} nodes` : "Empty roadmap"}
-                          </span>
+                          {nodeCount > 0 ? (
+                            <span className="block font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                              {group.files.length} file{group.files.length !== 1 ? "s" : ""} &middot; {nodeCount} node{nodeCount !== 1 ? "s" : ""}
+                            </span>
+                          ) : group.files.length > 0 ? (
+                            <span className="block font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                              {group.files.length} file{group.files.length !== 1 ? "s" : ""} &middot;{" "}
+                              <span className="italic text-slate-500">Empty roadmap</span>
+                            </span>
+                          ) : (
+                            <span className="block font-mono text-[10px] italic text-slate-500">
+                              Empty roadmap
+                            </span>
+                          )}
                         </div>
                       )}
                     </div>
 
                     <div className="flex shrink-0 items-center gap-0.5">
                       {isActive && editingGroupId !== group.id && (
-                        <Check className="mr-1 size-3.5 text-[#4F46E5] dark:text-[#7aa2f7]" />
+                        <Check className="mr-1 size-3.5 text-indigo-500 dark:text-indigo-400" />
                       )}
                       <button
                         type="button"
@@ -212,7 +225,7 @@ export function CourseGroupSwitcher({
                           setEditingName(group.name)
                         }}
                         title="Rename group"
-                        className="cursor-pointer rounded p-1 text-[#787c99] hover:text-[#111827] dark:hover:text-white"
+                        className="cursor-pointer rounded p-1 text-slate-400 opacity-40 transition-all group-hover:opacity-100 hover:bg-slate-200/70 hover:text-slate-800 dark:hover:bg-white/10 dark:hover:text-white"
                       >
                         <Pencil className="size-3" />
                       </button>
@@ -227,7 +240,7 @@ export function CourseGroupSwitcher({
                           void onDeleteGroup(group.id)
                         }}
                         title={deletingGroupId === group.id ? "Deleting..." : "Delete group"}
-                        className="inline-flex cursor-pointer items-center justify-center rounded p-1 text-[#787c99] hover:bg-red-500/15 hover:text-red-400"
+                        className="inline-flex cursor-pointer items-center justify-center rounded p-1 text-slate-400 opacity-40 transition-all group-hover:opacity-100 hover:bg-rose-500/10 hover:text-rose-400"
                       />
                     </div>
                   </div>
@@ -236,7 +249,7 @@ export function CourseGroupSwitcher({
             )}
           </div>
 
-          <div className="border-t border-[#E2E8F0] dark:border-[#292e42] bg-[#F8FAFC] dark:bg-[#1a1b26]/70 p-2">
+          <div className="mt-2 border-t border-slate-200/80 pt-2 dark:border-white/10">
             {isCreatingInline ? (
               <div className="flex items-center gap-1.5">
                 <input
@@ -249,7 +262,7 @@ export function CourseGroupSwitcher({
                     if (e.key === "Escape") setIsCreatingInline(false)
                   }}
                   placeholder="e.g. CS102 - OOP"
-                  className="h-8 min-w-0 flex-1 rounded-md border border-[#D1D8E3] dark:border-[#3b4261] bg-[#FFFFFF] dark:bg-[#16161e] px-2.5 text-xs text-[#111827] dark:text-white placeholder:text-[#787c99] focus:border-[#7aa2f7] focus:outline-none"
+                  className="h-8 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-white/15 dark:bg-[#0b0f19] dark:text-white dark:placeholder:text-slate-500"
                 />
                 <ActionButton
                   isLoading={isCreatingGroup}
@@ -257,7 +270,7 @@ export function CourseGroupSwitcher({
                   spinnerClassName="size-3"
                   onClick={() => void submitNewGroup()}
                   disabled={!newGroupName.trim()}
-                  className="inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md bg-[#4F46E5] dark:bg-[#7aa2f7] px-2.5 text-xs font-bold text-white dark:text-[#16161e] disabled:opacity-45"
+                  className="inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-2.5 text-xs font-semibold text-white transition-colors hover:bg-indigo-500 disabled:opacity-45"
                 >
                   <span>Add</span>
                 </ActionButton>
@@ -267,11 +280,11 @@ export function CourseGroupSwitcher({
                 type="button"
                 disabled={isAtLimit}
                 onClick={() => setIsCreatingInline(true)}
-                className="flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-dashed border-[#4F46E5]/50 dark:border-[#7aa2f7]/40 bg-[#EEF2FF]/70 dark:bg-[#7aa2f7]/10 text-xs font-bold text-[#4F46E5] dark:text-[#7aa2f7] hover:bg-[#4F46E5] hover:text-white dark:hover:bg-[#7aa2f7] dark:hover:text-[#16161e] disabled:cursor-not-allowed disabled:opacity-45 transition-colors"
+                className="flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-dashed border-slate-300 text-xs font-semibold text-slate-600 transition-colors hover:border-indigo-400/60 hover:bg-indigo-500/10 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-45 dark:border-white/15 dark:text-slate-300 dark:hover:border-indigo-400/60 dark:hover:bg-indigo-500/10 dark:hover:text-indigo-300"
               >
                 <Plus className="size-3.5" />
                 <span>
-                  {isAtLimit ? `Max ${MAX_COURSE_GROUPS}/${MAX_COURSE_GROUPS} Groups Reached` : "New Group"}
+                  {isAtLimit ? `Max ${MAX_COURSE_GROUPS}/${MAX_COURSE_GROUPS} Groups Reached` : "New Course Group"}
                 </span>
               </button>
             )}

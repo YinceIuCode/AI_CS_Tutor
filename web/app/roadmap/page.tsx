@@ -2496,13 +2496,19 @@ function RoadmapContent() {
                         Generate Your Interactive Skill Tree
                       </h2>
 
-                      <p className="mb-2 max-w-sm text-xs leading-relaxed text-[#4B5563] dark:text-[#787c99]">
+                      <p
+                        className={`max-w-sm text-xs leading-relaxed text-[#4B5563] dark:text-[#787c99] ${
+                          courseGroups.length === 0 ? "mb-2" : "mb-5"
+                        }`}
+                      >
                         Upload your syllabus &amp; lecture PDFs to build an interactive skill tree.
                       </p>
 
-                      <p className="mb-5 max-w-md text-xs leading-relaxed text-slate-400">
-                        Tip: Uploading PDFs will automatically create your first course, or click &ldquo;+ New Course&rdquo; above.
-                      </p>
+                      {courseGroups.length === 0 && (
+                        <p className="mb-5 max-w-md text-xs leading-relaxed text-slate-400">
+                          Tip: Uploading PDFs will automatically create your first course, or click &ldquo;+ New Course&rdquo; above.
+                        </p>
+                      )}
 
                       <button
                         type="button"
