@@ -1202,7 +1202,7 @@ def evaluate_group_grounding(
             )
             has_existing_tasks = _node_has_generated_content(node)
             has_affecting_doc = any(_doc_affects_node_for_update(d, node) for d in group_docs)
-            if matches or has_mapped_indexed_doc:
+            if len(matches) > 0:
                 resolved_status = (
                     "update_available"
                     if (only_ungrounded and has_existing_tasks and has_affecting_doc)
@@ -1218,8 +1218,8 @@ def evaluate_group_grounding(
                 flush=True,
             )
         else:
-            resolved_status = "grounded" if has_mapped_indexed_doc else "ungrounded"
-            if has_mapped_indexed_doc or not only_ungrounded:
+            resolved_status = "ungrounded"
+            if not only_ungrounded:
                 status_updates[node_id] = resolved_status
             print(
                 f"[grounding] node={node_id} top_score=0.000 matched=0 mapped_doc={has_mapped_indexed_doc} -> {resolved_status}",
@@ -1259,15 +1259,22 @@ def generate_group_skeleton(
     if not group or str(group.get("user_id")) != str(user_id):
         raise ValueError("Course group not found or access denied.")
 
+    all_docs = DatabaseService.get_documents_by_group(group_id)
+    if not all_docs:
+        raise ValueError("Please upload at least one Syllabus or Lecture PDF before generating.")
+
+    total_valid_chunks = sum(int(d.get("chunks_count") or 0) for d in all_docs)
+    if total_valid_chunks == 0:
+        raise HTTPException(
+            status_code=422,
+            detail="Không có nội dung tài liệu hợp lệ (0 chunks) để tạo lộ trình.",
+        )
+
     bump_group_generation_epoch(group_id)
     try:
         DatabaseService.clear_user_progress_for_group(user_id, group_id)
     except Exception:
         logger.warning("Failed to clear previous progress for group=%s", group_id)
-
-    all_docs = DatabaseService.get_documents_by_group(group_id)
-    if not all_docs:
-        raise ValueError("Please upload at least one Syllabus or Lecture PDF before generating.")
 
     _emit(
         {
@@ -1284,7 +1291,6 @@ def generate_group_skeleton(
     versioned_syllabus_hash = (
         f"{ROADMAP_CACHE_VERSION}:{raw_syllabus_hash}" if raw_syllabus_hash else None
     )
-    total_valid_chunks = sum(int(d.get("chunks_count") or 0) for d in all_docs)
 
     _emit(
         {
