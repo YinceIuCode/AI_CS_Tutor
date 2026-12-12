@@ -347,11 +347,58 @@ function WorkspaceViewInner({
 
   const hasLoadedRealNode = Boolean(dynamicNode && dynamicNode.id === resolvedNodeId)
   const vitality = useNodeVitality(currentUser?.id, node.id)
-  const [dismissedStuckBanner, setDismissedStuckBanner] = React.useState(false)
+  const [dismissedStuckTasks, setDismissedStuckTasks] = React.useState<Record<string, boolean>>({})
+  const [quizFailedAttempts, setQuizFailedAttempts] = React.useState<number>(0)
+  const [codingLocalFailedAttempts, setCodingLocalFailedAttempts] = React.useState<number>(0)
+
   React.useEffect(() => {
-    setDismissedStuckBanner(false)
-  }, [vitality.consecutiveFailures, activeTask.id])
-  const isStuck = vitality.consecutiveFailures >= 3 && !dismissedStuckBanner
+    if (typeof window === "undefined") return
+    const uid = currentUser?.id || "anon"
+    try {
+      const qRaw = window.localStorage.getItem(`offbyone_quiz_attempts_${uid}_${node.id}`)
+      const qParsed = qRaw ? parseInt(qRaw, 10) : 0
+      setQuizFailedAttempts(Number.isFinite(qParsed) && qParsed > 0 ? qParsed : 0)
+    } catch {
+      setQuizFailedAttempts(0)
+    }
+    try {
+      const cRaw = window.localStorage.getItem(`offbyone_coding_attempts_${uid}_${node.id}`)
+      const cParsed = cRaw ? parseInt(cRaw, 10) : 0
+      setCodingLocalFailedAttempts(Number.isFinite(cParsed) && cParsed > 0 ? cParsed : 0)
+    } catch {
+      setCodingLocalFailedAttempts(0)
+    }
+  }, [currentUser?.id, node.id])
+
+  const incrementQuizFailedAttempts = React.useCallback(() => {
+    setQuizFailedAttempts((prev) => {
+      const next = prev + 1
+      if (typeof window !== "undefined") {
+        try {
+          window.localStorage.setItem(
+            `offbyone_quiz_attempts_${currentUser?.id || "anon"}_${node.id}`,
+            String(next)
+          )
+        } catch {}
+      }
+      return next
+    })
+  }, [currentUser?.id, node.id])
+
+  const incrementCodingFailedAttempts = React.useCallback(() => {
+    setCodingLocalFailedAttempts((prev) => {
+      const next = prev + 1
+      if (typeof window !== "undefined") {
+        try {
+          window.localStorage.setItem(
+            `offbyone_coding_attempts_${currentUser?.id || "anon"}_${node.id}`,
+            String(next)
+          )
+        } catch {}
+      }
+      return next
+    })
+  }, [currentUser?.id, node.id])
   const expectedTaskTypes = React.useMemo<WorkspaceMode[]>(() => {
     const rawExpected =
       (dynamicNode as any)?.expectedTaskTypes ||
@@ -824,6 +871,51 @@ function WorkspaceViewInner({
   const [selectedProblemFilter, setSelectedProblemFilter] = React.useState<string>("all")
   const [reviewingSubmission, setReviewingSubmission] =
     React.useState<SubmissionRecord | null>(null)
+
+  const failedSubmissionsCount = React.useMemo(
+    () =>
+      nodeSubmissions.filter(
+        (s) =>
+          String(s.verdict || "").toUpperCase() !== "AC" &&
+          String(s.status || "").toLowerCase() !== "success"
+      ).length,
+    [nodeSubmissions]
+  )
+  const codingFailedAttempts = Math.max(codingLocalFailedAttempts, failedSubmissionsCount)
+
+  const isQuizTaskCompleted = React.useMemo(() => {
+    const quizTask = node.tasks.find((t) => t.type === "quiz")
+    return quizTask
+      ? isTaskCompleted(quizTask.id, quizTask.status, (quizTask as any).completed)
+      : false
+  }, [node.tasks, isTaskCompleted])
+
+  const isCodingTaskCompleted = React.useMemo(() => {
+    const codingTask = node.tasks.find((t) => t.type === "coding")
+    return codingTask
+      ? isTaskCompleted(codingTask.id, codingTask.status, (codingTask as any).completed)
+      : false
+  }, [node.tasks, isTaskCompleted])
+
+  const isCurrentTaskCompleted =
+    activeMode === "quiz"
+      ? isQuizTaskCompleted
+      : activeMode === "coding"
+      ? isCodingTaskCompleted
+      : isTaskCompleted(activeTask.id, activeTask.status, (activeTask as any).completed)
+
+  const activeTaskFailedAttempts =
+    activeMode === "quiz"
+      ? quizFailedAttempts
+      : activeMode === "coding"
+      ? codingFailedAttempts
+      : 0
+
+  const isStuck =
+    (activeMode === "quiz" || activeMode === "coding") &&
+    !isCurrentTaskCompleted &&
+    activeTaskFailedAttempts >= 3 &&
+    !dismissedStuckTasks[activeTask.id]
 
   const resolvedStarterCode =
     effectiveTaskDetail?.starterCode || effectiveTaskDetail?.initialCode || ""
@@ -1804,6 +1896,7 @@ function WorkspaceViewInner({
     const wrongCount = quizQuestions.length - correctCount
     if (wrongCount > 0 || !passedQuiz) {
       vitality.loseHeart(1)
+      incrementQuizFailedAttempts()
     }
 
     if (passedQuiz) {
@@ -2324,6 +2417,7 @@ function WorkspaceViewInner({
         setHasNewHintAlert(false)
       } else {
         vitality.loseHeart(1)
+        incrementCodingFailedAttempts()
         setCodeRunOutcome("warning")
         setHasNewHintAlert(activeTool !== "tutor")
       }
@@ -3405,10 +3499,10 @@ function WorkspaceViewInner({
                             <span>Quick Helper</span>
                           </div>
                           <span
-                            title={`Failed attempts on this node: ${vitality.heartsLostTotal}`}
+                            title={`Failed quiz attempts: ${quizFailedAttempts}`}
                             className="font-mono text-[10px] font-semibold text-[#6B7280] dark:text-slate-400"
                           >
-                            Attempts: {vitality.heartsLostTotal}/{vitality.maxHearts}
+                            Attempts: {quizFailedAttempts}/{vitality.maxHearts}
                           </span>
                         </div>
 
@@ -3630,25 +3724,29 @@ function WorkspaceViewInner({
 
                         <div className="flex shrink-0 items-center gap-1.5">
                           <span
-                            title={`Failed attempts on this node: ${vitality.heartsLostTotal} (used for Node Rank)`}
+                            title={`Failed coding attempts: ${codingFailedAttempts}`}
                             className={cn(
                               "hidden sm:inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-[10.5px] font-semibold",
-                              vitality.heartsLostTotal >= 3
+                              codingFailedAttempts >= 3
                                 ? "border-amber-500/40 bg-amber-500/10 text-amber-400"
                                 : "border-[#D1D8E3] dark:border-slate-800 bg-[#FFFFFF] dark:bg-[#121520] text-[#6B7280] dark:text-slate-400"
                             )}
                           >
-                            Attempts: {vitality.heartsLostTotal}/{vitality.maxHearts}
+                            Attempts: {codingFailedAttempts}/{vitality.maxHearts}
                           </span>
                           <ActionButton
                             isLoading={isRegeneratingCoding}
-                            disabled={executionStatus === "running" || isTracing}
+                            disabled={!isCodingTaskCompleted || executionStatus === "running" || isTracing}
                             loadingText="Generating new problem..."
                             icon={<Sparkles className="size-3 text-violet-500 dark:text-violet-400" />}
                             spinnerClassName="size-3"
                             onClick={() => void handleGenerateNewCoding()}
-                            title="Generate a fresh coding challenge for this module"
-                            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-violet-300/80 bg-violet-50 px-2.5 text-[11px] font-bold text-violet-700 hover:bg-violet-100 disabled:opacity-60 disabled:cursor-not-allowed dark:border-violet-500/40 dark:bg-violet-500/15 dark:text-violet-200 dark:hover:bg-violet-500/25 transition-colors"
+                            title={
+                              !isCodingTaskCompleted
+                                ? "Pass the current problem first to unlock a new one"
+                                : "Generate a fresh coding challenge for this module"
+                            }
+                            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-violet-300/80 bg-violet-50 px-2.5 text-[11px] font-bold text-violet-700 hover:bg-violet-100 disabled:opacity-50 disabled:cursor-not-allowed dark:border-violet-500/40 dark:bg-violet-500/15 dark:text-violet-200 dark:hover:bg-violet-500/25 transition-colors"
                           >
                             <span>New Problem</span>
                           </ActionButton>
@@ -4186,7 +4284,9 @@ function WorkspaceViewInner({
           </button>
           <button
             type="button"
-            onClick={() => setDismissedStuckBanner(true)}
+            onClick={() =>
+              setDismissedStuckTasks((prev) => ({ ...prev, [activeTask.id]: true }))
+            }
             aria-label="Dismiss suggestion"
             className="cursor-pointer rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
           >
