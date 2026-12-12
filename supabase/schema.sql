@@ -35,6 +35,9 @@ CREATE TABLE IF NOT EXISTS public.users (
     CHECK (account_type::text = ANY (ARRAY['registered'::character varying, 'guest'::character varying]::text[])),
   policy_accepted_at timestamp with time zone,
   policy_version text,
+  hint_tokens integer NOT NULL DEFAULT 0,
+  roadmap_onboarding_completed boolean NOT NULL DEFAULT false,
+  workspace_onboarding_completed boolean NOT NULL DEFAULT false,
   created_at timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT users_pkey PRIMARY KEY (id)
@@ -342,7 +345,18 @@ $$;
 -- columns (password_hash, hidden quiz answers, hidden test cases) stay safe.
 
 REVOKE ALL ON TABLE public.users FROM anon, authenticated;
-GRANT SELECT (id, email, full_name, role, account_type, created_at, updated_at)
+GRANT SELECT (
+  id,
+  email,
+  full_name,
+  role,
+  account_type,
+  hint_tokens,
+  roadmap_onboarding_completed,
+  workspace_onboarding_completed,
+  created_at,
+  updated_at
+)
   ON TABLE public.users TO authenticated;
 
 REVOKE INSERT, UPDATE, DELETE ON TABLE
