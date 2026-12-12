@@ -1798,6 +1798,8 @@ function RoadmapContent() {
       setUploadError(null)
 
       let targetGroup = activeGroup
+      const wasAutoCreatedGroup = !targetGroup
+      let committedAutoGroup = false
       if (!targetGroup) {
         if (courseGroups.length >= MAX_COURSE_GROUPS) {
           const msg = `Max ${MAX_COURSE_GROUPS}/${MAX_COURSE_GROUPS} course groups reached.`
@@ -1808,10 +1810,6 @@ function RoadmapContent() {
         try {
           const courseName = cleanCourseNameFromFileName(files[0].name)
           targetGroup = await createGroup(courseName)
-          setCourseGroups((prev) => [...prev, targetGroup!])
-          setActiveGroupId(targetGroup.id)
-          setCachedActiveGroupId(currentUser?.id, targetGroup.id)
-          syncRoadmapUrl(targetGroup.id, nodeFilter)
         } catch (err: any) {
           const msg = err?.message || "Failed to create course group for upload."
           setUploadError(msg)
@@ -1865,11 +1863,29 @@ function RoadmapContent() {
             const uploaded = await uploadGroupPdf(targetGroup.id, file, { role })
             uploadedFileCacheRef.current.set(uploaded.id, file)
             uploadedDocs.push(uploaded)
-            setCourseGroups((prev) =>
-              prev.map((g) =>
-                g.id === targetGroup!.id ? { ...g, files: [...g.files, uploaded] } : g
+            if (wasAutoCreatedGroup && !committedAutoGroup) {
+              committedAutoGroup = true
+              const resolvedName = cleanCourseNameFromFileName(uploaded.name)
+              const committedGroup: CourseGroup = {
+                ...targetGroup,
+                name: resolvedName || targetGroup.name,
+                files: [...targetGroup.files, uploaded],
+              }
+              setCourseGroups((prev) =>
+                prev.some((g) => g.id === committedGroup.id)
+                  ? prev.map((g) => (g.id === committedGroup.id ? committedGroup : g))
+                  : [...prev, committedGroup]
               )
-            )
+              setActiveGroupId(committedGroup.id)
+              setCachedActiveGroupId(currentUser?.id, committedGroup.id)
+              syncRoadmapUrl(committedGroup.id, nodeFilter)
+            } else {
+              setCourseGroups((prev) =>
+                prev.map((g) =>
+                  g.id === targetGroup!.id ? { ...g, files: [...g.files, uploaded] } : g
+                )
+              )
+            }
             if (uploaded.status === "cached") {
               cacheHitCount += 1
               if (!isBatch) {
@@ -1895,6 +1911,9 @@ function RoadmapContent() {
           }
         }
       } finally {
+        if (wasAutoCreatedGroup && uploadedDocs.length === 0 && isUuid(targetGroup.id)) {
+          await deleteGroup(targetGroup.id).catch(() => {})
+        }
         setUploadProgress(null)
         if (stageFileInputRef.current) {
           stageFileInputRef.current.value = ""
