@@ -18,7 +18,7 @@ import { ActionButton } from "@/components/ui/action-button"
 
 const FEEDBACK_FORM_URL =
   process.env.NEXT_PUBLIC_FEEDBACK_URL ||
-  "https://docs.google.com/forms/d/e/1FAIpQLSdqCFjErlF35kxkV2ND85bwhzP1JOKscu6nQR0PT0nGlXtRYg/viewform?usp=dialog"
+  "https://docs.google.com/forms/d/e/1FAIpQLSe8E0qJqyjtXSjqC1oCyu8NBMqyTXD0uRElMBwB-mihjviSVA/viewform?usp=dialog"
 
 /**
  * Compute avatar initial(s) from the user's full name.
