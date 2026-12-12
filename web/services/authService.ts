@@ -11,6 +11,8 @@ export interface AuthUser {
   email: string
   role: string
   accountType: "registered" | "guest"
+  roadmapOnboardingCompleted?: boolean
+  workspaceOnboardingCompleted?: boolean
 }
 
 export interface RegisterPayload {
@@ -108,6 +110,12 @@ function toPublicUser(user: any): AuthUser | null {
     email: user.email,
     role: user.role || "student",
     accountType: (user.accountType || user.account_type || "registered") as "registered" | "guest",
+    roadmapOnboardingCompleted: Boolean(
+      user.roadmapOnboardingCompleted ?? user.roadmap_onboarding_completed ?? false
+    ),
+    workspaceOnboardingCompleted: Boolean(
+      user.workspaceOnboardingCompleted ?? user.workspace_onboarding_completed ?? false
+    ),
   }
 }
 
@@ -472,4 +480,27 @@ export function getCurrentUser(): AuthUser | null {
     return null
   }
   return toPublicUser(user)
+}
+
+export async function fetchCurrentUserProfile(): Promise<AuthUser | null> {
+  try {
+    const data = await apiClient.get<any>("/api/auth/me")
+    const rawUser = data?.user || data?.data?.user || null
+    if (!rawUser || !rawUser.id) return null
+    return saveSessionUser(rawUser)
+  } catch {
+    return null
+  }
+}
+
+export async function updateOnboardingStatus(payload: {
+  roadmapCompleted?: boolean
+  workspaceCompleted?: boolean
+}): Promise<AuthUser | null> {
+  const res = await apiClient.patch<any>("/api/auth/me/onboarding", payload)
+  const rawUser = res?.user || res?.data?.user || null
+  if (rawUser && rawUser.id) {
+    return saveSessionUser(rawUser)
+  }
+  return null
 }

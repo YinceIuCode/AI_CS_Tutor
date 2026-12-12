@@ -10,6 +10,8 @@ import { authService } from "@/services"
  * @property {string} email
  * @property {string} role
  * @property {"registered" | "guest"} accountType
+ * @property {boolean} [roadmapOnboardingCompleted]
+ * @property {boolean} [workspaceOnboardingCompleted]
  */
 
 /**
@@ -35,6 +37,7 @@ import { authService } from "@/services"
  * @property {(email: string, otp: string) => Promise<AuthUser>} verifySignupOtp
  * @property {() => Promise<AuthUser>} loginAsGuest
  * @property {() => void} logout
+ * @property {(payload: { roadmapCompleted?: boolean; workspaceCompleted?: boolean }) => Promise<void>} updateOnboarding
  */
 
 /** @type {React.Context<AuthContextValue | null>} */
@@ -69,6 +72,17 @@ export function AuthProvider({ children }) {
       if (path !== "/" && path !== "/landing") {
         window.location.replace("/?auth=login")
       }
+      return
+    }
+    if (restoredUser) {
+      authService
+        .fetchCurrentUserProfile()
+        .then((freshUser) => {
+          if (freshUser) {
+            setCurrentUser(freshUser)
+          }
+        })
+        .catch(() => {})
     }
   }, [])
 
@@ -123,6 +137,35 @@ export function AuthProvider({ children }) {
     setCurrentUser(null)
   }, [])
 
+  const updateOnboarding = React.useCallback(async (payload) => {
+    setCurrentUser((prev) => {
+      if (!prev) return prev
+      const next = {
+        ...prev,
+        ...(payload.roadmapCompleted !== undefined
+          ? { roadmapOnboardingCompleted: Boolean(payload.roadmapCompleted) }
+          : {}),
+        ...(payload.workspaceCompleted !== undefined
+          ? { workspaceOnboardingCompleted: Boolean(payload.workspaceCompleted) }
+          : {}),
+      }
+      try {
+        window.localStorage.setItem("algopath_auth_user", JSON.stringify(next))
+      } catch {
+        // ignore storage errors
+      }
+      return next
+    })
+    try {
+      const synced = await authService.updateOnboardingStatus(payload)
+      if (synced) {
+        setCurrentUser(synced)
+      }
+    } catch {
+      // keep optimistic local state
+    }
+  }, [])
+
   const value = React.useMemo(
     () => ({
       currentUser,
@@ -136,6 +179,7 @@ export function AuthProvider({ children }) {
       verifySignupOtp,
       loginAsGuest,
       logout,
+      updateOnboarding,
     }),
     [
       currentUser,
@@ -148,6 +192,7 @@ export function AuthProvider({ children }) {
       verifySignupOtp,
       loginAsGuest,
       logout,
+      updateOnboarding,
     ]
   )
 

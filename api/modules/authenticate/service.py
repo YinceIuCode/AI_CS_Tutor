@@ -86,14 +86,22 @@ def build_user_payload(
     role: str,
     account_type: str,
     hint_tokens: int | None = None,
+    roadmap_onboarding_completed: bool = False,
+    workspace_onboarding_completed: bool = False,
 ) -> dict[str, Any]:
     """Build the camelCase user payload expected by the frontend."""
+    roadmap_done = bool(roadmap_onboarding_completed)
+    workspace_done = bool(workspace_onboarding_completed)
     payload: dict[str, Any] = {
         "id": user_id,
         "email": email,
         "fullName": full_name,
         "role": role,
         "accountType": account_type,
+        "roadmapOnboardingCompleted": roadmap_done,
+        "workspaceOnboardingCompleted": workspace_done,
+        "roadmap_onboarding_completed": roadmap_done,
+        "workspace_onboarding_completed": workspace_done,
     }
     if hint_tokens is not None:
         safe_tokens = max(0, int(hint_tokens))

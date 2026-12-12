@@ -21,6 +21,8 @@ _HINT_TOKENS_COL_LOCK = threading.Lock()
 _HINT_TOKENS_COL_AVAILABLE: bool | None = None
 _IS_VERIFIED_COL_LOCK = threading.Lock()
 _IS_VERIFIED_COL_AVAILABLE: bool | None = None
+_ONBOARDING_COLS_LOCK = threading.Lock()
+_ONBOARDING_COLS_AVAILABLE: bool | None = None
 
 
 def _run_direct_postgres_migration() -> bool:
@@ -144,6 +146,79 @@ class Users(_BaseDatabase):
                 .eq("id", user_id)
             ),
         )
+
+    def _has_onboarding_columns(self) -> bool:
+        global _ONBOARDING_COLS_AVAILABLE
+        if _ONBOARDING_COLS_AVAILABLE is not None:
+            return _ONBOARDING_COLS_AVAILABLE
+        with _ONBOARDING_COLS_LOCK:
+            if _ONBOARDING_COLS_AVAILABLE is not None:
+                return _ONBOARDING_COLS_AVAILABLE
+            try:
+                client = self._require_client()
+                client.table("users").select(
+                    "id, roadmap_onboarding_completed, workspace_onboarding_completed"
+                ).limit(1).execute()
+                _ONBOARDING_COLS_AVAILABLE = True
+            except Exception:
+                _ONBOARDING_COLS_AVAILABLE = False
+            return _ONBOARDING_COLS_AVAILABLE
+
+    @_ClassOrInstanceMethod
+    def get_user_onboarding_flags(self, user_or_id: dict[str, Any] | str) -> tuple[bool, bool]:
+        if isinstance(user_or_id, dict):
+            return (
+                bool(user_or_id.get("roadmap_onboarding_completed") or False),
+                bool(user_or_id.get("workspace_onboarding_completed") or False),
+            )
+        user_id = str(user_or_id or "").strip()
+        if not user_id or not self._has_onboarding_columns():
+            return False, False
+        try:
+            row = self.get_user_by_id(user_id) or {}
+            return (
+                bool(row.get("roadmap_onboarding_completed") or False),
+                bool(row.get("workspace_onboarding_completed") or False),
+            )
+        except Exception:
+            return False, False
+
+    @_ClassOrInstanceMethod
+    def update_user_onboarding(
+        self,
+        user_id: str,
+        *,
+        roadmap_completed: bool | None = None,
+        workspace_completed: bool | None = None,
+    ) -> dict[str, bool]:
+        safe_uid = str(user_id or "").strip()
+        if not safe_uid:
+            return {"roadmap": False, "workspace": False}
+
+        patch: dict[str, bool] = {}
+        if roadmap_completed is not None:
+            patch["roadmap_onboarding_completed"] = bool(roadmap_completed)
+        if workspace_completed is not None:
+            patch["workspace_onboarding_completed"] = bool(workspace_completed)
+
+        if patch and self._has_onboarding_columns():
+            try:
+                self._update_one(
+                    "update_user_onboarding",
+                    lambda client: (
+                        client.table("users")
+                        .update(patch)
+                        .eq("id", safe_uid)
+                    ),
+                )
+            except Exception as exc:
+                logger.warning("Failed to update onboarding flags for user=%s: %s", safe_uid, exc)
+
+        cur_roadmap, cur_workspace = self.get_user_onboarding_flags(safe_uid)
+        return {
+            "roadmap": patch.get("roadmap_onboarding_completed", cur_roadmap),
+            "workspace": patch.get("workspace_onboarding_completed", cur_workspace),
+        }
 
     def _has_is_verified_column(self) -> bool:
         global _IS_VERIFIED_COL_AVAILABLE

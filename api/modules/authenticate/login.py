@@ -7,6 +7,7 @@ import uuid
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request, status
+from pydantic import BaseModel
 
 from modules.authenticate.deps import get_current_user
 from modules.authenticate.security import (
@@ -126,6 +127,7 @@ def login(request_data: LoginRequest, request: Request):
     except Exception:
         hint_tokens = 0
 
+    roadmap_done, workspace_done = DatabaseService.get_user_onboarding_flags(user)
     user_payload = build_user_payload(
         user_id=user_id,
         email=email,
@@ -133,6 +135,8 @@ def login(request_data: LoginRequest, request: Request):
         role=role,
         account_type=account_type,
         hint_tokens=hint_tokens,
+        roadmap_onboarding_completed=roadmap_done,
+        workspace_onboarding_completed=workspace_done,
     )
 
     json_response = success_response(
@@ -203,12 +207,15 @@ def refresh_token_endpoint(request: Request, body: RefreshRequest | None = None)
     except ConfigurationError as exc:
         return handle_configuration_error(exc)
 
+    roadmap_done, workspace_done = DatabaseService.get_user_onboarding_flags(user)
     user_payload = build_user_payload(
         user_id=user_id,
         email=email,
         full_name=full_name,
         role=role,
         account_type=account_type,
+        roadmap_onboarding_completed=roadmap_done,
+        workspace_onboarding_completed=workspace_done,
     )
 
     json_response = success_response(
@@ -248,6 +255,7 @@ def get_current_user_profile(
     except Exception:
         hint_tokens = 0
 
+    roadmap_done, workspace_done = DatabaseService.get_user_onboarding_flags(db_user)
     user_payload = build_user_payload(
         user_id=db_user["id"],
         email=db_user.get("email"),
@@ -255,10 +263,83 @@ def get_current_user_profile(
         role=db_user.get("role", "student"),
         account_type=db_user.get("account_type", "registered"),
         hint_tokens=hint_tokens,
+        roadmap_onboarding_completed=roadmap_done,
+        workspace_onboarding_completed=workspace_done,
     )
     return success_response(
         data={"user": user_payload, "hint_tokens": hint_tokens},
         message="Profile retrieved.",
+    )
+
+
+class OnboardingUpdateRequest(BaseModel):
+    roadmapCompleted: bool | None = None
+    workspaceCompleted: bool | None = None
+    roadmap_onboarding_completed: bool | None = None
+    workspace_onboarding_completed: bool | None = None
+
+
+@router.patch("/users/me/onboarding")
+def update_current_user_onboarding(
+    payload: OnboardingUpdateRequest,
+    current_user: Annotated[dict[str, Any], Depends(get_current_user)],
+):
+    """Persist onboarding completion flags for the authenticated user."""
+    user_id = current_user.get("id")
+    if not user_id:
+        return error_response(
+            message="User id is missing from the session.",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+        )
+
+    roadmap_val = (
+        payload.roadmapCompleted
+        if payload.roadmapCompleted is not None
+        else payload.roadmap_onboarding_completed
+    )
+    workspace_val = (
+        payload.workspaceCompleted
+        if payload.workspaceCompleted is not None
+        else payload.workspace_onboarding_completed
+    )
+
+    updated = DatabaseService.update_user_onboarding(
+        str(user_id),
+        roadmap_completed=roadmap_val,
+        workspace_completed=workspace_val,
+    )
+
+    db_user: dict[str, Any] = {}
+    try:
+        db_user = DatabaseService.get_user_by_id(str(user_id)) or {}
+    except DatabaseError:
+        db_user = {}
+
+    hint_tokens = 0
+    try:
+        hint_tokens = DatabaseService.get_user_hint_tokens(str(user_id))
+    except Exception:
+        hint_tokens = 0
+
+    user_payload = build_user_payload(
+        user_id=str(user_id),
+        email=db_user.get("email") or current_user.get("email"),
+        full_name=db_user.get("full_name") or current_user.get("full_name"),
+        role=db_user.get("role") or current_user.get("role") or "student",
+        account_type=db_user.get("account_type") or current_user.get("account_type") or "registered",
+        hint_tokens=hint_tokens,
+        roadmap_onboarding_completed=updated["roadmap"],
+        workspace_onboarding_completed=updated["workspace"],
+    )
+    return success_response(
+        data={
+            "user": user_payload,
+            "roadmapOnboardingCompleted": updated["roadmap"],
+            "workspaceOnboardingCompleted": updated["workspace"],
+            "roadmap_onboarding_completed": updated["roadmap"],
+            "workspace_onboarding_completed": updated["workspace"],
+        },
+        message="Onboarding status updated.",
     )
 
 
@@ -329,4 +410,5 @@ legacy_router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 legacy_router.add_api_route("/login", login, methods=["POST"])
 legacy_router.add_api_route("/refresh", refresh_token_endpoint, methods=["POST"])
 legacy_router.add_api_route("/me", get_current_user_profile, methods=["GET"])
+legacy_router.add_api_route("/me/onboarding", update_current_user_onboarding, methods=["PATCH"])
 legacy_router.add_api_route("/guest", login_as_guest, methods=["POST"])

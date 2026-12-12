@@ -3,6 +3,7 @@
 import * as React from "react"
 import { ArrowDown, ArrowRight, ArrowUp, Bot, Sparkles, X } from "lucide-react"
 import { useAuth } from "@/hooks"
+import { updateOnboardingStatus } from "@/services/authService"
 
 export const ONBOARDING_STORAGE_KEY_PREFIX = "offbyone_onboarding_v1"
 const ONBOARDING_RESET_EVENT = "offbyone:onboarding-reset"
@@ -109,6 +110,7 @@ export function markRoadmapTourCompleteForWorkspace(userId?: string | null): voi
   if (current === "in_progress" || current === "pending") {
     setOnboardingStatus(userId, "workspace_tip")
   }
+  updateOnboardingStatus({ roadmapCompleted: true }).catch(() => {})
 }
 
 function useTypewriter(text: string, speedMs: number = 14): string {
@@ -256,13 +258,15 @@ export function RoadmapOnboardingTour({
   selectedNodeId,
   nodesCount,
 }: RoadmapOnboardingTourProps) {
-  const { currentUser } = useAuth()
+  const { currentUser, updateOnboarding } = useAuth()
   const userId = currentUser?.id ? String(currentUser.id) : null
+  const dbRoadmapCompleted = Boolean(currentUser?.roadmapOnboardingCompleted)
   const [isOpen, setIsOpen] = React.useState(false)
   const [mode, setMode] = React.useState<TourMode>("onboarding")
   const [step, setStep] = React.useState<RoadmapTourStep>("welcome")
   const [overviewIdx, setOverviewIdx] = React.useState(0)
   const [isCreateFormVisible, setIsCreateFormVisible] = React.useState(false)
+  const isManualReplayRef = React.useRef(false)
   const baselineGroupsCountRef = React.useRef<number>(groupsCount)
   const baselineSelectedNodeRef = React.useRef<string | null>(selectedNodeId)
   const nodesCountRef = React.useRef<number>(nodesCount)
@@ -270,6 +274,20 @@ export function RoadmapOnboardingTour({
 
   React.useEffect(() => {
     if (!userId) return
+    if (isManualReplayRef.current) return
+
+    if (dbRoadmapCompleted) {
+      const localStatus = getOnboardingStatus(userId)
+      if (localStatus === "pending" || localStatus === "in_progress") {
+        setOnboardingStatus(
+          userId,
+          currentUser?.workspaceOnboardingCompleted ? "done" : "workspace_tip"
+        )
+      }
+      setIsOpen(false)
+      return
+    }
+
     const status = getOnboardingStatus(userId)
     if (status === "pending" || status === "in_progress") {
       setIsOpen(true)
@@ -278,8 +296,11 @@ export function RoadmapOnboardingTour({
     } else {
       setIsOpen(false)
     }
+  }, [userId, dbRoadmapCompleted, currentUser?.workspaceOnboardingCompleted])
 
+  React.useEffect(() => {
     const handleReset = () => {
+      isManualReplayRef.current = true
       setIsOpen(true)
       if (nodesCountRef.current > 0) {
         setMode("overview")
@@ -291,7 +312,7 @@ export function RoadmapOnboardingTour({
     }
     window.addEventListener(ONBOARDING_RESET_EVENT, handleReset)
     return () => window.removeEventListener(ONBOARDING_RESET_EVENT, handleReset)
-  }, [userId])
+  }, [])
 
   React.useEffect(() => {
     if (!isOpen || mode !== "onboarding" || step !== "create_group") {
@@ -363,8 +384,10 @@ export function RoadmapOnboardingTour({
   ])
 
   const handleSkip = () => {
+    isManualReplayRef.current = false
     setOnboardingStatus(userId, "done")
     setIsOpen(false)
+    void updateOnboarding?.({ roadmapCompleted: true, workspaceCompleted: true })
   }
 
   const handleWelcomeNext = () => {
@@ -381,8 +404,10 @@ export function RoadmapOnboardingTour({
     if (overviewIdx < OVERVIEW_STEPS.length - 1) {
       setOverviewIdx((prev) => prev + 1)
     } else {
+      isManualReplayRef.current = false
       setOnboardingStatus(userId, "done")
       setIsOpen(false)
+      void updateOnboarding?.({ roadmapCompleted: true })
     }
   }
 
@@ -556,8 +581,10 @@ export function RoadmapOnboardingTour({
 }
 
 export function WorkspaceOnboardingTip() {
-  const { currentUser } = useAuth()
+  const { currentUser, updateOnboarding } = useAuth()
   const userId = currentUser?.id ? String(currentUser.id) : null
+  const dbWorkspaceCompleted = Boolean(currentUser?.workspaceOnboardingCompleted)
+  const dbRoadmapCompleted = Boolean(currentUser?.roadmapOnboardingCompleted)
   const [visible, setVisible] = React.useState(false)
   const [tipStep, setTipStep] = React.useState<"workspace_intro" | "workspace_feedback">(
     "workspace_intro"
@@ -565,13 +592,19 @@ export function WorkspaceOnboardingTip() {
 
   React.useEffect(() => {
     if (!userId) return
-    if (getOnboardingStatus(userId) === "workspace_tip") {
+    if (dbWorkspaceCompleted) {
+      setOnboardingStatus(userId, "done")
+      setVisible(false)
+      return
+    }
+    const localStatus = getOnboardingStatus(userId)
+    if (localStatus === "workspace_tip" || (dbRoadmapCompleted && localStatus !== "done")) {
       setVisible(true)
       setTipStep("workspace_intro")
     } else {
       setVisible(false)
     }
-  }, [userId])
+  }, [userId, dbWorkspaceCompleted, dbRoadmapCompleted])
 
   const isStep1 = tipStep === "workspace_intro"
   const message = isStep1
@@ -582,6 +615,7 @@ export function WorkspaceOnboardingTip() {
   const handleComplete = () => {
     setOnboardingStatus(userId, "done")
     setVisible(false)
+    void updateOnboarding?.({ workspaceCompleted: true })
   }
 
   const handleNext = () => {
