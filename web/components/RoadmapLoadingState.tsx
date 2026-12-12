@@ -17,37 +17,22 @@ import type { RagFile } from "@/components/roadmap/ragTypes"
 
 export type RoadmapLoadingMode = "upload" | "generate"
 
-interface TimedStage {
-  id: string
-  label: string
-  startSec: number
-  endSec: number
-}
-
-const GENERATE_STAGES: TimedStage[] = [
+const GENERATE_STAGES: Array<{ id: string; label: string }> = [
   {
     id: "analyze",
     label: "Analyzing uploaded documents & syllabus...",
-    startSec: 0,
-    endSec: 5,
   },
   {
     id: "map",
     label: "Mapping prerequisite graph (Skill Tree)...",
-    startSec: 5,
-    endSec: 15,
   },
   {
     id: "lessons",
     label: "Generating starter lessons & quizzes...",
-    startSec: 15,
-    endSec: 28,
   },
   {
     id: "finalize",
     label: "Generating Node 01 so you can start right away...",
-    startSec: 28,
-    endSec: Number.POSITIVE_INFINITY,
   },
 ]
 
@@ -412,9 +397,21 @@ export function RoadmapLoadingState({
   }, [isCompleting, isDone, mode])
 
   const progressPct = Math.min(100, Math.max(0, Math.round(displayProgress)))
+  const isProgressComplete = progressPct >= 100 || isDone
 
-  const uploadStageIdx =
-    activeUploadStage === "index" ? 2 : activeUploadStage === "extract" ? 1 : 0
+  const activeStepIndex = React.useMemo(() => {
+    if (mode === "upload") {
+      if (isProgressComplete) return UPLOAD_STAGES.length
+      if (progressPct < 30) return 0
+      if (progressPct < 70) return 1
+      return 2
+    }
+    if (isProgressComplete) return GENERATE_STAGES.length
+    if (progressPct < 25) return 0
+    if (progressPct < 55) return 1
+    if (progressPct < 80) return 2
+    return 3
+  }, [isProgressComplete, mode, progressPct])
 
   const resolvedTitle =
     title ||
@@ -463,16 +460,7 @@ export function RoadmapLoadingState({
 
           <div className="mt-4 space-y-2">
             <div className="flex items-center justify-between gap-2 font-mono text-xs">
-              <span className="truncate text-slate-200">
-                {allStagesDone
-                  ? mode === "upload"
-                    ? "All files indexed!"
-                    : "Skill tree ready!"
-                  : statusText ||
-                    (mode === "upload" && displayTotalFiles > 0
-                      ? `Validating PDF ${Math.min(displayProcessedFiles + 1, displayTotalFiles)}/${displayTotalFiles}...`
-                      : "Synthesizing interactive curriculum...")}
-              </span>
+              <span className="text-slate-400">Progress</span>
               <span className="shrink-0 font-semibold tabular-nums text-indigo-300">
                 {progressPct}%
               </span>
@@ -558,58 +546,31 @@ export function RoadmapLoadingState({
           )}
 
           <div className="mt-3.5 space-y-2 rounded-xl border border-white/8 bg-[#0e1220]/90 p-3">
-            {mode === "upload"
-              ? UPLOAD_STAGES.map((stage, idx) => {
-                  const stageDone = allStagesDone || idx < uploadStageIdx
-                  const stageActive = !allStagesDone && idx === uploadStageIdx
-                  return (
-                    <div
-                      key={stage.id}
-                      className={`flex items-center gap-2.5 text-xs transition-colors ${
-                        stageDone
-                          ? "text-emerald-300"
-                          : stageActive
-                          ? "font-medium text-indigo-200"
-                          : "text-slate-500"
-                      }`}
-                    >
-                      {stageDone ? (
-                        <CheckCircle2 className="size-3.5 shrink-0 text-emerald-400" />
-                      ) : stageActive ? (
-                        <Loader2 className="size-3.5 shrink-0 animate-spin text-indigo-400" />
-                      ) : (
-                        <Circle className="size-3.5 shrink-0 text-slate-600" />
-                      )}
-                      <span className={stageActive ? "animate-pulse" : ""}>{stage.label}</span>
-                    </div>
-                  )
-                })
-              : GENERATE_STAGES.map((stage) => {
-                  const stageDone = allStagesDone || elapsedSec >= stage.endSec
-                  const stageActive =
-                    !allStagesDone && elapsedSec >= stage.startSec && elapsedSec < stage.endSec
-                  return (
-                    <div
-                      key={stage.id}
-                      className={`flex items-center gap-2.5 text-xs transition-colors ${
-                        stageDone
-                          ? "text-emerald-300"
-                          : stageActive
-                          ? "font-medium text-indigo-200"
-                          : "text-slate-500"
-                      }`}
-                    >
-                      {stageDone ? (
-                        <CheckCircle2 className="size-3.5 shrink-0 text-emerald-400" />
-                      ) : stageActive ? (
-                        <Loader2 className="size-3.5 shrink-0 animate-spin text-indigo-400" />
-                      ) : (
-                        <Circle className="size-3.5 shrink-0 text-slate-600" />
-                      )}
-                      <span className={stageActive ? "animate-pulse" : ""}>{stage.label}</span>
-                    </div>
-                  )
-                })}
+            {(mode === "upload" ? UPLOAD_STAGES : GENERATE_STAGES).map((stage, idx) => {
+              const stageDone = idx < activeStepIndex
+              const stageActive = idx === activeStepIndex
+              return (
+                <div
+                  key={stage.id}
+                  className={`flex items-center gap-2.5 text-xs transition-colors ${
+                    stageDone
+                      ? "text-emerald-300"
+                      : stageActive
+                      ? "font-medium text-indigo-200"
+                      : "text-slate-500"
+                  }`}
+                >
+                  {stageDone ? (
+                    <CheckCircle2 className="size-3.5 shrink-0 text-emerald-400" />
+                  ) : stageActive ? (
+                    <Loader2 className="size-3.5 shrink-0 animate-spin text-indigo-400" />
+                  ) : (
+                    <Circle className="size-3.5 shrink-0 text-slate-600" />
+                  )}
+                  <span className={stageActive ? "animate-pulse" : ""}>{stage.label}</span>
+                </div>
+              )
+            })}
           </div>
 
           <div className="mt-3.5 flex items-start gap-2.5 rounded-xl border border-indigo-400/25 bg-indigo-500/10 px-3 py-2.5">
