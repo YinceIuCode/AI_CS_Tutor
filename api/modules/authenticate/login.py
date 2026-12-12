@@ -81,6 +81,21 @@ def login(request_data: LoginRequest, request: Request):
 
     login_limiter.record_success(client_ip, email)
 
+    is_admin_user = (
+        str(user.get("role") or "").strip().lower() == "admin"
+        or bool(user.get("is_admin"))
+    )
+    if (
+        settings.enable_email_otp
+        and not is_admin_user
+        and not DatabaseService.is_user_verified(user)
+    ):
+        return error_response(
+            message="Your email is not verified yet. Please enter the 6-digit verification code sent to your email.",
+            status_code=status.HTTP_403_FORBIDDEN,
+            details={"requiresVerification": True, "email": email},
+        )
+
     user_id = user["id"]
     if needs_upgrade:
         try:
@@ -250,6 +265,12 @@ def get_current_user_profile(
 @router.post("/guests")
 def login_as_guest():
     """Create a temporary guest account and progress row."""
+    if not settings.allow_guest_login:
+        return error_response(
+            message="Guest login is disabled. Please register with a verified email.",
+            status_code=status.HTTP_403_FORBIDDEN,
+        )
+
     guest_id = str(uuid.uuid4())
     guest_email = f"guest_{guest_id[:8]}@offbyone.local"
     guest_user_data = {

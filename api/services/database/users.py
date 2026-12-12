@@ -14,10 +14,13 @@ logger = logging.getLogger(__name__)
 _HINT_TOKENS_KEY = "__hint_tokens__"
 _TOKENS_INIT_KEY = "__tokens_initialized__"
 _STARTER_CLAIMED_KEY = "__starter_tokens_claimed__"
+_EMAIL_UNVERIFIED_KEY = "__email_unverified__"
 _TASK_USED_PREFIX = "__used__:"
 STARTER_HINT_TOKENS = 5
 _HINT_TOKENS_COL_LOCK = threading.Lock()
 _HINT_TOKENS_COL_AVAILABLE: bool | None = None
+_IS_VERIFIED_COL_LOCK = threading.Lock()
+_IS_VERIFIED_COL_AVAILABLE: bool | None = None
 
 
 def _run_direct_postgres_migration() -> bool:
@@ -71,6 +74,40 @@ class Users(_BaseDatabase):
         )
 
     @_ClassOrInstanceMethod
+    def get_first_admin_user(self) -> dict[str, Any] | None:
+        return self._get_one(
+            "get_first_admin_user",
+            lambda client: (
+                client.table("users")
+                .select("*")
+                .eq("role", "admin")
+                .order("created_at", desc=False)
+                .limit(1)
+            ),
+        )
+
+    @_ClassOrInstanceMethod
+    def update_user_admin_credentials(
+        self,
+        user_id: str,
+        *,
+        email: str,
+        password_hash: str,
+    ) -> bool:
+        payload: dict[str, Any] = {
+            "email": email.strip().lower(),
+            "password_hash": password_hash,
+            "role": "admin",
+            "account_type": "registered",
+        }
+        if self._has_is_verified_column():
+            payload["is_verified"] = True
+        return self._update_one(
+            "update_user_admin_credentials",
+            lambda client: client.table("users").update(payload).eq("id", user_id),
+        )
+
+    @_ClassOrInstanceMethod
     def create_user(self, user_data: dict[str, Any]) -> dict[str, Any] | None:
         """
         Chèn bản ghi tài khoản mới vào bảng users khi đăng ký hoặc tạo Guest.
@@ -98,6 +135,76 @@ class Users(_BaseDatabase):
         )
 
     @_ClassOrInstanceMethod
+    def update_user_full_name(self, user_id: str, full_name: str) -> bool:
+        return self._update_one(
+            "update_user_full_name",
+            lambda client: (
+                client.table("users")
+                .update({"full_name": full_name.strip()})
+                .eq("id", user_id)
+            ),
+        )
+
+    def _has_is_verified_column(self) -> bool:
+        global _IS_VERIFIED_COL_AVAILABLE
+        if _IS_VERIFIED_COL_AVAILABLE is not None:
+            return _IS_VERIFIED_COL_AVAILABLE
+        with _IS_VERIFIED_COL_LOCK:
+            if _IS_VERIFIED_COL_AVAILABLE is not None:
+                return _IS_VERIFIED_COL_AVAILABLE
+            try:
+                client = self._require_client()
+                client.table("users").select("id, is_verified").limit(1).execute()
+                _IS_VERIFIED_COL_AVAILABLE = True
+            except Exception:
+                _IS_VERIFIED_COL_AVAILABLE = False
+            return _IS_VERIFIED_COL_AVAILABLE
+
+    @_ClassOrInstanceMethod
+    def is_user_verified(self, user_or_id: dict[str, Any] | str) -> bool:
+        if isinstance(user_or_id, dict):
+            if user_or_id.get("is_verified") is False:
+                return False
+            user_id = str(user_or_id.get("id") or "")
+        else:
+            user_id = str(user_or_id or "")
+        if not user_id:
+            return True
+        try:
+            _, hints_map = self._read_hints_remaining_map(user_id)
+            if hints_map.get(_EMAIL_UNVERIFIED_KEY, 0) == 1:
+                return False
+        except Exception:
+            return True
+        return True
+
+    @_ClassOrInstanceMethod
+    def mark_user_verified(self, user_id: str) -> bool:
+        if not user_id:
+            return False
+        if self._has_is_verified_column():
+            try:
+                self._update_one(
+                    "mark_user_verified",
+                    lambda client: (
+                        client.table("users")
+                        .update({"is_verified": True})
+                        .eq("id", user_id)
+                    ),
+                )
+            except Exception as exc:
+                logger.warning("Failed updating users.is_verified for %s: %s", user_id, exc)
+        try:
+            progress, hints_map = self._read_hints_remaining_map(user_id)
+            if _EMAIL_UNVERIFIED_KEY in hints_map:
+                hints_map.pop(_EMAIL_UNVERIFIED_KEY, None)
+                self._persist_hints_remaining_map(user_id, progress, hints_map)
+        except Exception as exc:
+            logger.warning("Failed clearing unverified flag for %s: %s", user_id, exc)
+            return False
+        return True
+
+    @_ClassOrInstanceMethod
     def delete_user(self, user_id: str) -> bool:
         """Xóa user theo id (phục vụ dọn dẹp hoặc compensating rollback)."""
         return self._delete_one(
@@ -110,6 +217,8 @@ class Users(_BaseDatabase):
         self,
         user_data: dict[str, Any],
         initial_progress: dict[str, Any] | None = None,
+        *,
+        unverified: bool = False,
     ) -> dict[str, Any] | None:
         """
         Tạo bản ghi `users` và `user_progress` kèm cơ chế bù trừ (compensating delete).
@@ -120,6 +229,8 @@ class Users(_BaseDatabase):
         insert_user_data = dict(user_data)
         if self._has_hint_tokens_column() and "hint_tokens" not in insert_user_data:
             insert_user_data["hint_tokens"] = starter_tokens
+        if self._has_is_verified_column() and "is_verified" not in insert_user_data:
+            insert_user_data["is_verified"] = not unverified
 
         created_user = self.create_user(insert_user_data)
         if not created_user:
@@ -140,6 +251,7 @@ class Users(_BaseDatabase):
                 _HINT_TOKENS_KEY: starter_tokens,
                 _TOKENS_INIT_KEY: 1,
                 **({_STARTER_CLAIMED_KEY: 1} if not is_guest else {}),
+                **({_EMAIL_UNVERIFIED_KEY: 1} if (unverified and not is_guest) else {}),
             },
         }
         if initial_progress:

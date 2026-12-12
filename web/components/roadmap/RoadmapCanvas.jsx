@@ -13,7 +13,7 @@ import {
 import "@xyflow/react/dist/style.css"
 import { Maximize2, Minus, Move, Plus } from "lucide-react"
 import CustomRoadmapNode from "@/components/roadmap/CustomRoadmapNode"
-import { resolveNodeDifficulty } from "@/components/roadmap/ragTypes"
+import { getNormalizedDifficulty } from "@/components/roadmap/ragTypes"
 import { buildLayoutedRoadmapGraph } from "@/lib/graphLayout"
 
 const nodeTypes = {
@@ -73,7 +73,7 @@ function RoadmapFlowInner({
 
     const matchedIds = new Set(
       layouted.nodes
-        .filter((n) => resolveNodeDifficulty(n.data) === difficultyFilter)
+        .filter((n) => getNormalizedDifficulty(n.data) === difficultyFilter)
         .map((n) => n.id)
     )
 

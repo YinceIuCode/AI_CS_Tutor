@@ -3,10 +3,22 @@
 import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { ChevronDown, LogOut, Terminal, Cpu, User } from "lucide-react"
+import {
+  ChevronDown,
+  Cpu,
+  ExternalLink,
+  LogOut,
+  MessageSquare,
+  Terminal,
+  User,
+} from "lucide-react"
 import { useAuth } from "@/hooks"
 import { HeaderXpBadge } from "@/components/gamification/HeaderXpBadge"
 import { ActionButton } from "@/components/ui/action-button"
+
+const FEEDBACK_FORM_URL =
+  process.env.NEXT_PUBLIC_FEEDBACK_URL ||
+  "https://docs.google.com/forms/d/e/1FAIpQLSdqCFjErlF35kxkV2ND85bwhzP1JOKscu6nQR0PT0nGlXtRYg/viewform?usp=dialog"
 
 /**
  * Compute avatar initial(s) from the user's full name.
@@ -33,10 +45,12 @@ export function UserProfileMenu({
   compact = false,
   xpCompact = false,
   hideUserMetaBelow2xl = false,
+  triggerTourId = "user-menu-btn",
 }: {
   compact?: boolean
   xpCompact?: boolean
   hideUserMetaBelow2xl?: boolean
+  triggerTourId?: string
 } = {}) {
   const router = useRouter()
   const { currentUser, logout } = useAuth()
@@ -116,6 +130,7 @@ export function UserProfileMenu({
       <div ref={menuRef} className="relative">
       <button
         type="button"
+        data-tour={triggerTourId}
         onClick={() => setOpen((prev) => !prev)}
         title={`${displayName} (${statusBadge})`}
         aria-label={`Account menu for ${displayName}`}
@@ -142,8 +157,15 @@ export function UserProfileMenu({
         {!compact && (
           <>
             <div className={hideUserMetaBelow2xl ? "hidden text-left 2xl:block min-w-0" : "hidden text-left sm:block min-w-0"}>
-              <div className="text-xs leading-tight font-semibold text-text-primary truncate max-w-[120px]">
-                {displayName}
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs leading-tight font-semibold text-text-primary truncate max-w-[120px]">
+                  {displayName}
+                </span>
+                {isAdmin && (
+                  <span className="shrink-0 rounded-full border border-purple-500/40 bg-purple-500/20 px-1.5 py-0.5 text-[9px] leading-none font-bold uppercase tracking-wider text-purple-600 dark:text-purple-300">
+                    Admin
+                  </span>
+                )}
               </div>
               <div
                 className={`text-[10px] leading-tight font-medium ${statusTextColorClass}`}
@@ -206,6 +228,30 @@ export function UserProfileMenu({
           </div>
 
           <div className="mt-1.5 space-y-1">
+            <Link
+              href="/profile"
+              onClick={() => setOpen(false)}
+              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-semibold text-text-primary transition-colors hover:bg-indigo-500/12 hover:text-indigo-500 dark:hover:text-indigo-300"
+            >
+              <User className="size-3.5 text-indigo-500 dark:text-indigo-400" />
+              <span>Profile</span>
+            </Link>
+
+            <a
+              data-tour="send-feedback-item"
+              href={FEEDBACK_FORM_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setOpen(false)}
+              className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-text-primary transition-colors hover:bg-indigo-500/12 hover:text-indigo-500 dark:hover:text-indigo-300"
+            >
+              <span className="flex items-center gap-2.5">
+                <MessageSquare className="size-3.5 text-cyan" />
+                <span>Send Feedback</span>
+              </span>
+              <ExternalLink className="size-3 text-text-muted" />
+            </a>
+
             {(isTutor || isAdmin) && (
               <Link
                 href="/admin"

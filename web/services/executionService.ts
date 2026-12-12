@@ -78,10 +78,19 @@ export interface ExecutionResult {
   isArchivedProblem?: boolean
   newlyUnlocked?: AchievementItem[]
   xpEarned?: number
+  tokensEarned?: number
+  hintTokens?: number
+  levelUp?: boolean
+  newLevel?: number
   nodeCompleted?: boolean
+  newlyCompleted?: boolean
   completedNode?: CompletedNodeInfo | null
   nextNodes?: NextLevelNode[]
   nodeEvaluation?: NodeEvaluation | null
+  courseCompleted?: boolean
+  capstoneJustUnlocked?: boolean
+  nextTargetKind?: "course_completed" | "capstone" | "child" | "other_branch" | null
+  capstoneProgress?: { completedLeaves: number; totalLeaves: number } | null
 }
 
 export interface SubmissionRecord {
@@ -260,6 +269,14 @@ function mapBackendResponse(action: "run" | "submit", data: any): ExecutionResul
       : {}),
     ...(Array.isArray(data?.newlyUnlocked) ? { newlyUnlocked: data.newlyUnlocked } : {}),
     ...(typeof data?.xpEarned === "number" ? { xpEarned: data.xpEarned } : {}),
+    ...(typeof (data?.tokensEarned ?? data?.tokens_earned) === "number"
+      ? { tokensEarned: Number(data?.tokensEarned ?? data?.tokens_earned) }
+      : {}),
+    ...(typeof (data?.hintTokens ?? data?.hint_tokens) === "number"
+      ? { hintTokens: Number(data?.hintTokens ?? data?.hint_tokens) }
+      : {}),
+    ...(typeof data?.levelUp === "boolean" ? { levelUp: data.levelUp } : {}),
+    ...(typeof data?.newLevel === "number" ? { newLevel: data.newLevel } : {}),
     ...(typeof data?.nodeCompleted === "boolean" ? { nodeCompleted: data.nodeCompleted } : {}),
     ...(typeof (data?.newlyCompleted ?? data?.newly_completed) === "boolean"
       ? { newlyCompleted: Boolean(data?.newlyCompleted ?? data?.newly_completed) }
@@ -320,6 +337,10 @@ export async function submitCode(
       dispatchGamificationRewards({
         newlyUnlocked: mapped.newlyUnlocked,
         xpEarned: mapped.xpEarned,
+        tokensEarned: mapped.tokensEarned,
+        hintTokens: mapped.hintTokens,
+        levelUp: mapped.levelUp,
+        newLevel: mapped.newLevel,
         nodeCompleted: mapped.nodeCompleted,
         newlyCompleted: mapped.newlyCompleted,
         completedNode: mapped.completedNode,

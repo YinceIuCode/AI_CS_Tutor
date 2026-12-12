@@ -10,13 +10,14 @@ import {
   CheckCircle2,
   CloudLightning,
   Code2,
+  Coins,
   FileText,
   FileUp,
   GitBranch,
   GitFork,
   Lock,
   Shield,
-  Sparkles,
+  Trophy,
 } from "lucide-react"
 import { UserProfileMenu } from "@/components/user-profile-menu"
 import { useAuth } from "@/hooks"
@@ -101,6 +102,22 @@ const FEATURES_DATA = [
     iconBg: "bg-purple/10 border-purple/30",
     href: LANDING_LINKS.workspace,
     actionLabel: "Try Socratic AI",
+  },
+  {
+    id: "04",
+    title: "Gamified Mastery Loop",
+    description:
+      "Earn XP, level up, and unlock achievements—use earned tokens to unlock extra Socratic AI hints.",
+    keyPoints: [
+      "XP & Level-Up Progression",
+      "Unlockable Achievement Badges",
+      "Hint Tokens for Extra AI Guidance",
+    ],
+    icon: Trophy,
+    iconColor: "text-warning",
+    iconBg: "bg-warning/10 border-warning/30",
+    href: LANDING_LINKS.exploreSkillTree,
+    actionLabel: "Start Earning XP",
   },
 ] as const
 
@@ -350,20 +367,20 @@ export default function LandingPage() {
             </div>
 
             {/* Feature Highlights */}
-            <div className="mt-7 flex flex-wrap items-center gap-6 text-xs text-text-secondary sm:gap-8">
+            <div className="mt-7 grid grid-cols-2 gap-x-5 gap-y-3.5 text-xs text-text-secondary sm:grid-cols-4 lg:grid-cols-2 xl:flex xl:flex-nowrap xl:items-center xl:gap-4">
               {FEATURE_HIGHLIGHTS.map((item) => {
                 const Icon = item.icon
                 return (
-                  <div key={item.line1} className="flex items-center gap-6 sm:gap-8">
+                  <React.Fragment key={item.line1}>
                     <div className="flex items-center gap-2.5">
                       <Icon className="size-4.5 shrink-0 text-primary" />
                       <div className="leading-tight">
-                        <span className="block">{item.line1}</span>
+                        <span className="block">{item.line1} </span>
                         <span className="block">{item.line2}</span>
                       </div>
                     </div>
-                    <div className="h-7 w-px bg-surface-elevated" />
-                  </div>
+                    <div className="hidden h-7 w-px shrink-0 bg-surface-elevated xl:block" />
+                  </React.Fragment>
                 )
               })}
 
@@ -400,7 +417,21 @@ export default function LandingPage() {
                     fill="currentColor"
                   />
                 </svg>
-                <span>Learning Progress Tracking</span>
+                <div className="leading-tight">
+                  <span className="block">Learning Progress </span>
+                  <span className="block">Tracking</span>
+                </div>
+              </div>
+
+              <div className="hidden h-7 w-px shrink-0 bg-surface-elevated xl:block" />
+
+              {/* Gamified XP & Hint Tokens */}
+              <div className="flex items-center gap-2.5">
+                <Trophy className="size-4.5 shrink-0 text-warning" />
+                <div className="leading-tight">
+                  <span className="block">Gamified XP &amp; </span>
+                  <span className="block">Hint Tokens</span>
+                </div>
               </div>
             </div>
           </div>
@@ -414,35 +445,64 @@ export default function LandingPage() {
             aria-hidden="true"
           />
 
-          <div className="relative rounded-xl border border-border-subtle bg-surface p-5 sm:p-6 shadow-sm flex flex-col justify-between">
+          <div className="relative flex flex-col justify-between rounded-xl border border-border-subtle bg-surface p-4 shadow-sm sm:p-5">
             {/* Top Bar of the Showcase Terminal */}
-            <div className="flex items-center justify-between border-b border-border-subtle/80 pb-3">
-              <div className="flex items-center gap-1.5">
-                <span className="size-2.5 rounded-full bg-danger/80" />
-                <span className="size-2.5 rounded-full bg-warning/80" />
-                <span className="size-2.5 rounded-full bg-success/80" />
-                <span className="ml-2 font-mono text-[11px] text-text-muted">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle/80 pb-3">
+              <div className="flex shrink-0 items-center gap-1.5">
+                <span className="size-2 rounded-full bg-danger/80" />
+                <span className="size-2 rounded-full bg-warning/80" />
+                <span className="size-2 rounded-full bg-success/80" />
+                <span className="ml-1 font-mono text-[10px] tracking-tight text-text-muted">
                   interactive_skill_tree.dag
                 </span>
               </div>
 
-              {/* Syllabus Pill */}
-              <div className="inline-flex items-center gap-2 rounded-md border border-border-subtle bg-surface-secondary px-2.5 py-1 text-[11px]">
-                <span className="size-1.5 rounded-full bg-cyan" />
-                <span className="font-mono text-text-secondary">
-                  CS101_Syllabus.pdf
-                </span>
-                <span className="text-border">→</span>
-                <span className="font-semibold text-primary font-mono tabular-nums">
-                  65% Mastered
-                </span>
+              {/* Syllabus Pill + Simulated Gamification Badges */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-surface-secondary px-2 py-0.5 text-[10px] tracking-tight">
+                  <span className="size-1.5 rounded-full bg-cyan" />
+                  <span className="font-mono text-text-secondary">
+                    CS101_Syllabus.pdf
+                  </span>
+                  <span className="text-border">→</span>
+                  <span className="font-mono font-semibold text-primary tabular-nums">
+                    65% Mastered
+                  </span>
+                </div>
+
+                {/* Simulated Lv. 4 Badge with Mini XP Bar */}
+                <div
+                  title="Level 4 • 68% XP to Next Level"
+                  className="relative inline-flex items-center gap-1 overflow-hidden rounded-md border border-[#D1D8E3] bg-[#FFFFFF] px-1.5 py-0.5 font-mono text-[10px] font-bold tracking-tight text-[#111827] tabular-nums dark:border-slate-800 dark:bg-[#121520] dark:text-slate-100"
+                >
+                  <Trophy className="size-2.5 shrink-0 text-indigo-500 dark:text-indigo-400" />
+                  <span>Lv. 4</span>
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-slate-200/80 dark:bg-slate-800/90"
+                  >
+                    <span
+                      className="block h-full bg-gradient-to-r from-indigo-500 via-blue-500 to-violet-500"
+                      style={{ width: "68%" }}
+                    />
+                  </span>
+                </div>
+
+                {/* Simulated Hint Tokens Badge */}
+                <div
+                  title="12 AI Hint Tokens"
+                  className="inline-flex items-center gap-1 rounded-md border border-amber-400/45 bg-amber-50 px-1.5 py-0.5 font-mono text-[10px] font-bold tracking-tight text-amber-700 tabular-nums dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-300"
+                >
+                  <Coins className="size-2.5 shrink-0 text-amber-500 dark:text-amber-400" />
+                  <span>12 Tokens</span>
+                </div>
               </div>
             </div>
 
             {/* Skill Tree SVG Canvas with Architectural Dot Grid Background */}
             <div className="relative my-3 flex items-center justify-center rounded-lg border border-border-subtle/70 bg-surface-secondary/40 bg-[radial-gradient(var(--dot-grid-color,rgba(255,255,255,0.08))_1px,transparent_1px)] [background-size:16px_16px] p-2.5 sm:p-3">
               <svg
-                viewBox="0 0 460 215"
+                viewBox="0 0 468 215"
                 className="h-[195px] w-full max-w-[520px] overflow-visible sm:h-[215px] xl:h-[235px]"
                 aria-label="DSA Skill Tree Roadmap"
               >
@@ -577,6 +637,10 @@ export default function LandingPage() {
                     labelX: 356,
                     labelY: 92,
                     labelAnchor: "start" as const,
+                    rewardTag: "+100 XP • +3 Tokens",
+                    rewardX: 356,
+                    rewardY: 113.5,
+                    rewardW: 98,
                   },
                   {
                     code: "04",
@@ -703,6 +767,33 @@ export default function LandingPage() {
                     >
                       {node.status}
                     </text>
+
+                    {/* Node Completion Reward Pill */}
+                    {"rewardTag" in node && node.rewardTag && (
+                      <>
+                        <rect
+                          x={node.rewardX}
+                          y={node.rewardY}
+                          width={node.rewardW}
+                          height="13"
+                          rx="3.5"
+                          fill="rgba(245, 158, 11, 0.14)"
+                          stroke="rgba(245, 158, 11, 0.42)"
+                          strokeWidth="1"
+                        />
+                        <text
+                          x={node.rewardX + node.rewardW / 2}
+                          y={node.rewardY + 9}
+                          textAnchor="middle"
+                          fill="var(--color-warning)"
+                          fontSize="7"
+                          fontWeight="700"
+                          className="font-mono tracking-tight tabular-nums"
+                        >
+                          {node.rewardTag}
+                        </text>
+                      </>
+                    )}
                   </g>
                 ))}
               </svg>
@@ -777,44 +868,57 @@ export default function LandingPage() {
 
         {/* ==================== 5. STRUCTURAL TECHNICAL METRICS STRIP ==================== */}
         <div className="mt-10 w-full border-t border-border-subtle/80 pt-6 pb-2">
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 sm:gap-6">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 xl:gap-5">
             <div className="flex items-center gap-3">
               <div className="flex size-9 shrink-0 items-center justify-center rounded-md border border-primary/30 bg-primary/10 text-primary">
                 <GitBranch className="size-4.5" />
               </div>
               <div className="leading-tight">
-                <p className="font-mono text-sm font-bold text-text-primary tabular-nums">Dynamic Skill Trees</p>
+                <p className="font-mono text-[13px] font-bold text-text-primary tabular-nums">Dynamic Skill Trees</p>
                 <p className="text-[11px] text-text-muted">Generated from Your PDFs</p>
               </div>
             </div>
 
-            <div className="flex items-center gap-3 sm:border-l sm:border-border-subtle/60 sm:pl-6">
+            <div className="flex items-center gap-3 xl:border-l xl:border-border-subtle/60 xl:pl-5">
               <div className="flex size-9 shrink-0 items-center justify-center rounded-md border border-cyan/30 bg-cyan/10 text-cyan">
                 <Code2 className="size-4.5" />
               </div>
               <div className="leading-tight">
-                <p className="font-mono text-sm font-bold text-text-primary tabular-nums">Theory, Quiz &amp; Code</p>
+                <p className="font-mono text-[13px] font-bold text-text-primary tabular-nums">Theory, Quiz &amp; Code</p>
                 <p className="text-[11px] text-text-muted">3-Stage Mastery per Node</p>
               </div>
             </div>
 
-            <div className="flex items-center gap-3 border-t border-border-subtle/60 pt-4 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-6">
+            <div className="flex items-center gap-3 xl:border-l xl:border-border-subtle/60 xl:pl-5">
               <div className="flex size-9 shrink-0 items-center justify-center rounded-md border border-purple/30 bg-purple/10 text-purple">
                 <Shield className="size-4.5" />
               </div>
               <div className="leading-tight">
-                <p className="font-mono text-sm font-bold text-text-primary">RAG Syllabus Grounding</p>
+                <p className="font-mono text-[13px] font-bold text-text-primary">RAG Syllabus Grounding</p>
                 <p className="text-[11px] text-text-muted">Context-Aware Alignment</p>
               </div>
             </div>
 
-            <div className="flex items-center gap-3 border-t border-border-subtle/60 pt-4 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-6">
-              <div className="flex size-9 shrink-0 items-center justify-center rounded-md border border-warning/30 bg-warning/10 text-warning">
+            <div className="flex items-center gap-3 xl:border-l xl:border-border-subtle/60 xl:pl-5">
+              <div className="flex size-9 shrink-0 items-center justify-center rounded-md border border-success/30 bg-success/10 text-success">
                 <BrainCircuit className="size-4.5" />
               </div>
               <div className="leading-tight">
-                <p className="font-mono text-sm font-bold text-text-primary">OffByOne Socratic AI</p>
+                <p className="font-mono text-[13px] font-bold text-text-primary">OffByOne Socratic AI</p>
                 <p className="text-[11px] text-text-muted">Zero-Spoiler Guidance</p>
+              </div>
+            </div>
+
+            <div
+              title="Earn XP, level up, and unlock achievements—use earned tokens to unlock extra Socratic AI hints."
+              className="flex items-center gap-3 sm:col-span-2 lg:col-span-1 xl:border-l xl:border-border-subtle/60 xl:pl-5"
+            >
+              <div className="flex size-9 shrink-0 items-center justify-center rounded-md border border-amber-500/35 bg-amber-500/10 text-amber-500 dark:text-amber-400">
+                <Trophy className="size-4.5" />
+              </div>
+              <div className="leading-tight">
+                <p className="font-mono text-[13px] font-bold text-text-primary">Gamified Mastery Loop</p>
+                <p className="text-[11px] text-text-muted">XP, Levels &amp; Extra AI Hints</p>
               </div>
             </div>
           </div>
@@ -842,8 +946,8 @@ export default function LandingPage() {
           </p>
         </div>
 
-        {/* 3 Unified Feature Cards */}
-        <div className="mt-12 grid grid-cols-1 gap-6 md:grid-cols-3">
+        {/* 4 Unified Feature Cards */}
+        <div className="mt-12 grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-4">
           {FEATURES_DATA.map((card) => {
             const Icon = card.icon
             return (
@@ -975,63 +1079,165 @@ export default function LandingPage() {
       </section>
 
       {/* ==================== 5. FINAL CALL TO ACTION (CTA) ==================== */}
-      <section className="relative z-10 mx-auto w-full max-w-7xl px-6 py-12 lg:py-16">
-        <div className="relative overflow-hidden rounded-xl border border-border-subtle bg-surface p-8 text-center shadow-sm sm:p-12">
-          <div className="relative z-10 mx-auto max-w-2xl">
-            {/* Sparkle Icon */}
-            <div className="mx-auto mb-4 flex size-10 items-center justify-center rounded-lg border border-primary/30 bg-primary/10 text-cyan">
-              <Sparkles className="size-4" />
+      <section className="relative z-10 mx-auto w-full max-w-7xl px-6 py-10 lg:py-14">
+        <div className="relative">
+          {/* Ambient Indigo/Violet Radial Glow Behind CTA Card */}
+          <div
+            className="pointer-events-none absolute -inset-x-6 -inset-y-8 -z-10 bg-[radial-gradient(ellipse_60%_55%_at_50%_50%,rgba(99,102,241,0.18),rgba(139,92,246,0.08)_45%,transparent_75%)] blur-2xl dark:bg-[radial-gradient(ellipse_60%_55%_at_50%_50%,rgba(99,102,241,0.24),rgba(139,92,246,0.11)_45%,transparent_75%)]"
+            aria-hidden="true"
+          />
+
+          <div className="relative overflow-hidden rounded-2xl border border-border-subtle bg-surface/90 px-6 py-12 text-center shadow-xl shadow-indigo-950/10 backdrop-blur-xl sm:px-8 sm:py-14 dark:border-white/10 dark:bg-[#0d1220]/90 dark:shadow-2xl dark:shadow-black/40">
+            {/* Top Gradient Accent Hairline */}
+            <div
+              className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-indigo-400/50 to-transparent"
+              aria-hidden="true"
+            />
+
+            {/* Subtle Top Inner Radial Highlight */}
+            <div
+              className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_65%_50%_at_50%_0%,rgba(99,102,241,0.12),transparent_68%)]"
+              aria-hidden="true"
+            />
+
+            {/* Left Corner Technical Motif: Faint DAG Nodes + Code Braces */}
+            <div
+              className="pointer-events-none absolute -top-2 -left-2 hidden select-none opacity-[0.06] sm:block"
+              aria-hidden="true"
+            >
+              <svg
+                width="180"
+                height="150"
+                viewBox="0 0 180 150"
+                fill="none"
+                className="text-text-primary"
+              >
+                <line x1="36" y1="34" x2="94" y2="66" stroke="currentColor" strokeWidth="1.5" />
+                <line x1="94" y1="66" x2="144" y2="42" stroke="currentColor" strokeWidth="1.5" strokeDasharray="4 4" />
+                <line x1="94" y1="66" x2="66" y2="118" stroke="currentColor" strokeWidth="1.5" />
+                <circle cx="36" cy="34" r="7" stroke="currentColor" strokeWidth="1.5" />
+                <circle cx="94" cy="66" r="9" stroke="currentColor" strokeWidth="1.5" />
+                <circle cx="144" cy="42" r="6" stroke="currentColor" strokeWidth="1.5" />
+                <circle cx="66" cy="118" r="7" stroke="currentColor" strokeWidth="1.5" />
+              </svg>
+              <span className="absolute bottom-2 left-6 font-mono text-4xl font-bold tracking-tight text-text-primary">
+                &#123; &#125;
+              </span>
             </div>
 
-            {/* CTA Heading */}
-            <h2 className="text-2xl font-extrabold tracking-tight text-text-primary sm:text-3xl lg:text-4xl">
-              Ready to Take Control of Your Learning?
-            </h2>
-
-            {/* CTA Description */}
-            <p className="mt-3 text-xs leading-relaxed text-text-secondary sm:text-sm">
-              Start your learning journey with a smarter, more structured approach.
-            </p>
-
-            {/* Action Buttons */}
-            <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
-              <Link
-                href={LANDING_LINKS.getStarted}
-                scroll={false}
-                className="inline-flex h-11 items-center justify-center gap-2 rounded-md bg-primary px-6 text-sm font-semibold text-white dark:text-[#15161E] shadow-sm transition-colors hover:bg-primary-hover"
+            {/* Right Corner Technical Motif: Faint Complexity Notation + Coordinate Grid */}
+            <div
+              className="pointer-events-none absolute right-5 bottom-4 hidden select-none text-right opacity-[0.06] sm:block"
+              aria-hidden="true"
+            >
+              <svg
+                width="160"
+                height="96"
+                viewBox="0 0 160 96"
+                fill="none"
+                className="ml-auto text-text-primary"
               >
-                <span>Get Started</span>
-                <ArrowRight className="size-4 stroke-[2]" />
-              </Link>
+                <line x1="22" y1="74" x2="78" y2="42" stroke="currentColor" strokeWidth="1.5" />
+                <line x1="78" y1="42" x2="134" y2="22" stroke="currentColor" strokeWidth="1.5" />
+                <line x1="78" y1="42" x2="128" y2="76" stroke="currentColor" strokeWidth="1.5" strokeDasharray="4 4" />
+                <circle cx="22" cy="74" r="6" stroke="currentColor" strokeWidth="1.5" />
+                <circle cx="78" cy="42" r="8" stroke="currentColor" strokeWidth="1.5" />
+                <circle cx="134" cy="22" r="6" stroke="currentColor" strokeWidth="1.5" />
+                <circle cx="128" cy="76" r="6" stroke="currentColor" strokeWidth="1.5" />
+              </svg>
+              <span className="font-mono text-2xl font-bold tracking-tight text-text-primary">
+                O(log n)
+              </span>
+            </div>
 
-              <Link
-                href={LANDING_LINKS.exploreSkillTree}
-                className="inline-flex h-11 items-center justify-center rounded-md border border-border-subtle bg-surface px-6 text-sm font-semibold text-text-primary transition-colors hover:border-primary hover:bg-surface-elevated"
-              >
-                Explore Your Learning Path
-              </Link>
+            <div className="relative z-10 mx-auto max-w-2xl">
+              {/* System Status Pill */}
+              <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-1 font-mono text-[11px] font-semibold tracking-wider text-emerald-700 uppercase dark:border-emerald-400/25 dark:bg-emerald-400/10 dark:text-emerald-300">
+                <span className="relative flex size-2">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                  <span className="relative inline-flex size-2 rounded-full bg-emerald-500 dark:bg-emerald-400" />
+                </span>
+                <span>READY TO START • SYLLABUS TO MASTERY</span>
+              </div>
+
+              {/* CTA Heading */}
+              <h2 className="text-2xl font-extrabold tracking-tight text-text-primary sm:text-3xl lg:text-4xl">
+                Stop Guessing.{" "}
+                <span className="bg-gradient-to-r from-indigo-600 via-blue-600 to-violet-600 bg-clip-text text-transparent dark:from-indigo-400 dark:via-cyan-300 dark:to-violet-400">
+                  Master Every Concept
+                </span>{" "}
+                Step by Step.
+              </h2>
+
+              {/* CTA Description */}
+              <p className="mx-auto mt-3.5 max-w-xl text-xs leading-relaxed text-text-secondary sm:text-sm">
+                Turn your course PDFs into a structured skill tree with grounded
+                theory, interactive quizzes, live C++ practice, and Socratic AI
+                guidance.
+              </p>
+
+              {/* Action Buttons */}
+              <div className="mt-7 flex flex-wrap items-center justify-center gap-3.5">
+                <Link
+                  href={LANDING_LINKS.getStarted}
+                  scroll={false}
+                  className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-primary px-6 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 transition-all hover:bg-primary-hover hover:shadow-indigo-500/40 dark:text-[#15161E]"
+                >
+                  <span>Get Started</span>
+                  <ArrowRight className="size-4 stroke-[2]" />
+                </Link>
+
+                <Link
+                  href={LANDING_LINKS.exploreSkillTree}
+                  className="inline-flex h-11 items-center justify-center rounded-lg border border-border-subtle bg-surface/80 px-6 text-sm font-semibold text-text-primary transition-all hover:border-indigo-400/60 hover:bg-surface-elevated dark:border-white/15 dark:bg-white/[0.03] dark:hover:border-indigo-400/50 dark:hover:bg-white/[0.07]"
+                >
+                  Explore Your Learning Path
+                </Link>
+              </div>
+
+              {/* Feature Proof Tags */}
+              <div className="mt-7 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs font-medium text-text-secondary">
+                <span className="inline-flex items-center gap-1.5">
+                  <Check className="size-3.5 text-emerald-500 dark:text-emerald-400" />
+                  <span>PDF Syllabus to DAG</span>
+                </span>
+                <span className="hidden text-border sm:inline" aria-hidden="true">
+                  •
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <Check className="size-3.5 text-emerald-500 dark:text-emerald-400" />
+                  <span>Live C++ Sandbox</span>
+                </span>
+                <span className="hidden text-border sm:inline" aria-hidden="true">
+                  •
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <Check className="size-3.5 text-emerald-500 dark:text-emerald-400" />
+                  <span>Socratic Hints &amp; XP</span>
+                </span>
+              </div>
             </div>
           </div>
         </div>
       </section>
 
       {/* ==================== 6. CHÂN TRANG (FOOTER) ==================== */}
-      <footer className="relative z-10 border-t border-border-subtle/80 bg-background px-6 pt-10 pb-8">
-        <div className="mx-auto flex w-full max-w-7xl flex-col gap-8">
+      <footer className="relative z-10 border-t border-border-subtle/80 bg-background px-6 pt-8 pb-6">
+        <div className="mx-auto flex w-full max-w-7xl flex-col gap-5">
           {/* Top Row: Brand & Quick Navigation */}
-          <div className="flex flex-col items-center justify-between gap-6 md:flex-row">
+          <div className="flex flex-col items-center justify-between gap-4 md:flex-row">
             {/* Brand Logo & Slogan */}
-            <div className="flex flex-col items-center gap-2 md:items-start">
+            <div className="flex flex-col items-center gap-1.5 md:items-start">
               <Link href={LANDING_LINKS.brand}>
                 <BrandLogo size="md" />
               </Link>
-              <p className="text-xs text-text-muted">
+              <p className="text-xs text-text-secondary">
                 {BRAND.slogan} • {BRAND.description}
               </p>
             </div>
 
             {/* Quick Links */}
-            <nav className="flex flex-wrap items-center justify-center gap-6 text-xs text-text-secondary">
+            <nav className="flex flex-wrap items-center justify-center gap-5 text-xs font-medium text-text-secondary">
               <Link
                 href={LANDING_LINKS.features}
                 className="transition-colors hover:text-text-primary"
@@ -1068,16 +1274,16 @@ export default function LandingPage() {
           </div>
 
           {/* Divider with Center Tagline */}
-          <div className="relative flex items-center justify-center py-2">
+          <div className="relative flex items-center justify-center">
             <div className="grow border-t border-border-subtle/80" />
-            <p className="mx-4 text-center font-mono text-[11px] tracking-wide text-text-muted">
+            <p className="mx-4 text-center font-mono text-[11px] tracking-wide text-text-secondary">
               {BRAND.tagline}
             </p>
             <div className="grow border-t border-border-subtle/80" />
           </div>
 
           {/* Bottom Copyright */}
-          <div className="flex flex-col items-center justify-between gap-2 text-[11px] text-text-muted sm:flex-row">
+          <div className="flex flex-col items-center justify-between gap-2 text-[11px] text-text-secondary sm:flex-row">
             <p>{BRAND.copyright}</p>
             <p>Master Concepts Through Independent &amp; Computational Thinking</p>
           </div>

@@ -103,155 +103,153 @@ export function CodeAnalysisPanel({
         className
       )}
     >
-      {/* 1. Header Bar: Persistent Tab Bar & Status */}
-      <div className="flex items-center justify-between border-b border-border-subtle pb-2">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5">
+      {/* 1. Header — Split into 2 crisp rows so tabs & status never crush when AI drawer opens */}
+      <div className="shrink-0 border-b border-border-subtle pb-1.5">
+        {/* Row 1 (Top Bar): Title on left, Status + Metrics + Collapse on right */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <Terminal
-              className={cn("size-3.5 text-[#7aa2f7]", isRunning && "animate-spin")}
+              className={cn("size-3.5 shrink-0 text-[#7aa2f7]", isRunning && "animate-spin")}
             />
-            <h2 className="text-xs font-bold text-text-primary">
-              Console &amp; Test Results
+            <h2 className="text-xs font-bold text-text-primary whitespace-nowrap shrink-0">
+              Console &amp; Results
             </h2>
+            {isOutdated && !isRunning && !isIdle && (
+              <span className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-md border border-warning/40 bg-warning/15 px-1.5 py-0.5 text-[10px] font-semibold text-warning">
+                <AlertCircle className="size-2.5" />
+                Outdated
+              </span>
+            )}
           </div>
 
-          {/* Unified Tab Bar - ALWAYS Visible regardless of run status */}
-          {!isDrawerCollapsed && (
-            <div className="flex items-center gap-1 rounded-md border border-[#D1D8E3] dark:border-border-subtle bg-[#E4E9F2] dark:bg-surface-secondary/70 p-0.5">
-              <button
-                type="button"
-                onClick={() => setActiveTab("sample1")}
-                className={cn(
-                  "flex items-center gap-1 rounded px-2 py-0.5 font-mono text-[10.5px] font-semibold transition-colors",
-                  activeTab === "sample1"
-                    ? "bg-[#FFFFFF] text-[#4F46E5] border border-[#C7D2FE] shadow-xs dark:bg-[#7aa2f7]/20 dark:text-[#7aa2f7] dark:border-[#7aa2f7]/40"
-                    : "text-[#6B7280] hover:text-[#111827] dark:text-text-muted dark:hover:text-text-primary"
-                )}
-              >
-                <span>Sample 1</span>
-                {sample1Passed !== null && (
-                  sample1Passed ? (
-                    <span className="size-1.5 rounded-full bg-[#059669] dark:bg-emerald-400" />
-                  ) : (
-                    <span className="size-1.5 rounded-full bg-rose-500 dark:bg-rose-400" />
-                  )
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab("sample2")}
-                className={cn(
-                  "flex items-center gap-1 rounded px-2 py-0.5 font-mono text-[10.5px] font-semibold transition-colors",
-                  activeTab === "sample2"
-                    ? "bg-[#FFFFFF] text-[#4F46E5] border border-[#C7D2FE] shadow-xs dark:bg-[#7aa2f7]/20 dark:text-[#7aa2f7] dark:border-[#7aa2f7]/40"
-                    : "text-[#6B7280] hover:text-[#111827] dark:text-text-muted dark:hover:text-text-primary"
-                )}
-              >
-                <span>Sample 2</span>
-                {sample2Passed !== null && (
-                  sample2Passed ? (
-                    <span className="size-1.5 rounded-full bg-[#059669] dark:bg-emerald-400" />
-                  ) : (
-                    <span className="size-1.5 rounded-full bg-rose-500 dark:bg-rose-400" />
-                  )
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab("execution")}
-                className={cn(
-                  "flex items-center gap-1.5 rounded px-2 py-0.5 font-mono text-[10.5px] font-semibold transition-colors",
-                  activeTab === "execution"
-                    ? "bg-[#FFFFFF] text-[#4F46E5] border border-[#C7D2FE] shadow-xs dark:bg-[#7aa2f7]/20 dark:text-[#7aa2f7] dark:border-[#7aa2f7]/40"
-                    : "text-[#6B7280] hover:text-[#111827] dark:text-text-muted dark:hover:text-text-primary"
-                )}
-              >
-                <span>Execution &amp; Complexity</span>
-                {isRunning && <Loader2 className="size-2.5 animate-spin text-[#4F46E5] dark:text-[#7aa2f7]" />}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab("stderr")}
-                className={cn(
-                  "flex items-center gap-1 rounded px-2 py-0.5 font-mono text-[10.5px] font-semibold transition-colors",
-                  activeTab === "stderr"
-                    ? "bg-[#FFFFFF] text-rose-600 border border-rose-300 shadow-xs dark:bg-rose-500/20 dark:text-rose-300 dark:border-rose-500/40"
-                    : "text-[#6B7280] hover:text-[#111827] dark:text-text-muted dark:hover:text-text-primary"
-                )}
-              >
-                <span>stderr</span>
-                {stderrError && <span className="size-1.5 rounded-full bg-rose-500" />}
-              </button>
-            </div>
-          )}
-
-          {isOutdated && !isRunning && !isIdle && (
-            <span className="inline-flex items-center gap-1 rounded-md border border-warning/40 bg-warning/15 px-2 py-0.5 text-[10px] font-semibold text-warning">
-              <AlertCircle className="size-2.5" />
-              Outdated
-            </span>
-          )}
-        </div>
-
-        {/* Right side: Status indicators & Drawer Collapse Button */}
-        <div className="flex items-center gap-2.5">
-          {isRunning ? (
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-[#7aa2f7]/40 bg-[#7aa2f7]/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#7aa2f7]">
-              <Loader2 className="size-3 animate-spin text-[#7aa2f7]" />
-              {activeAction === "submit"
-                ? "Submitting & evaluating..."
-                : "Compiling & executing..."}
-            </span>
-          ) : executionResult ? (
-            <div className="flex items-center gap-2 font-mono text-[10.5px] tabular-nums">
-              {executionResult.status === "success" ? (
-                <span className="inline-flex items-center gap-1 text-emerald-400 font-semibold">
-                  <Check className="size-3 stroke-[2.5]" />
-                  {executionResult.action === "submit" ? "Accepted" : "Passed"}
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 text-rose-400 font-semibold">
-                  <XCircle className="size-3" />
-                  {executionResult.errorType || "Failed"}
-                </span>
-              )}
-              <span className="text-text-muted">•</span>
-              <span className="text-[#c0caf5]">
-                {executionResult.metrics.runtimeMs}ms
+          {/* Right side: Status indicators & Drawer Collapse Button */}
+          <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+            {isRunning ? (
+              <span className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-md border border-[#7aa2f7]/40 bg-[#7aa2f7]/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#7aa2f7]">
+                <Loader2 className="size-3 animate-spin text-[#7aa2f7]" />
+                {activeAction === "submit" ? "Grading..." : "Running..."}
               </span>
-              {executionResult.metrics.memoryMb && (
-                <>
-                  <span className="text-text-muted">•</span>
-                  <span className="text-[#c0caf5]">
-                    {executionResult.metrics.memoryMb}
+            ) : executionResult ? (
+              <div className="flex shrink-0 items-center gap-1.5 font-mono text-[10.5px] tabular-nums whitespace-nowrap">
+                {executionResult.status === "success" ? (
+                  <span className="inline-flex shrink-0 items-center gap-1 font-semibold text-emerald-500 dark:text-emerald-400">
+                    <Check className="size-3 stroke-[2.5]" />
+                    {executionResult.action === "submit" ? "Accepted" : "Passed"}
                   </span>
-                </>
-              )}
-            </div>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-[#CBD5E1] dark:border-border-subtle bg-[#E4E9F2] dark:bg-[#16161e] px-2 py-0.5 font-mono text-[10px] text-[#334155] dark:text-text-muted">
-              <span className="size-1.5 rounded-full bg-[#4F46E5] dark:bg-[#7aa2f7]" />
-              Ready to execute
-            </span>
-          )}
-
-          {/* Drawer Collapse/Expand Toggle */}
-          <button
-            type="button"
-            onClick={() => setIsDrawerCollapsed((prev) => !prev)}
-            title={isDrawerCollapsed ? "Expand Console" : "Collapse Console"}
-            className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md border border-border-subtle bg-surface-secondary text-text-muted transition-colors hover:border-[#7aa2f7]/50 hover:text-[#7aa2f7]"
-          >
-            {isDrawerCollapsed ? (
-              <ChevronUp className="size-3.5" />
+                ) : (
+                  <span className="inline-flex shrink-0 items-center gap-1 font-semibold text-rose-500 dark:text-rose-400">
+                    <XCircle className="size-3" />
+                    {executionResult.errorType || "Failed"}
+                  </span>
+                )}
+                <span className="text-text-muted">•</span>
+                <span className="text-text-primary dark:text-[#c0caf5]">
+                  {executionResult.metrics.runtimeMs}ms
+                </span>
+                {executionResult.metrics.memoryMb && (
+                  <>
+                    <span className="text-text-muted">•</span>
+                    <span className="text-text-primary dark:text-[#c0caf5]">
+                      {executionResult.metrics.memoryMb}
+                    </span>
+                  </>
+                )}
+              </div>
             ) : (
-              <ChevronDown className="size-3.5" />
+              <span className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-md border border-[#CBD5E1] dark:border-border-subtle bg-[#E4E9F2] dark:bg-[#16161e] px-2 py-0.5 font-mono text-[10px] text-[#334155] dark:text-text-muted">
+                <span className="size-1.5 rounded-full bg-[#4F46E5] dark:bg-[#7aa2f7]" />
+                Ready
+              </span>
             )}
-          </button>
+
+            {/* Drawer Collapse/Expand Toggle */}
+            <button
+              type="button"
+              onClick={() => setIsDrawerCollapsed((prev) => !prev)}
+              title={isDrawerCollapsed ? "Expand Console" : "Collapse Console"}
+              className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md border border-border-subtle bg-surface-secondary text-text-muted transition-colors hover:border-[#7aa2f7]/50 hover:text-[#7aa2f7]"
+            >
+              {isDrawerCollapsed ? (
+                <ChevronUp className="size-3.5" />
+              ) : (
+                <ChevronDown className="size-3.5" />
+              )}
+            </button>
+          </div>
         </div>
+
+        {/* Row 2 (Tab Bar): Dedicated scrollable single-line tab strip */}
+        {!isDrawerCollapsed && (
+          <div className="-mx-3 mt-2 flex items-center gap-1.5 overflow-x-auto border-t border-[#D1D8E3]/70 dark:border-white/5 px-3 pt-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <button
+              type="button"
+              onClick={() => setActiveTab("sample1")}
+              className={cn(
+                "inline-flex shrink-0 whitespace-nowrap cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-[10.5px] font-semibold transition-colors",
+                activeTab === "sample1"
+                  ? "bg-[#FFFFFF] text-[#4F46E5] border-[#C7D2FE] shadow-xs dark:bg-[#7aa2f7]/20 dark:text-[#7aa2f7] dark:border-[#7aa2f7]/40"
+                  : "border-transparent text-[#6B7280] hover:bg-surface-secondary hover:text-[#111827] dark:text-text-muted dark:hover:bg-white/5 dark:hover:text-text-primary"
+              )}
+            >
+              <span>Sample 1</span>
+              {sample1Passed !== null && (
+                sample1Passed ? (
+                  <span className="size-1.5 rounded-full bg-[#059669] dark:bg-emerald-400" />
+                ) : (
+                  <span className="size-1.5 rounded-full bg-rose-500 dark:bg-rose-400" />
+                )
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab("sample2")}
+              className={cn(
+                "inline-flex shrink-0 whitespace-nowrap cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-[10.5px] font-semibold transition-colors",
+                activeTab === "sample2"
+                  ? "bg-[#FFFFFF] text-[#4F46E5] border-[#C7D2FE] shadow-xs dark:bg-[#7aa2f7]/20 dark:text-[#7aa2f7] dark:border-[#7aa2f7]/40"
+                  : "border-transparent text-[#6B7280] hover:bg-surface-secondary hover:text-[#111827] dark:text-text-muted dark:hover:bg-white/5 dark:hover:text-text-primary"
+              )}
+            >
+              <span>Sample 2</span>
+              {sample2Passed !== null && (
+                sample2Passed ? (
+                  <span className="size-1.5 rounded-full bg-[#059669] dark:bg-emerald-400" />
+                ) : (
+                  <span className="size-1.5 rounded-full bg-rose-500 dark:bg-rose-400" />
+                )
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab("execution")}
+              className={cn(
+                "inline-flex shrink-0 whitespace-nowrap cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-[10.5px] font-semibold transition-colors",
+                activeTab === "execution"
+                  ? "bg-[#FFFFFF] text-[#4F46E5] border-[#C7D2FE] shadow-xs dark:bg-[#7aa2f7]/20 dark:text-[#7aa2f7] dark:border-[#7aa2f7]/40"
+                  : "border-transparent text-[#6B7280] hover:bg-surface-secondary hover:text-[#111827] dark:text-text-muted dark:hover:bg-white/5 dark:hover:text-text-primary"
+              )}
+            >
+              <span>Complexity</span>
+              {isRunning && <Loader2 className="size-2.5 animate-spin text-[#4F46E5] dark:text-[#7aa2f7]" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab("stderr")}
+              className={cn(
+                "inline-flex shrink-0 whitespace-nowrap cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-[10.5px] font-semibold transition-colors",
+                activeTab === "stderr"
+                  ? "bg-[#FFFFFF] text-rose-600 border-rose-300 shadow-xs dark:bg-rose-500/20 dark:text-rose-300 dark:border-rose-500/40"
+                  : "border-transparent text-[#6B7280] hover:bg-surface-secondary hover:text-[#111827] dark:text-text-muted dark:hover:bg-white/5 dark:hover:text-text-primary"
+              )}
+            >
+              <span>stderr</span>
+              {stderrError && <span className="size-1.5 rounded-full bg-rose-500" />}
+            </button>
+          </div>
+        )}
       </div>
 
       {/* 2. Outdated Banner */}
@@ -276,7 +274,7 @@ export function CodeAnalysisPanel({
 
       {/* 3. Tab Content Area */}
       {!isDrawerCollapsed && (
-        <div className="mt-2.5 flex-1 min-h-0 overflow-y-auto custom-description-scrollbar space-y-2">
+        <div className="mt-2.5 flex-1 min-h-[140px] overflow-y-auto custom-description-scrollbar space-y-2 pr-0.5">
           {/* ==================== TAB 1: SAMPLE 1 ==================== */}
           {activeTab === "sample1" && (
             <div className="rounded-lg border border-[#D1D8E3] dark:border-border-subtle bg-[#F8FAFC] dark:bg-surface-secondary/50 p-2.5">
@@ -400,7 +398,7 @@ export function CodeAnalysisPanel({
             <div className="space-y-3">
               {/* If Currently Running */}
               {isRunning && (
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3 2xl:grid-cols-2">
                   <div className="flex min-h-[135px] flex-col justify-between rounded-lg border border-[#7aa2f7]/30 bg-surface p-3">
                     <div>
                       <div className="flex items-center justify-between">
@@ -442,13 +440,9 @@ export function CodeAnalysisPanel({
                         </span>
                       </div>
                       <div className="mt-2.5 space-y-1 text-[11px] font-mono text-text-secondary">
-                        <div className="flex items-center gap-2 text-success">
-                          <Check className="size-3" />
-                          <span>Compiling with g++ (C++17, -O2)...</span>
-                        </div>
                         <div className="flex items-center gap-2 text-[#7aa2f7]">
                           <span className="size-1.5 rounded-full bg-[#7aa2f7]" />
-                          <span>Executing sandboxed test vectors...</span>
+                          <span>Compiling &amp; running test cases in sandbox...</span>
                         </div>
                       </div>
                     </div>
@@ -462,25 +456,27 @@ export function CodeAnalysisPanel({
               {/* If Executed Successfully */}
               {!isRunning && executionResult && executionResult.status === "success" && (
                 <div className="space-y-3">
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-3 2xl:grid-cols-2">
                     {/* Card 1: Complexity Analysis */}
                     <div className="flex min-h-[135px] flex-col justify-between rounded-xl border border-border-subtle bg-surface p-3">
                       <div>
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2 text-xs font-bold text-text-primary">
-                            <BarChart2 className="size-3.5 text-[#7aa2f7]" />
+                            <BarChart2 className="size-3.5 shrink-0 text-[#7aa2f7]" />
                             <span>Complexity Estimation</span>
                           </div>
-                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-400">
-                            <span className="size-1.5 rounded-full bg-emerald-400" />
-                            Optimal
-                          </span>
+                          {executionResult.complexity?.optimal !== false && (
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-500 dark:text-emerald-400">
+                              <span className="size-1.5 rounded-full bg-emerald-400" />
+                              Optimal
+                            </span>
+                          )}
                         </div>
                         <div className="mt-2.5 space-y-1 text-xs">
                           <div className="flex items-center gap-2.5">
                             <span className="text-text-secondary">Time Complexity:</span>
                             <span className="font-mono font-bold text-emerald-400">
-                              {executionResult.complexity?.timeComplexity || "O(log N)"}
+                              {executionResult.complexity?.timeComplexity || "O(1)"}
                             </span>
                           </div>
                           <div className="flex items-center gap-2.5">
@@ -553,7 +549,7 @@ export function CodeAnalysisPanel({
               {/* If Executed with Error */}
               {!isRunning && executionResult && executionResult.status !== "success" && (
                 <div className="space-y-3">
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-3 2xl:grid-cols-2">
                     {/* Error Diagnostic */}
                     <div className="flex min-h-[135px] flex-col justify-between rounded-xl border border-rose-500/50 bg-surface p-3">
                       <div>
@@ -618,15 +614,15 @@ export function CodeAnalysisPanel({
                                   Failed on {firstFailedTest.label}
                                   {firstFailedTest.error ? ` · ${firstFailedTest.error}` : ""}
                                 </div>
-                                <div className="rounded border border-[#D1D8E3] dark:border-transparent bg-[#F1F5F9] dark:bg-[#16161e] p-1.5 text-[#111827] dark:text-[#c0caf5] truncate">
+                                <div className="rounded border border-[#D1D8E3] dark:border-transparent bg-[#F1F5F9] dark:bg-[#16161e] p-1.5 text-[#111827] dark:text-[#c0caf5] whitespace-pre-wrap break-all">
                                   <span className="text-[#64748B] dark:text-[#565f89]">Input: </span>
                                   {firstFailedTest.input || "(empty)"}
                                 </div>
-                                <div className="rounded border border-[#A7F3D0] dark:border-emerald-500/25 bg-[#F1F5F9] dark:bg-[#16161e] p-1.5 text-[#059669] dark:text-emerald-300 truncate">
+                                <div className="rounded border border-[#A7F3D0] dark:border-emerald-500/25 bg-[#F1F5F9] dark:bg-[#16161e] p-1.5 text-[#059669] dark:text-emerald-300 whitespace-pre-wrap break-all">
                                   <span className="text-[#059669]/80 dark:text-emerald-400/70">Expected: </span>
                                   {firstFailedTest.expected || "(empty)"}
                                 </div>
-                                <div className="rounded border border-rose-300 dark:border-rose-500/25 bg-[#F1F5F9] dark:bg-[#16161e] p-1.5 text-rose-700 dark:text-rose-300 truncate font-semibold">
+                                <div className="rounded border border-rose-300 dark:border-rose-500/25 bg-[#F1F5F9] dark:bg-[#16161e] p-1.5 text-rose-700 dark:text-rose-300 whitespace-pre-wrap break-all font-semibold">
                                   <span className="text-rose-600/80 dark:text-rose-400/70">Actual: </span>
                                   {firstFailedTest.actual || "(empty)"}
                                 </div>
@@ -671,14 +667,14 @@ export function CodeAnalysisPanel({
 
               {/* If Idle (Not run yet) */}
               {isIdle && !isRunning && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 2xl:grid-cols-2 gap-3">
                   <div className="rounded-lg border border-border-subtle bg-surface-secondary/50 p-3 space-y-1.5">
                     <div className="flex items-center gap-2 text-xs font-bold text-text-primary">
                       <BarChart2 className="size-3.5 text-[#7aa2f7]" />
                       <span>Target Complexity Bound</span>
                     </div>
                     <p className="text-[11px] text-text-secondary">
-                      Time: <span className="font-mono text-emerald-400 font-semibold">O(log N)</span> | Space: <span className="font-mono text-emerald-400 font-semibold">O(1) aux</span>
+                      Run or submit your code to inspect estimated <span className="font-mono text-emerald-400 font-semibold">Time</span> &amp; <span className="font-mono text-emerald-400 font-semibold">Space</span> complexity.
                     </p>
                     <p className="text-[10.5px] text-[#565f89]">
                       AST validator checks recursion tree balance and memory allocation limits.

@@ -9,9 +9,45 @@ import { HintTokenBadge } from "./HintTokenBadge"
 
 export function HeaderXpBadge({ compact = false }: { compact?: boolean } = {}) {
   const { currentUser, isAuthenticated } = useAuth()
-  const { summary, openDrawer } = useGamification()
+  const { summary, isSummaryLoaded, openDrawer } = useGamification()
   const [isOpen, setIsOpen] = React.useState(false)
   const closeTimerRef = React.useRef<number | null>(null)
+  const [xpBurst, setXpBurst] = React.useState<{
+    id: number
+    deltaXp: number
+    leveledUp: boolean
+  } | null>(null)
+  const [isPulsing, setIsPulsing] = React.useState(false)
+  const prevXpRef = React.useRef<{ userId: string; xp: number; level: number } | null>(null)
+
+  React.useEffect(() => {
+    const uid = currentUser?.id
+    if (!uid || !isSummaryLoaded) return
+    const prev = prevXpRef.current
+    if (!prev || prev.userId !== uid) {
+      prevXpRef.current = { userId: uid, xp: summary.totalXp, level: summary.level }
+      return
+    }
+    if (summary.totalXp > prev.xp) {
+      const deltaXp = summary.totalXp - prev.xp
+      const leveledUp = summary.level > prev.level
+      setXpBurst({ id: Date.now(), deltaXp, leveledUp })
+      setIsPulsing(true)
+    }
+    prevXpRef.current = { userId: uid, xp: summary.totalXp, level: summary.level }
+  }, [currentUser?.id, isSummaryLoaded, summary.totalXp, summary.level])
+
+  React.useEffect(() => {
+    if (!xpBurst) return
+    const timer = window.setTimeout(() => setXpBurst(null), 2550)
+    return () => window.clearTimeout(timer)
+  }, [xpBurst])
+
+  React.useEffect(() => {
+    if (!isPulsing) return
+    const timer = window.setTimeout(() => setIsPulsing(false), 650)
+    return () => window.clearTimeout(timer)
+  }, [isPulsing])
 
   const clearCloseTimer = React.useCallback(() => {
     if (closeTimerRef.current !== null) {
@@ -69,6 +105,8 @@ export function HeaderXpBadge({ compact = false }: { compact?: boolean } = {}) {
             "group relative inline-flex shrink-0 whitespace-nowrap cursor-default select-none items-center overflow-hidden font-mono font-bold tracking-tight tabular-nums transition-all duration-200",
             "border border-[#D1D8E3] bg-[#FFFFFF] text-[#111827] hover:border-indigo-400/70 hover:bg-[#F8FAFC]",
             "dark:border-slate-800 dark:bg-[#121520] dark:text-slate-100 dark:hover:border-indigo-500/60 dark:hover:bg-[#161a2a]",
+            isPulsing &&
+              "animate-badge-glow border-emerald-400/80 dark:border-emerald-400/80",
             compact
               ? "h-8 gap-1.5 rounded-lg px-2.5 text-[11px] shadow-xs"
               : "h-9 gap-1.5 rounded-xl px-3 text-xs shadow-sm"
@@ -78,7 +116,7 @@ export function HeaderXpBadge({ compact = false }: { compact?: boolean } = {}) {
           <span>Lv.{summary.level}</span>
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-slate-200/80 dark:bg-slate-800/90"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] bg-slate-200/80 dark:bg-slate-800/90"
           >
             <span
               className="block h-full bg-gradient-to-r from-indigo-500 via-blue-500 to-violet-500 transition-all duration-500"
@@ -86,6 +124,23 @@ export function HeaderXpBadge({ compact = false }: { compact?: boolean } = {}) {
             />
           </span>
         </div>
+
+        {xpBurst && (
+          <div
+            key={xpBurst.id}
+            aria-live="polite"
+            className={cn(
+              "pointer-events-none select-none absolute left-1/2 top-full z-[60] mt-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] font-extrabold tracking-tight shadow-lg animate-reward-float",
+              xpBurst.leveledUp
+                ? "border-amber-300/80 bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950 shadow-amber-500/40"
+                : "border-emerald-300/70 bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 shadow-emerald-500/35"
+            )}
+          >
+            {xpBurst.leveledUp
+              ? `LEVEL UP! +${xpBurst.deltaXp} XP`
+              : `+${xpBurst.deltaXp} XP`}
+          </div>
+        )}
 
         <div
           role="dialog"
@@ -149,6 +204,9 @@ export function HeaderXpBadge({ compact = false }: { compact?: boolean } = {}) {
                   (+3 Hint Tokens)
                 </span>
               </p>
+              <p className="text-[10px] leading-relaxed text-[#6B7280] dark:text-slate-400/90">
+                Complete Theory (+25), Quiz (+50), and Coding (+100) to earn XP and unlock Hint Tokens.
+              </p>
             </div>
 
             {/* Achievements Link */}
@@ -177,6 +235,8 @@ export function HeaderXpBadge({ compact = false }: { compact?: boolean } = {}) {
         hintTokens={hintTokens}
         compact={compact}
         isGuest={currentUser?.accountType === "guest"}
+        isLoaded={isSummaryLoaded}
+        userId={currentUser?.id}
       />
     </div>
   )

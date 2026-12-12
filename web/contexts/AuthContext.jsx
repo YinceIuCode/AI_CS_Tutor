@@ -31,7 +31,8 @@ import { authService } from "@/services"
  * @property {boolean} isSwitchingRole
  * @property {React.Dispatch<React.SetStateAction<boolean>>} setIsSwitchingRole
  * @property {(email: string, password: string) => Promise<AuthUser>} login
- * @property {(userData: RegisterPayload) => Promise<AuthUser>} register
+ * @property {(userData: RegisterPayload) => Promise<import("@/services/authService").RegisterResult>} register
+ * @property {(email: string, otp: string) => Promise<AuthUser>} verifySignupOtp
  * @property {() => Promise<AuthUser>} loginAsGuest
  * @property {() => void} logout
  */
@@ -46,11 +47,29 @@ export function AuthProvider({ children }) {
   const [isLoading, setIsLoading] = React.useState(false)
   const [isSwitchingRole, setIsSwitchingRole] = React.useState(false)
 
-  // Restore active session from sessionStorage on initial mount
+  // Restore active session on initial mount (auto-purges legacy guest sessions)
   React.useEffect(() => {
+    const rawUser =
+      typeof window !== "undefined"
+        ? (() => {
+            try {
+              const raw = window.localStorage.getItem("algopath_auth_user")
+              return raw ? JSON.parse(raw) : null
+            } catch {
+              return null
+            }
+          })()
+        : null
+    const wasLegacyGuest = authService.isGuestSessionUser(rawUser)
     const restoredUser = authService.getCurrentUser()
     setCurrentUser(restoredUser)
     setIsInitializing(false)
+    if (wasLegacyGuest && typeof window !== "undefined") {
+      const path = window.location.pathname
+      if (path !== "/" && path !== "/landing") {
+        window.location.replace("/?auth=login")
+      }
+    }
   }, [])
 
   const login = React.useCallback(async (email, password) => {
@@ -67,7 +86,20 @@ export function AuthProvider({ children }) {
   const register = React.useCallback(async (userData) => {
     setIsLoading(true)
     try {
-      const user = await authService.register(userData)
+      const result = await authService.register(userData)
+      if (result?.user) {
+        setCurrentUser(result.user)
+      }
+      return result
+    } finally {
+      setIsLoading(false)
+    }
+  }, [])
+
+  const verifySignupOtp = React.useCallback(async (email, otp) => {
+    setIsLoading(true)
+    try {
+      const user = await authService.verifySignupOtp(email, otp)
       setCurrentUser(user)
       return user
     } finally {
@@ -101,6 +133,7 @@ export function AuthProvider({ children }) {
       setIsSwitchingRole,
       login,
       register,
+      verifySignupOtp,
       loginAsGuest,
       logout,
     }),
@@ -112,6 +145,7 @@ export function AuthProvider({ children }) {
       setIsSwitchingRole,
       login,
       register,
+      verifySignupOtp,
       loginAsGuest,
       logout,
     ]

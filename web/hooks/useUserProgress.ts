@@ -5,6 +5,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
 import { useAuth } from "./useAuth"
 import {
   createDefaultProgress,
+  fetchRemoteUserProgress,
   getUserProgress,
   markTaskAsCompleted,
   saveCodeProgress,
@@ -39,9 +40,9 @@ export function useUserProgress() {
     isLoading: isQueryLoading,
   } = useQuery<UserProgressData>({
     queryKey,
-    queryFn: () => getUserProgress(currentUser),
+    queryFn: () => fetchRemoteUserProgress(currentUser),
     enabled: Boolean(currentUser?.id),
-    staleTime: 60 * 1000,
+    staleTime: 30 * 1000,
     placeholderData: () => getUserProgress(currentUser),
   })
 
@@ -83,10 +84,7 @@ export function useUserProgress() {
 
   const completeTaskMutation = useMutation({
     mutationFn: async ({ taskId, quizState, nodeMetrics }: CompleteTaskVariables) => {
-      if (quizState) {
-        saveQuizProgress(currentUser, taskId, quizState)
-      }
-      return markTaskAsCompleted(currentUser, taskId, nodeMetrics)
+      return markTaskAsCompleted(currentUser, taskId, nodeMetrics, quizState)
     },
     onMutate: async ({ taskId }) => {
       await queryClient.cancelQueries({ queryKey })

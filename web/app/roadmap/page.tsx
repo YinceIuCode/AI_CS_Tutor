@@ -5,12 +5,15 @@ import Link from "next/link"
 import { useRouter, useSearchParams, usePathname } from "next/navigation"
 import { useQueryClient } from "@tanstack/react-query"
 import {
+  AlertCircle,
   ArrowRight,
   CheckCircle2,
+  ChevronDown,
   Clock,
   CloudUpload,
   Database,
   FileText,
+  HelpCircle,
   Loader2,
   Lock,
   Plus,
@@ -33,11 +36,12 @@ import {
   computeOverallIngestionPercent,
   estimatePdfMetrics,
   estimateRoadmapEta,
+  formatNormalizedDifficulty,
   formatPdfBytes,
   getIngestionEtaSummary,
+  getNormalizedDifficulty,
   inferRoleFromFileName,
   matchLectureFileToNode,
-  resolveNodeDifficulty,
   type CourseGroup,
   type DifficultyFilter,
   type NodeGroundingStatus,
@@ -47,6 +51,16 @@ import {
 import { UserProfileMenu } from "@/components/user-profile-menu"
 import { BrandLogo } from "@/components/brand-logo"
 import { ThemeToggleButton } from "@/components/theme-toggle-button"
+import {
+  RoadmapOnboardingTour,
+  markRoadmapTourCompleteForWorkspace,
+  resetOnboardingTour,
+} from "@/components/OnboardingTour"
+import {
+  RoadmapLoadingState,
+  SkeletonSkillTreeBackdrop,
+} from "@/components/RoadmapLoadingState"
+import { RoadmapPageSkeleton } from "@/components/PageSkeletons"
 import { ActionButton } from "@/components/ui/action-button"
 import { useAuth, useUserProgress, useSmoothProgress } from "@/hooks"
 import {
@@ -58,6 +72,7 @@ import {
   setCachedRoadmap,
 } from "@/lib/roadmapCache"
 import { buildWorkspaceUrl } from "@/lib/workspaceUrl"
+import { getNodeXpReward } from "@/services/gamificationService"
 import {
   applyUserProgressToNodes,
   buildRoadmapPayload,
@@ -129,6 +144,21 @@ function RoadmapContent() {
   const pinUploadInputRef = React.useRef<HTMLInputElement>(null)
 
   const urlFilter = searchParams.get("filter") as "in_progress" | "completed" | "all" | null
+  const urlGroupParam =
+    searchParams.get("g") || searchParams.get("group") || searchParams.get("groupId")
+
+  const findGroupByParam = React.useCallback(
+    (groups: CourseGroup[], rawParam: string | null | undefined): CourseGroup | undefined => {
+      if (!rawParam) return undefined
+      const normalized = rawParam.trim().toLowerCase()
+      if (!normalized) return undefined
+      return (
+        groups.find((g) => g.id.toLowerCase() === normalized) ||
+        groups.find((g) => g.id.toLowerCase().startsWith(normalized))
+      )
+    },
+    []
+  )
 
   const initialCache = React.useMemo(
     () => getRoadmapCache(currentUser?.id),
@@ -138,9 +168,12 @@ function RoadmapContent() {
   const [courseGroups, setCourseGroups] = React.useState<CourseGroup[]>(
     () => initialCache?.groups || []
   )
-  const [activeGroupId, setActiveGroupId] = React.useState<string | null>(
-    () => initialCache?.activeGroupId || initialCache?.groups?.[0]?.id || null
-  )
+  const [activeGroupId, setActiveGroupId] = React.useState<string | null>(() => {
+    const cachedGroups = initialCache?.groups || []
+    const matchedFromUrl = findGroupByParam(cachedGroups, urlGroupParam)
+    if (matchedFromUrl) return matchedFromUrl.id
+    return initialCache?.activeGroupId || cachedGroups[0]?.id || null
+  })
   const [isLoadingGroups, setIsLoadingGroups] = React.useState(
     () => !(initialCache && initialCache.groups.length > 0)
   )
@@ -203,6 +236,7 @@ function RoadmapContent() {
   const [selectedNodeId, setSelectedNodeId] = React.useState<string | null>(null)
   const [selectedResumeNodeId, setSelectedResumeNodeId] = React.useState<string | null>(null)
   const [isRagSourcesModalOpen, setIsRagSourcesModalOpen] = React.useState(false)
+  const [showStagedFilesList, setShowStagedFilesList] = React.useState(false)
   const [uploadProgress, setUploadProgress] = React.useState<{
     completed: number
     total: number
@@ -212,7 +246,11 @@ function RoadmapContent() {
   const [nodeFilter, setNodeFilter] = React.useState<"in_progress" | "completed" | "all">(
     () => urlFilter || "all"
   )
-  const [refreshToast, setRefreshToast] = React.useState<string | null>(null)
+  const [refreshToast, setRefreshToast] = React.useState<{
+    message: string
+    variant: "success" | "error"
+  } | null>(null)
+  const toastTimerRef = React.useRef<number | null>(null)
 
   React.useEffect(() => {
     if (!isInitializing && !isAuthenticated) {
@@ -235,8 +273,11 @@ function RoadmapContent() {
 
     const cached = getRoadmapCache(userId)
     const hasCachedGroups = Boolean(cached && cached.groups.length > 0)
+    const urlMatchedCached = hasCachedGroups && cached
+      ? findGroupByParam(cached.groups, urlGroupParam)
+      : undefined
     const cachedActiveId =
-      cached?.activeGroupId || cached?.groups?.[0]?.id || null
+      urlMatchedCached?.id || cached?.activeGroupId || cached?.groups?.[0]?.id || null
     const hasCachedActiveNodes = Boolean(
       cachedActiveId && cached?.roadmapByGroupId?.[cachedActiveId]?.nodes?.length
     )
@@ -244,7 +285,11 @@ function RoadmapContent() {
     if (hasCachedGroups && cached) {
       setCourseGroups(cached.groups)
       setActiveGroupId((prev) =>
-        prev && cached.groups.some((g) => g.id === prev) ? prev : cachedActiveId
+        urlMatchedCached?.id
+          ? urlMatchedCached.id
+          : prev && cached.groups.some((g) => g.id === prev)
+          ? prev
+          : cachedActiveId
       )
       setIsLoadingGroups(false)
       setIsLoadingRoadmap(Boolean(cachedActiveId && isUuid(cachedActiveId) && !hasCachedActiveNodes))
@@ -294,10 +339,12 @@ function RoadmapContent() {
           return g
         })
 
+        const urlMatchedRemote = findGroupByParam(mergedGroups, urlGroupParam)
         const resolvedActiveId =
-          cachedActiveId && mergedGroups.some((g) => g.id === cachedActiveId)
+          urlMatchedRemote?.id ||
+          (cachedActiveId && mergedGroups.some((g) => g.id === cachedActiveId)
             ? cachedActiveId
-            : mergedGroups[0]?.id || null
+            : mergedGroups[0]?.id || null)
 
         setCourseGroups(mergedGroups)
         setActiveGroupId(resolvedActiveId)
@@ -465,18 +512,62 @@ function RoadmapContent() {
     }
   }, [activeGroupId, isAuthenticated, currentUser?.id])
 
+  const syncRoadmapUrl = React.useCallback(
+    (targetGroupId: string | null, targetFilter: string | null = nodeFilter) => {
+      const params = new URLSearchParams(searchParams.toString())
+      params.delete("group")
+      params.delete("groupId")
+      if (targetGroupId) {
+        params.set("g", targetGroupId)
+      } else {
+        params.delete("g")
+      }
+      if (targetFilter) {
+        params.set("filter", targetFilter)
+      } else {
+        params.delete("filter")
+      }
+      const nextQuery = params.toString()
+      if (nextQuery !== searchParams.toString()) {
+        router.replace(nextQuery ? `${pathname}?${nextQuery}` : pathname, { scroll: false })
+      }
+    },
+    [nodeFilter, pathname, router, searchParams]
+  )
+
   React.useEffect(() => {
-    const params = new URLSearchParams(searchParams.toString())
-    if (nodeFilter) {
-      params.set("filter", nodeFilter)
-    } else {
-      params.delete("filter")
+    if (isLoadingGroups) return
+
+    if (courseGroups.length === 0) {
+      syncRoadmapUrl(null, nodeFilter)
+      return
     }
-    const nextQuery = params.toString()
-    if (nextQuery !== searchParams.toString()) {
-      router.replace(`${pathname}?${nextQuery}`, { scroll: false })
+
+    const activeExists = Boolean(
+      activeGroupId && courseGroups.some((g) => g.id === activeGroupId)
+    )
+    const urlMatched = findGroupByParam(courseGroups, urlGroupParam)
+
+    const resolvedId = activeExists
+      ? activeGroupId!
+      : urlMatched?.id || courseGroups[0].id
+
+    if (resolvedId !== activeGroupId) {
+      setActiveGroupId(resolvedId)
+      setCachedActiveGroupId(currentUser?.id, resolvedId)
     }
-  }, [nodeFilter, pathname, router, searchParams])
+
+    syncRoadmapUrl(resolvedId, nodeFilter)
+  }, [
+    isLoadingGroups,
+    courseGroups,
+    activeGroupId,
+    urlGroupParam,
+    nodeFilter,
+    currentUser?.id,
+    findGroupByParam,
+    syncRoadmapUrl,
+  ])
 
   const activeGroup = React.useMemo(
     () => courseGroups.find((g) => g.id === activeGroupId) || null,
@@ -508,12 +599,20 @@ function RoadmapContent() {
 
   const isGeneratedReady = Boolean(!isGenerating && roadmapData && roadmapData.nodes?.length)
 
-  const showToastNotice = React.useCallback((message: string) => {
-    setRefreshToast(message)
-    window.setTimeout(() => {
-      setRefreshToast((cur) => (cur === message ? null : cur))
-    }, 2800)
-  }, [])
+  const showToastNotice = React.useCallback(
+    (message: string, variant: "success" | "error" = "success", durationMs?: number) => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current)
+      }
+      setRefreshToast({ message, variant })
+      const timeout = durationMs ?? (variant === "error" ? 7500 : 3000)
+      toastTimerRef.current = window.setTimeout(() => {
+        setRefreshToast((cur) => (cur?.message === message ? null : cur))
+        toastTimerRef.current = null
+      }, timeout)
+    },
+    []
+  )
 
   const scheduleFileIndexing = React.useCallback((groupId: string, fileIds: string[]) => {
     window.setTimeout(() => {
@@ -766,8 +865,8 @@ function RoadmapContent() {
       advanced: 0,
     }
     for (const n of groundedNodes) {
-      const level = resolveNodeDifficulty(n)
-      if (level) counts[level] += 1
+      const level = getNormalizedDifficulty(n)
+      counts[level] += 1
     }
     return counts
   }, [groundedNodes])
@@ -906,10 +1005,11 @@ function RoadmapContent() {
     (groupId: string) => {
       setActiveGroupId(groupId)
       setCachedActiveGroupId(currentUser?.id, groupId)
+      syncRoadmapUrl(groupId, nodeFilter)
       setSelectedNodeId(null)
       setUploadError(null)
     },
-    [currentUser?.id]
+    [currentUser?.id, nodeFilter, syncRoadmapUrl]
   )
 
   const handleDeselectNode = React.useCallback(() => {
@@ -948,6 +1048,8 @@ function RoadmapContent() {
         const created = await createGroup(name)
         setCourseGroups((prev) => [...prev, created])
         setActiveGroupId(created.id)
+        setCachedActiveGroupId(currentUser?.id, created.id)
+        syncRoadmapUrl(created.id, nodeFilter)
         setSelectedNodeId(null)
         showToastNotice(`Created course group "${created.name}".`)
       } catch (err: any) {
@@ -956,7 +1058,7 @@ function RoadmapContent() {
         setIsCreatingGroup(false)
       }
     },
-    [courseGroups.length, isCreatingGroup, showToastNotice]
+    [courseGroups.length, currentUser?.id, isCreatingGroup, nodeFilter, showToastNotice, syncRoadmapUrl]
   )
 
   const handleRenameGroup = React.useCallback((groupId: string, nextName: string) => {
@@ -1079,6 +1181,43 @@ function RoadmapContent() {
   const [isPipelineCompleting, setIsPipelineCompleting] = React.useState(false)
   const [readyToCommitRoadmap, setReadyToCommitRoadmap] = React.useState(false)
   const pendingAutoOpenCommitRef = React.useRef<(() => void) | null>(null)
+  const [isUploadCompleting, setIsUploadCompleting] = React.useState(false)
+  const wasUploadActiveRef = React.useRef(false)
+
+  React.useEffect(() => {
+    setIsUploadCompleting(false)
+    wasUploadActiveRef.current = false
+  }, [activeGroupId])
+
+  React.useEffect(() => {
+    const isActivelyUploading = Boolean(
+      !isGenerating &&
+        pendingGeneratedRoadmap === null &&
+        !isGeneratedReady &&
+        (isUploadingBatch || isAnyFileChunking)
+    )
+    if (isActivelyUploading) {
+      wasUploadActiveRef.current = true
+      setIsUploadCompleting(false)
+      return
+    }
+    if (wasUploadActiveRef.current) {
+      wasUploadActiveRef.current = false
+      if (!uploadError && readyFilesCount > 0 && !isGenerating && !isGeneratedReady) {
+        setIsUploadCompleting(true)
+      } else {
+        setIsUploadCompleting(false)
+      }
+    }
+  }, [
+    isUploadingBatch,
+    isAnyFileChunking,
+    isGenerating,
+    pendingGeneratedRoadmap,
+    isGeneratedReady,
+    uploadError,
+    readyFilesCount,
+  ])
 
   const pipelineSmooth = useSmoothProgress({
     active: isGenerating && !isPipelineCompleting && !pendingGeneratedRoadmap,
@@ -1088,18 +1227,19 @@ function RoadmapContent() {
     asymptoticTauSec: 70,
   })
 
-  React.useEffect(() => {
-    if (!isPipelineCompleting || !pipelineSmooth.isFinished || !readyToCommitRoadmap) return
-    const timer = window.setTimeout(() => {
-      const commit = pendingAutoOpenCommitRef.current
-      pendingAutoOpenCommitRef.current = null
-      setReadyToCommitRoadmap(false)
-      commit?.()
-    }, 250)
-    return () => {
-      window.clearTimeout(timer)
+  const handleGenerateFinishComplete = React.useCallback(() => {
+    const commit = pendingAutoOpenCommitRef.current
+    pendingAutoOpenCommitRef.current = null
+    setReadyToCommitRoadmap(false)
+    if (commit) {
+      commit()
+    } else {
+      setPendingGeneratedRoadmap(null)
+      setNodesGenProgress(null)
+      setIsPipelineCompleting(false)
+      setIsGenerating(false)
     }
-  }, [isPipelineCompleting, pipelineSmooth.isFinished, readyToCommitRoadmap])
+  }, [])
 
   React.useEffect(() => {
     if (!activeGroupId || !isUuid(activeGroupId) || isGenerating) return
@@ -1267,7 +1407,7 @@ function RoadmapContent() {
       }
 
       if (!res.synced) {
-        setRefreshToast(res.message || "All documents are already synced.")
+        showToastNotice(res.message || "All documents are already synced.", "success", 4000)
       } else {
         const parts: string[] = []
         if (res.added_nodes_count > 0) {
@@ -1278,15 +1418,20 @@ function RoadmapContent() {
             `${res.updated_nodes_count} ${res.updated_nodes_count === 1 ? "node" : "nodes"} marked Update Available`
           )
         }
-        setRefreshToast(parts.length > 0 ? `Synced: ${parts.join(", ")}` : "Roadmap synced.")
+        showToastNotice(
+          parts.length > 0 ? `Synced: ${parts.join(", ")}` : "Roadmap synced.",
+          "success",
+          4000
+        )
       }
-      window.setTimeout(() => setRefreshToast(null), 4000)
     } catch (err: any) {
-      setUploadError(err?.message || "Failed to sync roadmap with new documents.")
+      const msg = err?.message || "Failed to sync roadmap with new documents."
+      setUploadError(msg)
+      showToastNotice(msg, "error", 7500)
     } finally {
       setIsSyncingRoadmap(false)
     }
-  }, [activeGroup, isSyncingRoadmap, isGenerating, currentUser?.id, queryClient])
+  }, [activeGroup, isSyncingRoadmap, isGenerating, currentUser?.id, queryClient, showToastNotice])
 
   const handleGenerateFromActiveGroup = React.useCallback(async () => {
     if (!activeGroup || activeGroup.files.length === 0 || isGenerating) return
@@ -1407,8 +1552,6 @@ function RoadmapContent() {
       const nodes = Array.isArray(finalResult.nodes) ? finalResult.nodes : []
       if (controller.signal.aborted) return
 
-      setIsPipelineCompleting(true)
-
       const latestGroups = await listGroups().catch(() => null)
       if (controller.signal.aborted) return
       const refreshedGroup = latestGroups?.find((g) => g.id === targetGroupId)
@@ -1466,11 +1609,17 @@ function RoadmapContent() {
         setIsGenerating(false)
       }
       setReadyToCommitRoadmap(true)
+      setIsPipelineCompleting(true)
     } catch (err: any) {
       if (controller.signal.aborted || err?.name === "AbortError") return
       pendingAutoOpenCommitRef.current = null
       setReadyToCommitRoadmap(false)
-      setUploadError(err?.message || "Failed to generate Skill Tree.")
+      const rawErrMsg = String(
+        err?.data?.detail || err?.data?.message || err?.message || "Failed to generate Skill Tree."
+      )
+      const cleanErrMsg = rawErrMsg.replace(/^422:\s*/i, "").trim()
+      setUploadError(cleanErrMsg)
+      showToastNotice(cleanErrMsg, "error", 7500)
       setIsPipelineCompleting(false)
       setIsGenerating(false)
     } finally {
@@ -1509,7 +1658,11 @@ function RoadmapContent() {
 
       if (!needsLazyGen) {
         setEnteringNodeId(node.id)
-        const baseHref = node.workspaceHref || buildWorkspaceUrl(node.id, "theory")
+        const groupHint = activeGroup?.id ? { g: activeGroup.id.slice(0, 8) } : undefined
+        let baseHref = node.workspaceHref || buildWorkspaceUrl(node.id, "theory", groupHint)
+        if (activeGroup?.id && !/[?&]g=/.test(baseHref)) {
+          baseHref += `${baseHref.includes("?") ? "&" : "?"}g=${encodeURIComponent(activeGroup.id.slice(0, 8))}`
+        }
         const suffix = querySuffix
           ? baseHref.includes("?")
             ? `&${querySuffix.replace(/^\?/, "")}`
@@ -1614,7 +1767,10 @@ function RoadmapContent() {
         )
 
         const firstTask = generatedTasks[0] || "theory"
-        router.push(buildWorkspaceUrl(node.id, firstTask, querySuffix))
+        const extraQuery = querySuffix
+          ? `${querySuffix.replace(/^\?/, "")}&g=${encodeURIComponent(targetGroupId.slice(0, 8))}`
+          : { g: targetGroupId.slice(0, 8) }
+        router.push(buildWorkspaceUrl(node.id, firstTask, extraQuery))
       } catch (err: any) {
         if (controller.signal.aborted || err?.name === "AbortError") return
         setUploadError(err?.message || "Failed to generate tasks for this node.")
@@ -1634,7 +1790,9 @@ function RoadmapContent() {
         (f) => f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf")
       )
       if (!files.length) {
-        setUploadError("Please select valid PDF files (.pdf).")
+        const msg = "Please select valid PDF files (.pdf)."
+        setUploadError(msg)
+        showToastNotice(msg, "error", 6500)
         return
       }
       setUploadError(null)
@@ -1642,7 +1800,9 @@ function RoadmapContent() {
       let targetGroup = activeGroup
       if (!targetGroup) {
         if (courseGroups.length >= MAX_COURSE_GROUPS) {
-          setUploadError(`Max ${MAX_COURSE_GROUPS}/${MAX_COURSE_GROUPS} course groups reached.`)
+          const msg = `Max ${MAX_COURSE_GROUPS}/${MAX_COURSE_GROUPS} course groups reached.`
+          setUploadError(msg)
+          showToastNotice(msg, "error", 6500)
           return
         }
         try {
@@ -1650,8 +1810,12 @@ function RoadmapContent() {
           targetGroup = await createGroup(courseName)
           setCourseGroups((prev) => [...prev, targetGroup!])
           setActiveGroupId(targetGroup.id)
+          setCachedActiveGroupId(currentUser?.id, targetGroup.id)
+          syncRoadmapUrl(targetGroup.id, nodeFilter)
         } catch (err: any) {
-          setUploadError(err?.message || "Failed to create course group for upload.")
+          const msg = err?.message || "Failed to create course group for upload."
+          setUploadError(msg)
+          showToastNotice(msg, "error", 7500)
           return
         }
       }
@@ -1688,7 +1852,7 @@ function RoadmapContent() {
       const isBatch = total > 1
       let completedCount = 0
       let cacheHitCount = 0
-      const failedFiles: string[] = []
+      const failedDetails: Array<{ name: string; reason: string }> = []
 
       setUploadProgress({ completed: 0, total, currentFile: files[0]?.name })
 
@@ -1713,9 +1877,13 @@ function RoadmapContent() {
               }
             }
           } catch (err: any) {
-            failedFiles.push(file.name)
+            const reason =
+              (typeof err?.message === "string" && err.message.trim()) ||
+              `Không thể tải lên "${file.name}". Vui lòng kiểm tra định dạng và nội dung tài liệu.`
+            failedDetails.push({ name: file.name, reason })
             if (!isBatch) {
-              setUploadError(err?.message || `Failed to upload "${file.name}".`)
+              setUploadError(reason)
+              showToastNotice(reason, "error", 7500)
             }
           } finally {
             completedCount += 1
@@ -1728,20 +1896,21 @@ function RoadmapContent() {
         }
       } finally {
         setUploadProgress(null)
+        if (stageFileInputRef.current) {
+          stageFileInputRef.current.value = ""
+        }
       }
 
       if (isBatch) {
         const succeededCount = uploadedDocs.length
-        if (failedFiles.length > 0) {
-          const preview = failedFiles.slice(0, 2).join(", ")
-          setUploadError(
-            `Failed to upload ${failedFiles.length}/${total} file(s): ${preview}${
-              failedFiles.length > 2 ? "..." : ""
-            }`
-          )
-          showToastNotice(
-            `Loaded ${succeededCount}/${total} files (${failedFiles.length} failed)`
-          )
+        if (failedDetails.length > 0) {
+          const firstFailure = failedDetails[0]
+          const summary =
+            failedDetails.length === 1
+              ? `Từ chối "${firstFailure.name}": ${firstFailure.reason}`
+              : `Từ chối ${failedDetails.length}/${total} file (ví dụ "${firstFailure.name}"): ${firstFailure.reason}`
+          setUploadError(summary)
+          showToastNotice(summary, "error", 8000)
         } else if (cacheHitCount > 0) {
           showToastNotice(
             `Loaded ${succeededCount}/${total} files (${cacheHitCount} instant cache ${
@@ -1789,6 +1958,7 @@ function RoadmapContent() {
       )
       if (!files.length) return
 
+      let uploadedAny = false
       if (isUuid(activeGroup.id)) {
         for (const file of files) {
           try {
@@ -1796,16 +1966,22 @@ function RoadmapContent() {
               role: "lecture",
               pinnedNodeIds: [nodeId],
             })
+            uploadedAny = true
             setCourseGroups((prev) =>
               prev.map((g) =>
                 g.id === activeGroup.id ? { ...g, files: [...g.files, uploaded] } : g
               )
             )
           } catch (err: any) {
-            setUploadError(err?.message || `Failed to upload "${file.name}".`)
+            const reason =
+              (typeof err?.message === "string" && err.message.trim()) ||
+              `Failed to upload "${file.name}".`
+            setUploadError(reason)
+            showToastNotice(reason, "error", 7500)
           }
         }
       } else {
+        uploadedAny = true
         const now = Date.now()
         const pinnedFiles: RagFile[] = files.map((file, idx) => {
           const metrics = estimatePdfMetrics(file.size)
@@ -1833,8 +2009,10 @@ function RoadmapContent() {
         )
       }
 
-      const node = mergedActiveNodes.find((n: any) => n.id === nodeId)
-      showToastNotice(`Pinned "${files[0].name}" to ${node?.label || nodeId}.`)
+      if (uploadedAny) {
+        const node = mergedActiveNodes.find((n: any) => n.id === nodeId)
+        showToastNotice(`Pinned "${files[0].name}" to ${node?.label || nodeId}.`)
+      }
     },
     [activeGroup, mergedActiveNodes, scheduleFileIndexing, showToastNotice]
   )
@@ -2046,6 +2224,8 @@ function RoadmapContent() {
           retryFileInputRef.current?.click()
         } else {
           const message = err?.message || "Failed to retry document indexing."
+          setUploadError(message)
+          showToastNotice(message, "error", 7500)
           setCourseGroups((prev) =>
             prev.map((g) =>
               g.id === groupId
@@ -2069,7 +2249,7 @@ function RoadmapContent() {
         })
       }
     },
-    [retryingFileIds]
+    [retryingFileIds, showToastNotice]
   )
 
   const handleRetryFile = React.useCallback(
@@ -2138,12 +2318,41 @@ function RoadmapContent() {
   const unlockedCount = isGeneratedReady ? (roadmapData?.unlockedCount ?? 0) : 0
   const totalCount = isGeneratedReady ? (roadmapData?.totalCount ?? 0) : 0
 
-  if (isInitializing || !isAuthenticated) {
-    return (
-      <div className="flex min-h-svh items-center justify-center bg-surface-secondary font-mono text-xs text-cyan">
-        Verifying session...
-      </div>
-    )
+  const [hasCompletedInitialLoad, setHasCompletedInitialLoad] = React.useState(false)
+
+  React.useEffect(() => {
+    if (
+      !hasCompletedInitialLoad &&
+      !isInitializing &&
+      isAuthenticated &&
+      isProgressLoaded &&
+      !isLoadingGroups &&
+      !isLoadingRoadmap
+    ) {
+      setHasCompletedInitialLoad(true)
+    }
+  }, [
+    hasCompletedInitialLoad,
+    isInitializing,
+    isAuthenticated,
+    isProgressLoaded,
+    isLoadingGroups,
+    isLoadingRoadmap,
+  ])
+
+  const isInitialLoading = !hasCompletedInitialLoad
+
+  if (
+    isInitializing ||
+    !isAuthenticated ||
+    (isInitialLoading &&
+      !isGenerating &&
+      !isUploadingBatch &&
+      !isAnyFileChunking &&
+      !isUploadCompleting &&
+      pendingGeneratedRoadmap === null)
+  ) {
+    return <RoadmapPageSkeleton />
   }
 
   return (
@@ -2164,7 +2373,7 @@ function RoadmapContent() {
         className="hidden"
       />
       <main className="relative z-10 grid h-full min-h-0 w-full flex-1 grid-cols-1 gap-2.5 lg:grid-cols-12 overflow-hidden">
-        <section className="flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface shadow-sm lg:col-span-8 xl:col-span-9">
+        <section className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface shadow-sm lg:col-span-8 xl:col-span-9">
           <div className="grid h-13 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-3 border-b border-border-subtle bg-surface px-3 sm:px-4">
             <div className="flex min-w-0 items-center gap-2.5 justify-self-start">
               <Link
@@ -2173,12 +2382,12 @@ function RoadmapContent() {
                 aria-label="OffByOne Home"
                 className="group flex shrink-0 items-center transition-opacity hover:opacity-95"
               >
-                <BrandLogo size="sm" showWordmark={false} priority />
+                <BrandLogo size="sm" showWordmark priority />
               </Link>
 
-              <div className="hidden h-5 w-px shrink-0 bg-border-subtle sm:block" />
+              <div className="hidden h-5 w-px shrink-0 border-l border-border-subtle dark:border-white/15 md:block" />
 
-              <span className="hidden shrink-0 whitespace-nowrap font-mono text-xs font-bold tracking-wider text-text-primary uppercase sm:inline">
+              <span className="hidden shrink-0 whitespace-nowrap font-mono text-xs font-bold tracking-wider text-text-primary uppercase md:inline">
                 Learning Roadmap
               </span>
             </div>
@@ -2207,12 +2416,25 @@ function RoadmapContent() {
                   <span className="hidden md:inline">Admin</span>
                 </Link>
               )}
+              <button
+                type="button"
+                onClick={() => resetOnboardingTour(currentUser?.id)}
+                title="Replay Quick Guide"
+                aria-label="Replay Quick Guide"
+                className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[#D1D8E3] bg-[#FFFFFF] text-[#4B5563] hover:border-[#4F46E5]/50 hover:text-[#4F46E5] dark:border-[#292e42] dark:bg-[#1a1b26] dark:text-[#787c99] dark:hover:border-indigo-400/50 dark:hover:text-indigo-300 transition-colors"
+              >
+                <HelpCircle className="size-4" />
+              </button>
               <ThemeToggleButton />
               <UserProfileMenu compact />
             </div>
           </div>
 
-          <div className="relative min-h-0 flex-1 overflow-hidden bg-[#EEF1F6] dark:bg-[#0E1320] select-none">
+          <div
+            className={`relative min-h-0 flex-1 overflow-hidden bg-[#EEF1F6] dark:bg-[#0E1320] select-none transition-opacity duration-200 ${
+              isLoadingRoadmap ? "opacity-50 pointer-events-none" : "opacity-100"
+            }`}
+          >
             {isGeneratedReady && groundedNodes.length > 0 && (
               <div
                 role="tablist"
@@ -2246,8 +2468,7 @@ function RoadmapContent() {
                           : "text-text-secondary hover:text-text-primary"
                       }`}
                     >
-                      {item.label}
-                      {count > 0 ? ` (${count})` : ""}
+                      {item.label} ({count})
                     </button>
                   )
                 })}
@@ -2353,8 +2574,17 @@ function RoadmapContent() {
               </div>
             )}
 
-            {isProgressLoaded && !isGenerating && !isGeneratedReady && (
-              <div className="absolute top-1/2 left-1/2 z-20 w-[92%] max-w-lg -translate-x-1/2 -translate-y-1/2">
+            {isProgressLoaded &&
+              !isLoadingRoadmap &&
+              !isGenerating &&
+              pendingGeneratedRoadmap === null &&
+              !isGeneratedReady &&
+              !isUploadingBatch &&
+              !isAnyFileChunking &&
+              !isUploadCompleting && (
+              <>
+                {(activeGroup?.files.length || 0) > 0 && <SkeletonSkillTreeBackdrop />}
+                <div className="absolute top-1/2 left-1/2 z-20 w-[92%] max-w-lg -translate-x-1/2 -translate-y-1/2">
                 <input
                   ref={stageFileInputRef}
                   type="file"
@@ -2414,12 +2644,23 @@ function RoadmapContent() {
                         Generate Your Interactive Skill Tree
                       </h2>
 
-                      <p className="mb-5 max-w-sm text-xs leading-relaxed text-[#4B5563] dark:text-[#787c99]">
+                      <p
+                        className={`max-w-sm text-xs leading-relaxed text-[#4B5563] dark:text-[#787c99] ${
+                          courseGroups.length === 0 ? "mb-2" : "mb-5"
+                        }`}
+                      >
                         Upload your syllabus &amp; lecture PDFs to build an interactive skill tree.
                       </p>
 
+                      {courseGroups.length === 0 && (
+                        <p className="mb-5 max-w-md text-xs leading-relaxed text-slate-400">
+                          Tip: Uploading PDFs will automatically create your first course, or click &ldquo;+ New Course&rdquo; above.
+                        </p>
+                      )}
+
                       <button
                         type="button"
+                        data-tour="pdf-upload"
                         onClick={(e) => {
                           e.stopPropagation()
                           stageFileInputRef.current?.click()
@@ -2433,6 +2674,16 @@ function RoadmapContent() {
                       <p className="mt-3 text-xs text-slate-400/70">
                         Academic PDFs only • Original files stay private.
                       </p>
+
+                      {uploadError && (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="mt-4 flex w-full items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-left text-xs leading-relaxed text-rose-600 dark:text-rose-200"
+                        >
+                          <AlertCircle className="mt-0.5 size-4 shrink-0 text-rose-500 dark:text-rose-400" />
+                          <span className="flex-1">{uploadError}</span>
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div
@@ -2448,248 +2699,168 @@ function RoadmapContent() {
                           handleUploadFilesToActiveGroup(e.dataTransfer.files)
                         }
                       }}
-                      className={`rounded-xl border p-4 transition-colors ${
+                      className={`rounded-2xl border p-5 transition-colors shadow-2xl backdrop-blur-md ${
                         isDraggingFile
-                          ? "border-[#7aa2f7] bg-[#7aa2f7]/10"
-                          : "border-[#D1D8E3] dark:border-[#292e42] bg-[#F8FAFC] dark:bg-[#1a1b26]"
+                          ? "border-indigo-400 bg-indigo-500/15"
+                          : "border-indigo-500/30 bg-[#141826]/95 text-[#c0caf5]"
                       }`}
                     >
-                      <div className="mb-3 flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <h2 className="text-sm font-bold text-[#111827] dark:text-[#c0caf5]">
-                            Course Documents ({activeGroup?.files.length || 0})
-                          </h2>
-                          <p className="text-[11px] text-[#4B5563] dark:text-[#787c99]">
-                            Click role badge to switch between Syllabus and Lecture before generating.
-                          </p>
+                      <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-3.5">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-emerald-400/35 bg-emerald-500/15 text-emerald-400">
+                            <CheckCircle2 className="size-4.5" />
+                          </div>
+                          <div className="min-w-0">
+                            <h2 className="text-sm font-bold text-white">
+                              Course Documents Ready
+                            </h2>
+                            <p className="truncate font-mono text-[11px] text-emerald-300/90">
+                              ✓ {readyFilesCount} {readyFilesCount === 1 ? "file" : "files"} ready ·{" "}
+                              {activeGroupChunks} chunks indexed
+                            </p>
+                          </div>
                         </div>
-                        {(isAnyFileChunking || (hadPreprocessActivity && uploadSmooth.isFinished)) && (
-                          <span
-                            className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] font-semibold ${
-                              isAnyFileChunking
-                                ? "border-[#4F46E5]/30 bg-[#EEF2FF] text-[#4F46E5] dark:border-[#7aa2f7]/35 dark:bg-[#7aa2f7]/15 dark:text-[#7aa2f7]"
-                                : "border-emerald-500/35 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300"
+
+                        <button
+                          type="button"
+                          onClick={() => setShowStagedFilesList((prev) => !prev)}
+                          className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-white/15 bg-[#0e1220] px-2.5 py-1.5 font-mono text-[11px] font-semibold text-indigo-200 hover:border-indigo-400/50 hover:bg-indigo-500/15 transition-colors"
+                        >
+                          <FileText className="size-3.5 text-indigo-400" />
+                          <span>Manage files ({activeFiles.length})</span>
+                          <ChevronDown
+                            className={`size-3.5 transition-transform duration-150 ${
+                              showStagedFilesList ? "rotate-180" : ""
                             }`}
-                          >
-                            {isAnyFileChunking ? (
-                              <Loader2 className="size-3 animate-spin shrink-0" />
-                            ) : (
-                              <CheckCircle2 className="size-3 shrink-0" />
-                            )}
-                            <span>
-                              {isAnyFileChunking
-                                ? `Processing ${preprocessCurrentIndex}/${preprocessTotalFiles} ${preprocessTotalFiles === 1 ? "file" : "files"}...`
-                                : `Completed ${readyFilesCount}/${activeFiles.length} ${activeFiles.length === 1 ? "file" : "files"}`}
-                            </span>
-                          </span>
-                        )}
+                          />
+                        </button>
                       </div>
 
-                      {(isAnyFileChunking || (hadPreprocessActivity && activeFiles.length > 0)) && (
-                        <div className="mb-3 space-y-1.5 rounded-lg border border-[#4F46E5]/25 bg-[#EEF2FF]/60 px-3 py-2.5 dark:border-[#7aa2f7]/25 dark:bg-[#131726]">
-                          <div className="flex items-center justify-between gap-2 text-[11px]">
-                            <span className="min-w-0 truncate font-mono text-[#374151] dark:text-[#c0caf5]">
-                              {isAnyFileChunking
-                                ? activeChunkingFileName
-                                  ? `Processing ${preprocessCurrentIndex}/${preprocessTotalFiles} ${preprocessTotalFiles === 1 ? "file" : "files"} · ${activeChunkingFileName}`
-                                  : `Processing ${preprocessCurrentIndex}/${preprocessTotalFiles} ${preprocessTotalFiles === 1 ? "file" : "files"}...`
-                                : `Completed ${readyFilesCount}/${activeFiles.length} ${activeFiles.length === 1 ? "file" : "files"} in ${uploadSmooth.elapsedSec.toFixed(1)}s`}
-                            </span>
-                            <div className="flex shrink-0 items-center gap-2 font-mono text-[10.5px] tabular-nums">
-                              <span className="text-[#6B7280] dark:text-[#787c99]">
-                                Elapsed: {uploadSmooth.elapsedSec.toFixed(1)}s
-                              </span>
-                              <span className="font-bold text-[#4F46E5] dark:text-[#7aa2f7]">
-                                {overallIngestionPercent}%
-                              </span>
-                            </div>
-                          </div>
-                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#CBD5E1]/70 dark:bg-[#24283b]">
-                            <div
-                              className={`relative h-full overflow-hidden rounded-full transition-all duration-500 ease-out ${
-                                !isAnyFileChunking && overallIngestionPercent >= 100
-                                  ? "bg-emerald-500 dark:bg-emerald-400"
-                                  : "bg-gradient-to-r from-[#4F46E5] to-[#7c3aed] dark:from-[#7aa2f7] dark:to-[#bb9af7]"
-                              }`}
-                              style={{
-                                width: `${Math.max(2, Math.min(100, overallIngestionPercent))}%`,
-                              }}
-                            >
-                              {isAnyFileChunking && <span className="progress-bar-shimmer" />}
-                            </div>
-                          </div>
-                        </div>
-                      )}
+                      <p className="mt-3 text-xs leading-relaxed text-slate-400">
+                        Your materials are indexed and ready. Add more PDFs if needed, or click{" "}
+                        <span className="font-semibold text-slate-200">Generate Roadmap</span> to build
+                        your interactive Skill Tree.
+                      </p>
 
-                      {(() => {
-                        const stageIngestionEta = getIngestionEtaSummary(activeGroup?.files || [], {
-                          elapsedSec: uploadSmooth.elapsedSec,
-                          completedCount: preprocessCompletedFiles,
-                        })
-                        if (!stageIngestionEta) return null
-                        return (
-                          <div
-                            className={`mb-3 flex items-start gap-2 rounded-lg border px-3 py-2 text-[11px] leading-relaxed ${
-                              stageIngestionEta.isCacheHit
-                                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                                : "border-indigo-500/30 bg-indigo-500/10 text-indigo-800 dark:text-indigo-200"
-                            }`}
-                          >
-                            {stageIngestionEta.isCacheHit ? (
-                              <Zap className="mt-0.5 size-3.5 shrink-0 text-emerald-500 dark:text-emerald-400" />
-                            ) : (
-                              <Clock className="mt-0.5 size-3.5 shrink-0 text-indigo-500 dark:text-cyan-400" />
-                            )}
-                            <span>
-                              {stageIngestionEta.isCacheHit ? (
-                                "Matched pre-seeded chunks — finishing up in a few seconds!"
-                              ) : (
-                                <>
-                                  <strong className="font-semibold">
-                                    Estimated time: {stageIngestionEta.etaLabel}.
-                                  </strong>{" "}
-                                  Keep this tab open — you can safely switch tabs and check back shortly.
-                                </>
-                              )}
-                            </span>
-                          </div>
-                        )
-                      })()}
-
-                      <div className="max-h-[210px] space-y-2 overflow-y-auto pr-1 custom-description-scrollbar">
-                        {(activeGroup?.files || []).map((item) => {
-                          const isSyllabus = item.role === "syllabus"
-                          const isInProgress =
-                            item.status === "indexing" || item.status === "reading"
-                          const progressMeta = isInProgress ? getFileProgressDisplay(item) : null
-                          return (
-                            <div
-                              key={item.id}
-                              className="rounded-lg border border-[#D1D8E3] dark:border-[#292e42] bg-[#FFFFFF] dark:bg-[#16161e] px-3 py-2 space-y-1.5"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="flex min-w-0 items-center gap-2.5">
-                                  <FileText className="size-4 shrink-0 text-[#4F46E5] dark:text-[#7aa2f7]" />
-                                  <div className="min-w-0">
-                                    <span className="block truncate text-xs font-semibold text-[#111827] dark:text-[#c0caf5]">
-                                      {item.name}
-                                    </span>
-                                    <div className="flex items-center gap-2 font-mono text-[10px] text-[#4B5563] dark:text-[#565f89]">
-                                      <span className="shrink-0">
-                                        {item.sizeLabel}
-                                        {item.pages > 0 ? ` • ${item.pages} pages` : ""}
+                      {showStagedFilesList && (
+                        <div className="mt-3 max-h-[200px] space-y-2 overflow-y-auto rounded-xl border border-white/10 bg-[#0b0f1b] p-2.5 pr-1.5 custom-description-scrollbar">
+                          {(activeGroup?.files || []).map((item) => {
+                            const isSyllabus = item.role === "syllabus"
+                            return (
+                              <div
+                                key={item.id}
+                                className="rounded-lg border border-white/10 bg-[#141826] px-3 py-2 space-y-1.5"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex min-w-0 items-center gap-2.5">
+                                    <FileText className="size-4 shrink-0 text-indigo-400" />
+                                    <div className="min-w-0">
+                                      <span className="block truncate text-xs font-semibold text-slate-100">
+                                        {item.name}
                                       </span>
-                                      {progressMeta ? (
-                                        item.stage === "queued" ? (
-                                          <span className="truncate text-[#64748B] dark:text-[#787c99]">
-                                            {progressMeta.label}
+                                      <div className="flex items-center gap-2 font-mono text-[10px] text-slate-400">
+                                        <span className="shrink-0">
+                                          {item.sizeLabel}
+                                          {item.pages > 0 ? ` • ${item.pages} pages` : ""}
+                                        </span>
+                                        {item.status === "cached" ? (
+                                          <span
+                                            title="Loaded instantly from existing vectors"
+                                            className="inline-flex items-center gap-1 font-semibold text-emerald-400"
+                                          >
+                                            <span>• {item.chunks} chunks</span>
+                                            <span className="text-cyan-300">⚡ Instant</span>
                                           </span>
+                                        ) : item.status === "error" ? (
+                                          <span className="font-semibold text-rose-400">Error</span>
                                         ) : (
-                                          <span className="inline-flex items-center gap-1 text-[#bb9af7] truncate">
-                                            <Loader2 className="size-2.5 animate-spin shrink-0" />
-                                            <span className="truncate">{progressMeta.label}</span>
+                                          <span className="font-semibold text-emerald-400">
+                                            • {item.chunks} chunks
                                           </span>
-                                        )
-                                      ) : item.status === "cached" ? (
-                                        <span
-                                          title="Loaded instantly from existing vectors"
-                                          className="inline-flex items-center gap-1 font-semibold text-emerald-400"
-                                        >
-                                          <span>• {item.chunks} chunks</span>
-                                          <span className="text-[#2ac3de] dark:text-[#7dcfff]">
-                                            ⚡ Instant
-                                          </span>
-                                        </span>
-                                      ) : item.status === "error" ? (
-                                        <span className="font-semibold text-red-400">Error</span>
-                                      ) : (
-                                        <span className="font-semibold text-emerald-400">
-                                          • {item.chunks} chunks
-                                        </span>
-                                      )}
+                                        )}
+                                      </div>
                                     </div>
+                                  </div>
+
+                                  <div className="flex shrink-0 items-center gap-1.5">
+                                    <ActionButton
+                                      isLoading={togglingRoleFileIds.has(item.id)}
+                                      loadingText="Updating..."
+                                      spinnerClassName="size-2.5"
+                                      onClick={() => handleToggleFileRole(item.id)}
+                                      className={`inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px] font-bold uppercase transition-colors ${
+                                        isSyllabus
+                                          ? "border-purple-400/50 bg-purple-500/15 text-purple-300"
+                                          : "border-indigo-400/50 bg-indigo-500/15 text-indigo-300"
+                                      }`}
+                                    >
+                                      <span>{isSyllabus ? "Syllabus" : "Lecture"}</span>
+                                    </ActionButton>
+                                    <ActionButton
+                                      isLoading={deletingFileIds.has(item.id)}
+                                      loadingText=""
+                                      icon={<X className="size-3.5" />}
+                                      spinnerClassName="size-3.5"
+                                      onClick={() => handleDeleteFile(item.id)}
+                                      aria-label={`Remove ${item.name}`}
+                                      className="inline-flex cursor-pointer items-center justify-center rounded p-1 text-slate-400 hover:bg-rose-500/15 hover:text-rose-400"
+                                    />
                                   </div>
                                 </div>
 
-                                <div className="flex shrink-0 items-center gap-1.5">
-                                  <ActionButton
-                                    isLoading={togglingRoleFileIds.has(item.id)}
-                                    loadingText="Updating..."
-                                    spinnerClassName="size-2.5"
-                                    onClick={() => handleToggleFileRole(item.id)}
-                                    className={`inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px] font-bold uppercase transition-colors ${
-                                      isSyllabus
-                                        ? "border-[#bb9af7]/50 bg-[#bb9af7]/15 text-[#7c3aed] dark:text-[#bb9af7]"
-                                        : "border-[#7aa2f7]/50 bg-[#7aa2f7]/15 text-[#1d4ed8] dark:text-[#7aa2f7]"
-                                    }`}
-                                  >
-                                    <span>{isSyllabus ? "Syllabus" : "Lecture"}</span>
-                                  </ActionButton>
-                                  <ActionButton
-                                    isLoading={deletingFileIds.has(item.id)}
-                                    loadingText=""
-                                    icon={<X className="size-3.5" />}
-                                    spinnerClassName="size-3.5"
-                                    onClick={() => handleDeleteFile(item.id)}
-                                    aria-label={`Remove ${item.name}`}
-                                    className="inline-flex cursor-pointer items-center justify-center rounded p-1 text-[#4B5563] dark:text-[#565f89] hover:bg-red-500/15 hover:text-red-400"
-                                  />
-                                </div>
+                                {item.status === "error" && (
+                                  <div className="flex items-start justify-between gap-2 rounded-md border border-rose-500/25 bg-rose-500/10 px-2 py-1">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setExpandedErrorIds((prev) => ({
+                                          ...prev,
+                                          [item.id]: !prev[item.id],
+                                        }))
+                                      }
+                                      title={item.errorMessage || "Indexing failed"}
+                                      className={`min-w-0 flex-1 cursor-pointer text-left font-mono text-[10px] text-rose-300 hover:text-rose-200 ${
+                                        expandedErrorIds[item.id]
+                                          ? "whitespace-pre-wrap break-all"
+                                          : "truncate"
+                                      }`}
+                                    >
+                                      {item.errorMessage || "Embedding failed."}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={retryingFileIds.has(item.id)}
+                                      onClick={() => handleRetryFile(item.id)}
+                                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded bg-rose-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-rose-200 hover:bg-rose-500/30 disabled:cursor-not-allowed disabled:opacity-50 transition-colors"
+                                    >
+                                      {retryingFileIds.has(item.id) ? (
+                                        <Loader2 className="size-2.5 animate-spin" />
+                                      ) : (
+                                        <RotateCcw className="size-2.5" />
+                                      )}
+                                      Retry
+                                    </button>
+                                  </div>
+                                )}
                               </div>
-
-                              <FileProgressBar file={item} />
-
-                              {item.status === "error" && (
-                                <div className="flex items-start justify-between gap-2 rounded-md border border-red-500/25 bg-red-500/10 px-2 py-1">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setExpandedErrorIds((prev) => ({
-                                        ...prev,
-                                        [item.id]: !prev[item.id],
-                                      }))
-                                    }
-                                    title={item.errorMessage || "Indexing failed"}
-                                    className={`min-w-0 flex-1 cursor-pointer text-left font-mono text-[10px] text-red-400 hover:text-red-300 ${
-                                      expandedErrorIds[item.id]
-                                        ? "whitespace-pre-wrap break-all"
-                                        : "truncate"
-                                    }`}
-                                  >
-                                    {item.errorMessage || "Embedding failed (check Ollama)."}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={retryingFileIds.has(item.id)}
-                                    onClick={() => handleRetryFile(item.id)}
-                                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded bg-red-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-red-300 hover:bg-red-500/30 disabled:cursor-not-allowed disabled:opacity-50 transition-colors"
-                                  >
-                                    {retryingFileIds.has(item.id) ? (
-                                      <Loader2 className="size-2.5 animate-spin" />
-                                    ) : (
-                                      <RotateCcw className="size-2.5" />
-                                    )}
-                                    Retry
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                          )
-                        })}
-                      </div>
-
-                      {uploadError && (
-                        <p className="mt-2 text-[11px] font-semibold text-red-400">
-                          {uploadError}
-                        </p>
+                            )
+                          })}
+                        </div>
                       )}
 
-                      <div className="mt-4 flex items-center justify-between gap-2">
+                      {uploadError && (
+                        <div className="mt-3 flex items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                          <AlertCircle className="mt-0.5 size-3.5 shrink-0 text-rose-400" />
+                          <span>{uploadError}</span>
+                        </div>
+                      )}
+
+                      <div className="mt-4 flex items-center justify-between gap-2 border-t border-white/10 pt-3.5">
                         <button
                           type="button"
                           disabled={isUploadingBatch || isGenerating}
                           onClick={() => stageFileInputRef.current?.click()}
-                          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-[#D1D8E3] dark:border-[#3b4261] bg-[#FFFFFF] dark:bg-[#24283b] px-3 text-xs font-semibold text-[#111827] dark:text-[#c0caf5] hover:border-[#7aa2f7] transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-white/15 bg-[#1a1f33] px-3.5 text-xs font-semibold text-slate-200 hover:border-indigo-400/60 hover:bg-[#222842] transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           <Plus className="size-3.5" />
                           <span>Add more PDFs</span>
@@ -2697,155 +2868,103 @@ function RoadmapContent() {
 
                         <button
                           type="button"
+                          data-tour="generate-btn"
                           disabled={isAnyFileChunking || !hasReadyFiles || isGenerating}
                           onClick={handleGenerateFromActiveGroup}
                           title={
-                            isAnyFileChunking
-                              ? `Processing ${preprocessCurrentIndex}/${preprocessTotalFiles} ${preprocessTotalFiles === 1 ? "file" : "files"}...`
-                              : !hasReadyFiles
+                            !hasReadyFiles
                               ? "Upload and index at least 1 PDF before generating roadmap"
                               : "Generate Skill Tree from indexed documents"
                           }
-                          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] dark:bg-[#7aa2f7] dark:hover:bg-[#89b4fa] px-4 text-xs font-bold text-white dark:text-[#16161e] shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 px-4 text-xs font-bold text-white shadow-md shadow-indigo-950/50 transition-all disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                          {isAnyFileChunking ? (
-                            <>
-                              <Loader2 className="size-3.5 animate-spin" />
-                              <span>
-                                Processing {preprocessCurrentIndex}/{preprocessTotalFiles}{" "}
-                                {preprocessTotalFiles === 1 ? "file" : "files"}...
-                              </span>
-                            </>
-                          ) : isGenerating ? (
-                            <>
-                              <Loader2 className="size-3.5 animate-spin" />
-                              <span>Starting...</span>
-                            </>
-                          ) : (
-                            <>
-                              <span>Generate Roadmap</span>
-                              <ArrowRight className="size-3.5" />
-                            </>
-                          )}
+                          <span>Generate Roadmap</span>
+                          <ArrowRight className="size-3.5" />
                         </button>
                       </div>
                     </div>
                   )}
                 </div>
               </div>
+              </>
             )}
+
+            {!isGenerating &&
+              pendingGeneratedRoadmap === null &&
+              !isGeneratedReady &&
+              (isUploadingBatch || isAnyFileChunking || isUploadCompleting) && (() => {
+                const activeFile = activeFiles.find(
+                  (f) => f.status === "indexing" || f.status === "reading"
+                )
+                const uploadStage: "validate" | "extract" | "index" = isUploadingBatch
+                  ? "validate"
+                  : activeFile?.stage === "embedding" || activeFile?.stage === "saving"
+                  ? "index"
+                  : "extract"
+                const processedCount = isUploadCompleting
+                  ? Math.max(1, activeFiles.length)
+                  : isUploadingBatch
+                  ? uploadProgress?.completed || 0
+                  : preprocessCompletedFiles
+                const totalCount = isUploadCompleting
+                  ? Math.max(1, activeFiles.length)
+                  : isUploadingBatch
+                  ? uploadProgress?.total || 1
+                  : Math.max(1, preprocessTotalFiles)
+                const currentFileLabel = isUploadCompleting
+                  ? `${readyFilesCount} ${readyFilesCount === 1 ? "file" : "files"} indexed`
+                  : uploadProgress?.currentFile ||
+                    activeChunkingFileName ||
+                    activeFile?.name ||
+                    "Checking academic document..."
+                const uploadPct = isUploadCompleting
+                  ? 100
+                  : isUploadingBatch
+                  ? Math.round((processedCount / Math.max(1, totalCount)) * 100)
+                  : overallIngestionPercent
+                const statusMsg = isUploadCompleting
+                  ? "All files indexed!"
+                  : isUploadingBatch
+                  ? `Validating PDF ${Math.min(processedCount + 1, totalCount)}/${totalCount}...`
+                  : `Indexing PDF ${Math.min(preprocessCurrentIndex, totalCount)}/${totalCount}...`
+                return (
+                  <RoadmapLoadingState
+                    mode="upload"
+                    title={isUploadCompleting ? "Documents Indexed" : "Uploading & Indexing PDFs"}
+                    subtitle={currentFileLabel}
+                    statusText={statusMsg}
+                    isCompleting={isUploadCompleting}
+                    processedCount={processedCount}
+                    totalCount={totalCount}
+                    externalProgress={uploadPct}
+                    activeUploadStage={uploadStage}
+                    files={activeFiles}
+                    onFinishComplete={() => setIsUploadCompleting(false)}
+                  />
+                )
+              })()}
 
             {(isGenerating || pendingGeneratedRoadmap !== null) && (() => {
               const displayStage = getPipelineDisplay(pipelineStage, pipelineElapsedSec)
-              const isDone =
-                (isPipelineCompleting || Boolean(pendingGeneratedRoadmap)) &&
-                pipelineSmooth.isFinished
+              const isCompletingGen = isPipelineCompleting || Boolean(pendingGeneratedRoadmap)
               const totalFilesCount = pendingGeneratedRoadmap?.filesCount || Math.max(1, activeFiles.length)
-              const smoothPct = Math.round(pipelineSmooth.displayProgress)
-              const roadmapEta = estimateRoadmapEta(totalFilesCount)
+              const liveStatusText = isCompletingGen
+                ? "Skill tree ready!"
+                : pipelineStage === "generating_nodes" && nodesGenProgress && nodesGenProgress.total > 0
+                ? `Preparing starter lessons: ${nodesGenProgress.completed}/${nodesGenProgress.readyTarget || Math.min(1, nodesGenProgress.total)} nodes (${nodesGenProgress.total} total)...`
+                : `${displayStage.label} (${totalFilesCount} ${totalFilesCount === 1 ? "file" : "files"})`
               return (
-                <div className="absolute top-1/2 left-1/2 z-30 w-[92%] max-w-[440px] -translate-x-1/2 -translate-y-1/2">
-                  <div className="rounded-xl border border-[#292e42] bg-[#16161e] p-5 shadow-2xl text-[#c0caf5]">
-                    <div className="flex items-center justify-between gap-3 border-b border-[#292e42] pb-3.5">
-                      <div className="flex min-w-0 items-center gap-3">
-                        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-[#7aa2f7]/30 bg-[#7aa2f7]/10 text-[#7aa2f7]">
-                          {isDone ? (
-                            <CheckCircle2 className="size-4.5 text-emerald-400" />
-                          ) : (
-                            <Sparkles className="size-4.5 animate-spin" />
-                          )}
-                        </div>
-                        <div className="min-w-0">
-                          <h2 className="text-sm font-bold text-white">
-                            {isDone ? "Roadmap Ready" : "Skill Tree Pipeline"}
-                          </h2>
-                          <p className="truncate font-mono text-[10.5px] text-[#787c99]">
-                            {generatingLabel}
-                          </p>
-                        </div>
-                      </div>
-                      <span className="shrink-0 rounded-md border border-[#292e42] bg-[#1a1b26] px-2 py-1 font-mono text-[10.5px] tabular-nums text-[#a9b1d6]">
-                        Elapsed: {pipelineSmooth.elapsedSec.toFixed(1)}s
-                      </span>
-                    </div>
-
-                    <div className="mt-4 space-y-2.5">
-                      <div className="flex h-6 items-center justify-between gap-2.5 font-mono text-xs">
-                        <div className="flex min-w-0 items-center gap-2">
-                          {isDone ? (
-                            <CheckCircle2 className="size-3.5 shrink-0 text-emerald-400" />
-                          ) : (
-                            <Loader2 className="size-3.5 shrink-0 animate-spin text-[#7aa2f7]" />
-                          )}
-                          <span
-                            key={isDone ? "finished" : displayStage.key}
-                            className="truncate text-[#c0caf5] animate-[pipelineTickerIn_260ms_ease-out]"
-                          >
-                            {isDone
-                              ? "Skill tree ready!"
-                              : pipelineStage === "generating_nodes" && nodesGenProgress && nodesGenProgress.total > 0
-                              ? `Preparing starter lessons: ${nodesGenProgress.completed}/${nodesGenProgress.readyTarget || Math.min(2, nodesGenProgress.total)} nodes (${nodesGenProgress.total} total)...`
-                              : `${displayStage.label} (${totalFilesCount} ${totalFilesCount === 1 ? "file" : "files"})`}
-                          </span>
-                        </div>
-                        <span className="shrink-0 font-semibold tabular-nums text-[#7aa2f7]">
-                          {smoothPct}%
-                        </span>
-                      </div>
-
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#24283b]">
-                        <div
-                          className={`relative h-full overflow-hidden rounded-full ${
-                            pipelineSmooth.isRamping
-                              ? ""
-                              : "transition-all duration-300 ease-out"
-                          } ${
-                            isDone
-                              ? "bg-emerald-400"
-                              : "bg-gradient-to-r from-[#7aa2f7] to-[#7dcfff]"
-                          }`}
-                          style={{ width: `${Math.max(2, Math.min(100, pipelineSmooth.displayProgress))}%` }}
-                        >
-                          {!isDone && <span className="progress-bar-shimmer" />}
-                        </div>
-                      </div>
-
-                      {!isDone && (
-                        <div className="flex items-start gap-2 rounded-lg border border-cyan-500/20 bg-[#131726] px-2.5 py-2 text-[10.5px] leading-relaxed text-[#a9b1d6]">
-                          <Clock className="mt-0.5 size-3.5 shrink-0 text-[#7dcfff]" />
-                          <span>
-                            <strong className="font-semibold text-[#c0caf5]">
-                              Estimated: ~2–3 minutes to unlock your first lessons.
-                            </strong>{" "}
-                            Remaining nodes will continue generating in the background.
-                          </span>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="mt-4 flex items-center justify-end gap-2 border-t border-[#292e42] pt-3">
-                      {isDone ? (
-                        <button
-                          type="button"
-                          onClick={handleConfirmPendingRoadmap}
-                          className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 px-4 text-xs font-bold text-white shadow-md transition-all hover:from-indigo-500 hover:to-violet-500"
-                        >
-                          <span>Next / Go to Roadmap</span>
-                          <ArrowRight className="size-3.5" />
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={handleCancelGeneration}
-                          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[#3b4261] bg-[#1a1b26] px-3 font-mono text-[11px] font-medium text-[#a9b1d6] transition-colors hover:border-red-400/50 hover:bg-red-500/10 hover:text-red-300"
-                        >
-                          <X className="size-3.5" />
-                          <span>Cancel</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
+                <RoadmapLoadingState
+                  mode="generate"
+                  title={isCompletingGen ? "Roadmap Ready" : "Generating Learning Roadmap"}
+                  subtitle={generatingLabel}
+                  statusText={liveStatusText}
+                  isCompleting={isCompletingGen}
+                  externalProgress={pipelineSmooth.displayProgress}
+                  onCancel={handleCancelGeneration}
+                  onConfirmReady={handleConfirmPendingRoadmap}
+                  onFinishComplete={handleGenerateFinishComplete}
+                />
               )
             })()}
           </div>
@@ -2891,6 +3010,21 @@ function RoadmapContent() {
               </ActionButton>
             )}
           </div>
+
+          {!isInitialLoading && (
+            <RoadmapOnboardingTour
+              groupsCount={courseGroups.length}
+              hasActiveGroup={Boolean(activeGroup)}
+              activeGroupFilesCount={activeGroup?.files.length || 0}
+              isUploadingOrChunking={Boolean(isUploadingBatch || isAnyFileChunking)}
+              uploadError={uploadError}
+              hasReadyFiles={hasReadyFiles}
+              isGenerating={isGenerating}
+              isGeneratedReady={isGeneratedReady}
+              selectedNodeId={selectedNodeId}
+              nodesCount={groundedNodes.length}
+            />
+          )}
         </section>
 
         <aside className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-[#C5DCEF] bg-[#F8FBFE] dark:border-[#292e42] dark:bg-[#1a1b26] lg:col-span-4 xl:col-span-3 shadow-sm dark:shadow-xl transition-colors">
@@ -2931,6 +3065,7 @@ function RoadmapContent() {
 
               <button
                 type="button"
+                data-tour="sources-btn"
                 onClick={() => setIsRagSourcesModalOpen(true)}
                 className="relative inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[#C5DCEF] bg-[#FFFFFF] px-2.5 font-mono text-[11px] font-semibold text-[#1D6FA5] hover:border-[#1D6FA5] hover:bg-[#E3F0FA] dark:border-[#292e42] dark:bg-[#1a1b26] dark:text-[#c0caf5] dark:hover:border-[#7aa2f7]/60 dark:hover:bg-[#24283b] transition-colors"
                 title="Manage Knowledge Sources"
@@ -3087,15 +3222,8 @@ function RoadmapContent() {
                     const isCompleted = node.status === "completed"
                     const isCurrent = node.status === "current"
                     const isLocked = !isCompleted && !isCurrent
-                    const normalizedDiff = resolveNodeDifficulty(node)
-                    const diffLabel =
-                      normalizedDiff === "beginner"
-                        ? "Beginner"
-                        : normalizedDiff === "intermediate"
-                        ? "Intermediate"
-                        : normalizedDiff === "advanced"
-                        ? "Advanced"
-                        : null
+                    const normalizedDiff = getNormalizedDifficulty(node)
+                    const diffLabel = formatNormalizedDifficulty(normalizedDiff)
                     return (
                       <div
                         key={node.id}
@@ -3143,15 +3271,27 @@ function RoadmapContent() {
                                   {diffLabel}
                                 </span>
                               )}
-                              <span>
-                                {node.totalTasks > 0
-                                  ? `${node.completedTasks}/${node.totalTasks} Tasks`
-                                  : node.isPrefetching
-                                  ? "Preparing..."
-                                  : node.status === "locked"
-                                  ? "Locked"
-                                  : "Ready"}
-                              </span>
+                                <span>
+                                  {node.totalTasks > 0
+                                    ? `${node.completedTasks}/${node.totalTasks} Tasks`
+                                    : node.isPrefetching
+                                    ? "Preparing..."
+                                    : node.status === "locked"
+                                    ? "Locked"
+                                    : "Ready"}
+                                </span>
+                                {isCompleted ? (
+                                  <span className="inline-flex items-center gap-0.5 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-1.5 py-0.5 text-[9.5px] font-bold text-emerald-600 dark:text-emerald-300">
+                                    Mastered ✓
+                                  </span>
+                                ) : (
+                                  <span
+                                    title="Complete all tasks in this node to earn XP toward your next Level Up (+3 Hint Tokens)"
+                                    className="inline-flex items-center gap-0.5 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[9.5px] font-bold text-indigo-600 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
+                                  >
+                                    +{getNodeXpReward(node)} XP
+                                  </span>
+                                )}
                             </div>
                           </div>
                         </div>
@@ -3168,6 +3308,21 @@ function RoadmapContent() {
                       </div>
                     )
                   })
+                ) : isLoadingRoadmap ? (
+                  <div className="space-y-2 py-1 animate-pulse">
+                    {[0, 1, 2, 3].map((idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-center gap-3 rounded-xl border border-slate-200/70 dark:border-[#292e42] bg-white/70 dark:bg-[#16161e] p-3"
+                      >
+                        <div className="size-7 shrink-0 rounded-full bg-slate-200 dark:bg-[#24283b]" />
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <div className="h-3 w-4/5 rounded bg-slate-200 dark:bg-[#24283b]" />
+                          <div className="h-2.5 w-1/2 rounded bg-slate-200/70 dark:bg-[#1f2335]" />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 ) : (
                   <div className="flex flex-col items-center justify-center py-8 text-center text-xs text-[#6B8DAA] dark:text-[#565f89]">
                     <p>No nodes match this filter.</p>
@@ -3176,13 +3331,17 @@ function RoadmapContent() {
               </div>
             </div>
 
-          <div className="shrink-0 p-3.5 border-t border-[#D1D8E3] bg-[#F8FAFC] dark:border-[#292e42] dark:bg-[#16161e]/90">
+          <div
+            data-tour="go-to-node-btn"
+            className="shrink-0 p-3.5 border-t border-[#D1D8E3] bg-[#F8FAFC] dark:border-[#292e42] dark:bg-[#16161e]/90"
+          >
             {isGeneratedReady && targetResumeNode ? (
               <ActionButton
                 isLoading={isResumingWorkspace}
                 loadingText="Opening..."
                 trailingIcon={<ArrowRight className="size-4 stroke-[2.2] shrink-0" />}
                 onClick={() => {
+                  markRoadmapTourCompleteForWorkspace(currentUser?.id)
                   setIsResumingWorkspace(true)
                   router.push(getWorkspaceRouteForNode(targetResumeNode))
                 }}
@@ -3246,9 +3405,28 @@ function RoadmapContent() {
       />
 
       {refreshToast && (
-        <div className="fixed right-5 bottom-5 z-50 flex items-center gap-2 rounded-lg border border-[#bb9af7]/50 bg-[#16161e] px-3.5 py-2 font-mono text-xs text-[#c0caf5] shadow-xl">
-          <CheckCircle2 className="size-4 text-emerald-400" />
-          <span>{refreshToast}</span>
+        <div
+          role={refreshToast.variant === "error" ? "alert" : "status"}
+          className={`fixed right-5 bottom-5 z-[70] flex max-w-md items-start gap-2.5 rounded-xl border px-4 py-3 text-xs leading-relaxed shadow-2xl backdrop-blur-md ${
+            refreshToast.variant === "error"
+              ? "border-rose-500/60 bg-rose-950/95 text-rose-100"
+              : "border-[#bb9af7]/50 bg-[#16161e]/95 font-mono text-[#c0caf5]"
+          }`}
+        >
+          {refreshToast.variant === "error" ? (
+            <AlertCircle className="mt-0.5 size-4 shrink-0 text-rose-400" />
+          ) : (
+            <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-400" />
+          )}
+          <span className="flex-1">{refreshToast.message}</span>
+          <button
+            type="button"
+            onClick={() => setRefreshToast(null)}
+            aria-label="Dismiss notification"
+            className="ml-1 shrink-0 rounded p-0.5 opacity-70 hover:opacity-100 transition-opacity cursor-pointer"
+          >
+            <X className="size-3.5" />
+          </button>
         </div>
       )}
     </div>
@@ -3257,13 +3435,7 @@ function RoadmapContent() {
 
 export default function RoadmapPage() {
   return (
-    <React.Suspense
-      fallback={
-        <div className="flex min-h-screen items-center justify-center bg-surface-primary text-text-secondary text-sm">
-          Loading learning roadmap...
-        </div>
-      }
-    >
+    <React.Suspense fallback={<RoadmapPageSkeleton />}>
       <RoadmapContent />
     </React.Suspense>
   )

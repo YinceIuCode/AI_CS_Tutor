@@ -44,11 +44,11 @@ export function PolicyConsentCheckbox({
               e.stopPropagation()
               onOpenPolicy()
             }}
-            className="cursor-pointer font-semibold text-[#4F46E5] dark:text-[#7aa2f7] underline underline-offset-2 hover:text-[#4338CA] dark:hover:text-[#89b4fa] transition-colors"
+            className="cursor-pointer font-semibold text-indigo-600 dark:text-indigo-400 underline underline-offset-2 hover:text-indigo-500 dark:hover:text-indigo-300 transition-colors"
           >
             Terms of Service and Shared Knowledge Policy
-          </button>
-          , allowing anonymized text chunks and embeddings from my uploaded course materials to speed up indexing and enrich course roadmaps. Original PDFs and personal data are never shared.
+          </button>{" "}
+          (anonymized course chunks only; original files remain private).
         </span>
       </label>
       {error && (

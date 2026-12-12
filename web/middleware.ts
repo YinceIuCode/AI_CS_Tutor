@@ -48,7 +48,15 @@ export async function middleware(request: NextRequest) {
     if (sessionCookie) {
       try {
         const parsed = JSON.parse(decodeURIComponent(sessionCookie))
-        if (parsed && parsed.email) {
+        const emailLower = String(parsed?.email || "").toLowerCase()
+        const isLegacyGuest =
+          parsed?.is_guest === true ||
+          parsed?.accountType === "guest" ||
+          parsed?.account_type === "guest" ||
+          emailLower.startsWith("guest_") ||
+          emailLower === "guest@offbyone.demo" ||
+          emailLower.endsWith("@offbyone.local")
+        if (parsed && parsed.email && !isLegacyGuest) {
           user = parsed
           userRole = parsed.role || "student"
         }

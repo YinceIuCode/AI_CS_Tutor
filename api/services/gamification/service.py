@@ -8,7 +8,9 @@ from services.database import DatabaseError, DatabaseService
 from services.gamification.achievements_catalog import (
     ACHIEVEMENTS_BY_ID,
     ACHIEVEMENTS_CATALOG,
+    _resolve_task_type,
     calculate_level_and_rank,
+    extract_node_difficulty,
     xp_for_task_type,
 )
 from services.rag.roadmap_pipeline import evaluate_roadmap_completion
@@ -50,6 +52,40 @@ def _has_zero_tutor_activity(progress: dict[str, Any] | None, node_id: str | Non
     return False
 
 
+def _extract_node_id_from_task_id(task_id: str) -> str:
+    tid = str(task_id or "").strip()
+    for suffix in ("-task-1", "-task-2", "-task-3", "_theory", "_quiz", "_coding", "-theory", "-quiz", "-coding"):
+        if tid.endswith(suffix):
+            return tid[: -len(suffix)]
+    return tid
+
+
+def _build_node_difficulty_map(
+    task_ids: list[str],
+    known_nodes: list[dict[str, Any]] | None = None,
+) -> dict[str, str]:
+    diff_by_node: dict[str, str] = {}
+    for node in known_nodes or []:
+        if isinstance(node, dict) and node.get("id"):
+            diff_by_node[str(node["id"])] = extract_node_difficulty(node)
+
+    missing_node_ids = {
+        _extract_node_id_from_task_id(tid)
+        for tid in task_ids
+        if tid and _extract_node_id_from_task_id(tid) not in diff_by_node
+    }
+    for nid in missing_node_ids:
+        if not nid:
+            continue
+        try:
+            node_row = DatabaseService.get_roadmap_node_by_id(nid)
+            diff_by_node[nid] = extract_node_difficulty(node_row)
+        except Exception:
+            diff_by_node[nid] = "beginner"
+
+    return diff_by_node
+
+
 def _is_beginner_node(node: dict[str, Any]) -> bool:
     difficulty = str(
         node.get("difficulty")
@@ -61,6 +97,92 @@ def _is_beginner_node(node: dict[str, Any]) -> bool:
         return True
     prereqs = node.get("prerequisites")
     return not isinstance(prereqs, list) or len(prereqs) == 0
+
+
+def evaluate_retroactive_achievement_ids(
+    *,
+    completed_tasks: dict[str, Any] | None,
+    groups_count: int = 0,
+    nodes_by_group: dict[str, list[dict[str, Any]]] | None = None,
+) -> list[str]:
+    candidates: list[str] = []
+    done_map: dict[str, bool] = {
+        str(k): bool(v)
+        for k, v in (completed_tasks or {}).items()
+        if v
+    }
+
+    if groups_count >= 1:
+        candidates.append("first_roadmap")
+
+    theory_nodes: set[str] = set()
+    quiz_nodes: set[str] = set()
+    coding_nodes: set[str] = set()
+    for tid in done_map:
+        tt = _resolve_task_type(None, tid)
+        nid = _extract_node_id_from_task_id(tid)
+        if tt == "theory":
+            theory_nodes.add(nid)
+        elif tt == "quiz":
+            quiz_nodes.add(nid)
+        elif tt == "coding":
+            coding_nodes.add(nid)
+
+    if len(coding_nodes) >= 1:
+        candidates.append("first_blood")
+    if len(coding_nodes) >= 5:
+        candidates.append("bug_crusher")
+    if len(theory_nodes) >= 3:
+        candidates.append("theory_explorer")
+    if len(quiz_nodes) >= 3:
+        candidates.append("quiz_master")
+
+    mastered_nodes = 0
+    has_completed_roadmap = False
+    has_branch_conqueror = False
+
+    for _gid, nodes in (nodes_by_group or {}).items():
+        if not nodes:
+            continue
+        evaluated = evaluate_roadmap_completion(nodes, done_map)
+        if not evaluated:
+            continue
+        completed_in_group = sum(1 for n in evaluated if n.get("status") == "completed")
+        mastered_nodes += completed_in_group
+        if completed_in_group == len(evaluated):
+            has_completed_roadmap = True
+        if _all_beginner_nodes_completed(evaluated):
+            has_branch_conqueror = True
+
+    if mastered_nodes >= 1:
+        candidates.append("first_mastery")
+    if has_completed_roadmap:
+        candidates.append("roadmap_complete")
+    if has_branch_conqueror:
+        candidates.append("branch_conqueror")
+
+    return list(dict.fromkeys(candidates))
+
+
+def _load_user_groups_and_nodes(user_id: str) -> tuple[int, dict[str, list[dict[str, Any]]]]:
+    if not user_id:
+        return 0, {}
+    try:
+        groups = DatabaseService.list_groups_by_user(str(user_id)) or []
+    except Exception:
+        return 0, {}
+    nodes_by_group: dict[str, list[dict[str, Any]]] = {}
+    for g in groups:
+        gid = str(g.get("id") or "")
+        if not gid:
+            continue
+        try:
+            nodes = DatabaseService.get_roadmap_nodes_by_group(gid) or []
+            if nodes:
+                nodes_by_group[gid] = nodes
+        except Exception:
+            continue
+    return len(groups), nodes_by_group
 
 
 def _all_beginner_nodes_completed(evaluated_nodes: list[dict[str, Any]]) -> bool:
@@ -150,6 +272,22 @@ def check_and_unlock_achievements(
             and _all_beginner_nodes_completed(evaluated_nodes)
         ):
             candidates.append("branch_conqueror")
+
+        completed_tasks_map = (progress or {}).get("completed_tasks") if isinstance(progress, dict) else None
+        if completed_tasks_map is None:
+            try:
+                latest_prog = DatabaseService.get_user_progress(str(user_id))
+                completed_tasks_map = (latest_prog or {}).get("completed_tasks")
+            except Exception:
+                completed_tasks_map = None
+        groups_count, nodes_by_group = _load_user_groups_and_nodes(str(user_id))
+        candidates.extend(
+            evaluate_retroactive_achievement_ids(
+                completed_tasks=completed_tasks_map,
+                groups_count=groups_count,
+                nodes_by_group=nodes_by_group,
+            )
+        )
 
     newly_ids = [
         aid
@@ -561,8 +699,24 @@ def evaluate_task_completion_rewards(
         },
     )
 
+    known_nodes_for_xp: list[dict[str, Any]] = []
+    if isinstance(evaluated_after, list):
+        known_nodes_for_xp.extend(evaluated_after)
+    if isinstance(target_node, dict):
+        known_nodes_for_xp.append(target_node)
+
+    all_done_ids = [str(tid) for tid, done in curr_done.items() if done]
+    difficulty_by_node = _build_node_difficulty_map(
+        list(set(newly_completed_ids + all_done_ids)),
+        known_nodes=known_nodes_for_xp,
+    )
+
     task_xp = sum(
-        xp_for_task_type(task_type if tid == target_task_id else None, tid)
+        xp_for_task_type(
+            task_type if tid == target_task_id else None,
+            tid,
+            difficulty=difficulty_by_node.get(_extract_node_id_from_task_id(tid), "beginner"),
+        )
         for tid in newly_completed_ids
     )
     badge_xp = sum(int(item.get("xpReward") or 0) for item in newly_unlocked)
@@ -573,7 +727,15 @@ def evaluate_task_completion_rewards(
     new_level = 1
     hint_tokens = 0
     try:
-        curr_task_xp = sum(xp_for_task_type(None, str(tid)) for tid, done in curr_done.items() if done)
+        curr_task_xp = sum(
+            xp_for_task_type(
+                None,
+                str(tid),
+                difficulty=difficulty_by_node.get(_extract_node_id_from_task_id(str(tid)), "beginner"),
+            )
+            for tid, done in curr_done.items()
+            if done
+        )
         unlocked_rows = DatabaseService.get_user_achievements(str(user_id))
         unlocked_ids = {str(r.get("achievement_id")) for r in unlocked_rows if r.get("achievement_id")}
         curr_ach_xp = sum(
@@ -641,15 +803,47 @@ def get_user_gamification_summary(user_id: str) -> dict[str, Any]:
     completed_tasks = (progress or {}).get("completed_tasks")
     task_xp = 0
     if isinstance(completed_tasks, dict):
-        for tid, done in completed_tasks.items():
-            if done:
-                task_xp += xp_for_task_type(None, str(tid))
+        done_ids = [str(tid) for tid, done in completed_tasks.items() if done]
+        diff_by_node = _build_node_difficulty_map(done_ids)
+        for tid in done_ids:
+            task_xp += xp_for_task_type(
+                None,
+                tid,
+                difficulty=diff_by_node.get(_extract_node_id_from_task_id(tid), "beginner"),
+            )
 
     unlocked_map: dict[str, str | None] = {}
     for row in unlocked_rows:
         aid = str(row.get("achievement_id") or "")
         if aid:
             unlocked_map[aid] = row.get("unlocked_at")
+
+    if user_id:
+        groups_count, nodes_by_group = _load_user_groups_and_nodes(str(user_id))
+        retro_candidates = evaluate_retroactive_achievement_ids(
+            completed_tasks=completed_tasks if isinstance(completed_tasks, dict) else {},
+            groups_count=groups_count,
+            nodes_by_group=nodes_by_group,
+        )
+        missing_retro = [
+            aid
+            for aid in retro_candidates
+            if aid in ACHIEVEMENTS_BY_ID and aid not in unlocked_map
+        ]
+        if missing_retro:
+            now_iso = datetime.now(timezone.utc).isoformat()
+            try:
+                persisted_retro = DatabaseService.unlock_user_achievements(
+                    str(user_id), missing_retro
+                )
+                for row in persisted_retro:
+                    aid = str(row.get("achievement_id") or "")
+                    if aid:
+                        unlocked_map[aid] = str(row.get("unlocked_at") or now_iso)
+                for aid in missing_retro:
+                    unlocked_map.setdefault(aid, now_iso)
+            except Exception:
+                logger.warning("Could not persist retroactive achievements for user_id=%s", user_id)
 
     achievement_xp = 0
     achievements: list[dict[str, Any]] = []

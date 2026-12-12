@@ -27,6 +27,27 @@ class RefreshRequest(_RequestModel):
     refreshToken: str | None = None
 
 
+class VerifyOtpRequest(_RequestModel):
+    email: str = Field(..., min_length=3, max_length=255)
+    otp: str = Field(..., min_length=6, max_length=6)
+
+
+class ResendOtpRequest(_RequestModel):
+    email: str = Field(..., min_length=3, max_length=255)
+    purpose: str = Field(default="signup", max_length=16)
+
+
+class ForgotPasswordRequest(_RequestModel):
+    email: str = Field(..., min_length=3, max_length=255)
+
+
+class ResetPasswordRequest(_RequestModel):
+    email: str = Field(..., min_length=3, max_length=255)
+    otp: str = Field(..., min_length=6, max_length=6)
+    newPassword: str = Field(..., min_length=8, max_length=256)
+    confirmPassword: str | None = Field(default=None, max_length=256)
+
+
 class ExerciseRunRequest(_RequestModel):
     taskId: str = Field(..., min_length=1, max_length=200)
     code: str = Field(..., min_length=1, max_length=64 * 1024)

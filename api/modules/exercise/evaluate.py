@@ -20,6 +20,7 @@ from fastapi import APIRouter, Depends, Query
 
 from modules.authenticate.deps import get_current_user
 from modules.common.config import settings
+from modules.exercise.complexity import estimate_cpp_complexity
 from modules.common.error import (
     CodeJudgeError,
     NoCodeJudge,
@@ -501,6 +502,7 @@ def run_code(payload: ExerciseRunRequest):
         content=problem_content,
         public_only=True,
         action="run",
+        code=payload.code,
     )
     response["problemId"] = problem_id
     return success_response(
@@ -576,6 +578,7 @@ def submit_code(
         content=problem_content,
         public_only=False,
         action="submit",
+        code=payload.code,
     )
     response["submissionId"] = submission_id
     response["recorded"] = recorded
@@ -849,6 +852,7 @@ def _execution_payload(
     content: Any,
     public_only: bool,
     action: str,
+    code: str = "",
 ) -> dict[str, Any]:
     status = "success" if result.verdict is Verdict.AC else "failed"
     error_type = _error_type(result.verdict)
@@ -879,8 +883,10 @@ def _execution_payload(
         payload["errorType"] = error_type
         payload["errorTitle"] = _error_title(result, error_type)
         payload["errorMessage"] = result.message
-    if action == "submit":
-        payload["complexity"] = _complexity_payload(content)
+    if action in ("run", "submit"):
+        payload["complexity"] = _complexity_payload(
+            content, code=code, verdict=result.verdict
+        )
     return payload
 
 
@@ -946,15 +952,28 @@ def _error_title(result: JudgeResult, error_type: str) -> str:
     return f"{error_type} on {failed.test_case.label}"
 
 
-def _complexity_payload(content: Any) -> dict[str, Any]:
+def _complexity_payload(
+    content: Any,
+    *,
+    code: str = "",
+    verdict: Verdict = Verdict.AC,
+) -> dict[str, Any]:
+    estimated = estimate_cpp_complexity(code) if code else None
     analysis = content.get("analysis") if isinstance(content, dict) else None
     if not isinstance(analysis, dict):
         analysis = {}
+    time_c = estimated.time_complexity if estimated else (analysis.get("timeComplexity") or "O(1)")
+    space_c = estimated.space_complexity if estimated else (analysis.get("spaceComplexity") or "O(1)")
+    is_passed = verdict is Verdict.AC
+    if is_passed:
+        note = (estimated.note if estimated else "") or analysis.get("optimalNote") or "All asymptotic bounds satisfied."
+    else:
+        note = f"Execution did not pass ({verdict.value}). Fix errors before evaluating optimality."
     return {
-        "timeComplexity": analysis.get("timeComplexity", ""),
-        "spaceComplexity": analysis.get("spaceComplexity", ""),
-        "optimal": True,
-        "optimalNote": analysis.get("optimalNote", ""),
+        "timeComplexity": time_c,
+        "spaceComplexity": space_c,
+        "optimal": is_passed,
+        "optimalNote": note,
     }
 
 

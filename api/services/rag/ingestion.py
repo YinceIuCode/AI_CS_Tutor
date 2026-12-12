@@ -9,6 +9,7 @@ import weakref
 from typing import Any, Literal
 
 import httpx
+from fastapi import HTTPException
 
 from modules.common.config import (
     EMBEDDING_API_KEY,
@@ -22,6 +23,7 @@ from modules.common.config import (
 )
 from services.database import DatabaseService
 from services.database.chunks import sanitize_postgres_text, validate_embedding_vector
+from services.rag.document_gatekeeper import validate_academic_document
 
 logger = logging.getLogger(__name__)
 
@@ -583,6 +585,10 @@ def process_uploaded_pdf_background(
     group_id: str | None = None,
     force_reindex: bool = False,
     file_name: str | None = None,
+    precomputed_pages: list[tuple[int, str]] | None = None,
+    precomputed_page_count: int | None = None,
+    precomputed_chunks: list[dict[str, Any]] | None = None,
+    skip_gatekeeper: bool = False,
 ) -> None:
     normalized_role = "syllabus" if str(role or "").strip().lower() == "syllabus" else "lecture"
     cache_document_bytes(doc_id, file_bytes)
@@ -591,8 +597,50 @@ def process_uploaded_pdf_background(
         set_ingestion_progress(doc_id, stage="extracting", processed_chunks=0, total_chunks=0)
         did_call_ollama = False
         try:
-            pages, page_count = extract_pdf_pages(file_bytes)
+            if precomputed_pages is not None:
+                pages = precomputed_pages
+                page_count = (
+                    int(precomputed_page_count)
+                    if precomputed_page_count is not None
+                    else len(pages)
+                )
+            else:
+                pages, page_count = extract_pdf_pages(file_bytes)
             full_text = "\n".join(f"(Page {p}) {txt}" for p, txt in pages)
+            chunks = (
+                precomputed_chunks
+                if precomputed_chunks is not None
+                else chunk_pages(pages, file_hash=file_hash)
+            )
+
+            if not skip_gatekeeper:
+                gate_result = validate_academic_document(
+                    filename=file_name or doc_id,
+                    text=full_text,
+                    chunks=chunks,
+                )
+                if not gate_result.is_valid:
+                    clear_cached_document_bytes(doc_id)
+                    set_ingestion_progress(
+                        doc_id,
+                        stage="error",
+                        processed_chunks=0,
+                        total_chunks=0,
+                        error_message=gate_result.reason,
+                    )
+                    try:
+                        DatabaseService.delete_chunks_by_file_hash(file_hash)
+                    except Exception:
+                        logger.warning("Failed to clear chunks during gatekeeper rollback hash=%s", file_hash)
+                    try:
+                        if group_id:
+                            DatabaseService.delete_document_in_group(doc_id, group_id)
+                        else:
+                            DatabaseService.update_document(doc_id, {"status": "error"})
+                    except Exception:
+                        logger.warning("Failed to rollback document record doc_id=%s", doc_id)
+                    raise HTTPException(status_code=422, detail=gate_result.reason)
+
             if full_text:
                 cache_document_text(file_hash, full_text)
 
@@ -631,7 +679,6 @@ def process_uploaded_pdf_background(
                         refresh_ungrounded_nodes_for_group(group_id)
                     return
 
-            chunks = chunk_pages(pages, file_hash=file_hash)
             total_chunks = len(chunks)
             for chunk in chunks:
                 if not chunk.get("content_hash"):
@@ -740,6 +787,8 @@ def process_uploaded_pdf_background(
                 from services.rag.roadmap_pipeline import refresh_ungrounded_nodes_for_group
 
                 refresh_ungrounded_nodes_for_group(group_id)
+        except HTTPException:
+            raise
         except Exception as exc:
             logger.exception(
                 "PDF background ingestion failed for doc_id=%s role=%s",

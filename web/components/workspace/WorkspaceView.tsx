@@ -2,6 +2,8 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { WorkspaceOnboardingTip } from "@/components/OnboardingTour"
+import { WorkspacePageSkeleton } from "@/components/PageSkeletons"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
 import Editor, { loader, type OnMount, type BeforeMount } from "@monaco-editor/react"
 
@@ -83,6 +85,7 @@ import {
   type SubmissionRecord,
 } from "@/services"
 import { isCapstoneRoadmapNode } from "@/lib/graphLayout"
+import { dispatchGamificationRewards } from "@/services/gamificationService"
 import type { ZeroCodingContext, ZeroQuizContext } from "@/services/tutorService"
 import { useAuth, useUserProgress, useCodeRunner, useNodeVitality } from "@/hooks"
 import { cn } from "@/lib"
@@ -748,7 +751,7 @@ function WorkspaceViewInner({
               q?.questionPrompt ||
               `Question ${idx + 1} for ${node.label}`,
             options: normalizedOpts,
-            explanation: q?.explanation || q?.hints?.correct || "Correct answer!",
+            explanation: q?.explanation || q?.hints?.correct || "",
             clue:
               q?.hint ||
               q?.clue ||
@@ -934,29 +937,46 @@ function WorkspaceViewInner({
     }
   }, [activeMode, executionResult, zeroLiveStderr, zeroLiveTestResults])
 
+  const displayedQuizOptions = React.useMemo<
+    Array<{ rawId: string; displayId: string; text: string }>
+  >(() => {
+    if (activeMode !== "quiz" || !currentQ || !Array.isArray(currentQ.options)) return []
+    return currentQ.options.map((o: any, optIdx: number) => ({
+      rawId: String(o.id || ""),
+      displayId: ["A", "B", "C", "D"][optIdx] || String(o.id || optIdx + 1),
+      text: String(o.text || ""),
+    }))
+  }, [activeMode, currentQ])
+
+  const displayedSelectedOption = React.useMemo(() => {
+    if (!currentQSelectedOption) return null
+    const matched = displayedQuizOptions.find((o) => o.rawId === currentQSelectedOption)
+    return matched ? matched.displayId : currentQSelectedOption
+  }, [currentQSelectedOption, displayedQuizOptions])
+
   const zeroSafeQuizQuestion = React.useMemo(() => {
     if (activeMode !== "quiz" || !currentQ) return null
     return {
       prompt: String(currentQ.prompt || ""),
-      options: (currentQ.options || []).map((o: any) => ({
-        id: String(o.id || ""),
-        text: String(o.text || ""),
+      options: displayedQuizOptions.map((o) => ({
+        id: o.displayId,
+        text: o.text,
       })),
-      selectedOption: currentQSelectedOption,
+      selectedOption: displayedSelectedOption,
     }
-  }, [activeMode, currentQ, currentQSelectedOption])
+  }, [activeMode, currentQ, displayedQuizOptions, displayedSelectedOption])
 
   const zeroQuizContext = React.useMemo<ZeroQuizContext | null>(() => {
     if (activeMode !== "quiz" || !currentQ) return null
     return {
       questionIndex: quizQuestionIndex,
       questionText: String(currentQ.prompt || ""),
-      options: (currentQ.options || []).map((o: any) => ({
-        id: String(o.id || ""),
-        text: String(o.text || ""),
+      options: displayedQuizOptions.map((o) => ({
+        id: o.displayId,
+        text: o.text,
       })),
-      selectedOption: currentQSelectedOption,
-      isAnswered: Boolean(isQuizSubmitted && currentQSelectedOption),
+      selectedOption: displayedSelectedOption,
+      isAnswered: Boolean(isQuizSubmitted && displayedSelectedOption),
       isCorrect: Boolean(isQuizSubmitted && isCurrentQCorrect),
       quizCompleted: Boolean(isQuizFullyCompleted),
     }
@@ -964,7 +984,8 @@ function WorkspaceViewInner({
     activeMode,
     currentQ,
     quizQuestionIndex,
-    currentQSelectedOption,
+    displayedQuizOptions,
+    displayedSelectedOption,
     isQuizSubmitted,
     isCurrentQCorrect,
     isQuizFullyCompleted,
@@ -2209,6 +2230,20 @@ function WorkspaceViewInner({
 
   const handleSubmitCode = React.useCallback(async () => {
     if (executionStatus === "running") return
+    const wasNodeCompletedBeforeSubmit =
+      node.tasks.length > 0 &&
+      node.tasks.every((t) =>
+        isTaskCompleted(t.id, t.status, (t as any).completed)
+      )
+    const activeGroupIdForModal =
+      String(
+        (dynamicNode as any)?.group_id ||
+          (dynamicNode as any)?.groupId ||
+          (node as any)?.groupId ||
+          searchParams.get("g") ||
+          ""
+      ).trim() || null
+
     setExecutionStatus("running")
     setIsRunningCode(true)
     setActiveAction("submit")
@@ -2240,6 +2275,34 @@ function WorkspaceViewInner({
           )
         if (!isFinalTaskOfNode) {
           triggerTaskCelebration()
+        } else if (!wasNodeCompletedBeforeSubmit) {
+          dispatchGamificationRewards({
+            newlyUnlocked: result.newlyUnlocked || [],
+            xpEarned: result.xpEarned || 0,
+            tokensEarned: result.tokensEarned || 0,
+            hintTokens: result.hintTokens,
+            levelUp: Boolean(result.levelUp),
+            newLevel: result.newLevel,
+            nodeCompleted: true,
+            newlyCompleted: true,
+            completedNode: result.completedNode
+              ? {
+                  ...result.completedNode,
+                  groupId: result.completedNode.groupId || activeGroupIdForModal,
+                }
+              : {
+                  id: node.id,
+                  shortCode: node.shortCode || "01",
+                  label: node.label,
+                  groupId: activeGroupIdForModal,
+                },
+            nextNodes: result.nextNodes || [],
+            nodeEvaluation: result.nodeEvaluation || null,
+            courseCompleted: Boolean(result.courseCompleted),
+            capstoneJustUnlocked: Boolean(result.capstoneJustUnlocked),
+            nextTargetKind: result.nextTargetKind ?? null,
+            capstoneProgress: result.capstoneProgress ?? null,
+          })
         }
         completeTask(activeTask.id, null, vitality.nodeMetrics)
         if (currentUser?.id) {
@@ -2435,33 +2498,8 @@ function WorkspaceViewInner({
     [effectiveTaskDetail, activeTask.title]
   )
 
-  if (isInitializing || !isAuthenticated) {
-    return (
-      <div className="flex min-h-svh items-center justify-center bg-surface-secondary font-mono text-xs text-cyan">
-        Verifying session...
-      </div>
-    )
-  }
-
-  if (isLoadingNode) {
-    return (
-      <div className="flex h-screen w-screen flex-col bg-[#EEF1F6] dark:bg-[#0b0d14] text-[#111827] dark:text-slate-300">
-        <div className="flex h-14 w-full shrink-0 items-center justify-between border-b border-[#D1D8E3] dark:border-slate-800/80 bg-[#F8FAFC] dark:bg-[#0b0d14] px-6">
-          <div className="flex items-center gap-3 animate-pulse">
-            <div className="h-7 w-24 rounded-lg bg-[#E2E8F0] dark:bg-slate-800" />
-            <div className="h-5 w-48 rounded bg-[#E2E8F0] dark:bg-slate-800" />
-          </div>
-          <div className="h-8 w-52 rounded-xl bg-[#E2E8F0] dark:bg-slate-800 animate-pulse" />
-        </div>
-        <div className="mx-auto w-full max-w-[1440px] flex-1 p-6 space-y-6 animate-pulse">
-          <div className="h-28 w-full rounded-xl bg-[#FFFFFF] dark:bg-[#121520] border border-[#D1D8E3] dark:border-slate-800" />
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <div className="lg:col-span-8 h-96 rounded-xl bg-[#FFFFFF] dark:bg-[#121520] border border-[#D1D8E3] dark:border-slate-800" />
-            <div className="lg:col-span-4 h-64 rounded-xl bg-[#FFFFFF] dark:bg-[#121520] border border-[#D1D8E3] dark:border-slate-800" />
-          </div>
-        </div>
-      </div>
-    )
+  if (isInitializing || !isAuthenticated || isLoadingNode) {
+    return <WorkspacePageSkeleton />
   }
 
   if (nodeLoadError || !hasLoadedRealNode) {
@@ -2502,13 +2540,28 @@ function WorkspaceViewInner({
   }
 
   return (
-    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#EEF1F6] dark:bg-[#0b0d14] font-sans text-[#111827] dark:text-slate-300 selection:bg-indigo-500/30 selection:text-white">
+    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#EEF1F6] dark:bg-[#0b0d14] font-sans text-[#111827] dark:text-slate-300 selection:bg-indigo-500/30 selection:text-white transition-opacity duration-200">
+      <WorkspaceOnboardingTip />
       {/* ==================== 1. UNIFIED STICKY TOPBAR (STICKY TOP-0 Z-40) ==================== */}
       <header className="flex h-14 w-full shrink-0 items-center justify-between gap-3 lg:gap-4 border-b border-[#D1D8E3] dark:border-slate-800/80 bg-[#F8FAFC]/95 dark:bg-[#0b0d14]/90 px-4 sm:px-6 z-40 backdrop-blur-md">
         {/* Left cluster */}
         <div className="flex items-center gap-3 min-w-0">
           <Link
-            href={WORKSPACE_LINKS.backToSkillTree}
+            href={
+              (() => {
+                const gid =
+                  String(
+                    (dynamicNode as any)?.group_id ||
+                      (dynamicNode as any)?.groupId ||
+                      (node as any)?.groupId ||
+                      searchParams.get("g") ||
+                      ""
+                  ).trim()
+                return gid
+                  ? `${WORKSPACE_LINKS.backToSkillTree}?g=${encodeURIComponent(gid)}`
+                  : WORKSPACE_LINKS.backToSkillTree
+              })()
+            }
             className="inline-flex h-8 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg border border-[#D1D8E3] dark:border-slate-800 bg-[#FFFFFF] dark:bg-[#121520] px-2.5 text-xs font-semibold text-[#111827] dark:text-slate-300 transition-colors hover:border-[#CBD5E1] dark:hover:border-slate-700 hover:text-black dark:hover:text-white hover:bg-[#F1F5F9] dark:hover:bg-[#181d2c]"
             title="Back to Learning Roadmap"
           >
@@ -2532,7 +2585,10 @@ function WorkspaceViewInner({
         </div>
 
         {/* Center cluster (3-Step Segmented Stepper) */}
-        <div className="hidden md:flex shrink-0 items-center rounded-xl border border-[#D1D8E3] dark:border-slate-800 bg-[#E4E9F2] dark:bg-[#0d0f17] p-1 gap-1">
+        <div
+          data-tour="workspace-tabs"
+          className="hidden md:flex shrink-0 items-center rounded-xl border border-[#D1D8E3] dark:border-slate-800 bg-[#E4E9F2] dark:bg-[#0d0f17] p-1 gap-1"
+        >
           {stepperTasks.map((st) => (
             <button
               key={st.id}
@@ -2609,7 +2665,7 @@ function WorkspaceViewInner({
           <div className="h-4 w-px bg-[#D1D8E3] dark:bg-slate-800 hidden sm:block" />
 
           <ThemeToggleButton />
-          <UserProfileMenu xpCompact hideUserMetaBelow2xl />
+          <UserProfileMenu xpCompact hideUserMetaBelow2xl triggerTourId="workspace-user-menu" />
         </div>
       </header>
 
@@ -3017,8 +3073,10 @@ function WorkspaceViewInner({
                                 Correct:{" "}
                               </span>
                               <span className="text-emerald-900/90 dark:text-emerald-100/90">
-                                {currentQ.explanation ? (
-                                  <TheoryInlineText text={String(currentQ.explanation)} />
+                                {currentQState.explanation || currentQ.explanation ? (
+                                  <TheoryInlineText
+                                    text={String(currentQState.explanation || currentQ.explanation)}
+                                  />
                                 ) : (
                                   "Great job! You selected the right answer."
                                 )}

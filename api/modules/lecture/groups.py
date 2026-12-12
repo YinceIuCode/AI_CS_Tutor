@@ -1,19 +1,26 @@
+import asyncio
 import json
 import logging
 import queue
 import threading
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from modules.authenticate.dependencies import get_current_user
 from modules.common.response import error_response, success_response
 from services.database import DatabaseError, DatabaseService, DatabaseUnavailableError
+from services.gamification.achievements_catalog import (
+    extract_node_difficulty,
+    xp_for_node,
+)
+from services.rag.document_gatekeeper import validate_academic_document
 from services.rag.ingestion import (
     cache_document_bytes,
     cache_document_text,
+    chunk_pages,
     clear_cached_document_bytes,
     clear_ingestion_progress,
     compute_file_hash,
@@ -217,6 +224,29 @@ async def upload_group_document(
     file_hash = compute_file_hash(file_bytes)
     size_label = _format_file_size(len(file_bytes))
 
+    try:
+        pages, page_count = await asyncio.to_thread(extract_pdf_pages, file_bytes)
+    except Exception as exc:
+        logger.warning("PDF extraction failed during upload for file=%s: %s", filename, exc)
+        pages, page_count = [], 0
+    full_text = "\n".join(f"(Page {p}) {txt}" for p, txt in pages)
+    chunks = chunk_pages(pages, file_hash=file_hash)
+
+    gate_result = await asyncio.to_thread(
+        validate_academic_document,
+        filename,
+        full_text,
+        chunks,
+    )
+    if not gate_result.is_valid:
+        raise HTTPException(
+            status_code=422,
+            detail=gate_result.reason,
+        )
+
+    if full_text:
+        cache_document_text(file_hash, full_text)
+
     target_replace_doc: dict[str, Any] | None = None
     if replace_document_id:
         try:
@@ -242,15 +272,6 @@ async def upload_group_document(
         return _handle_db_error(exc, "upload_group_document.has_chunks_for_hash")
 
     if cached_chunks > 0:
-        page_count = 0
-        try:
-            pages, page_count = extract_pdf_pages(file_bytes)
-            full_text = "\n".join(f"(Page {p}) {txt}" for p, txt in pages)
-            if full_text:
-                cache_document_text(file_hash, full_text)
-        except Exception:
-            page_count = 0
-
         try:
             created_doc = DatabaseService.create_document(
                 {
@@ -328,6 +349,10 @@ async def upload_group_document(
         group_id,
         bool(target_replace_doc),
         filename,
+        pages,
+        page_count,
+        chunks,
+        True,
     )
 
     return success_response(
@@ -398,6 +423,26 @@ async def retry_group_document(
     file_hash = compute_file_hash(file_bytes)
     role = "syllabus" if str(doc.get("role") or "").lower() == "syllabus" else "lecture"
 
+    try:
+        pages, page_count = await asyncio.to_thread(extract_pdf_pages, file_bytes)
+    except Exception as exc:
+        logger.warning("PDF extraction failed during retry for file=%s: %s", filename, exc)
+        pages, page_count = [], 0
+    full_text = "\n".join(f"(Page {p}) {txt}" for p, txt in pages)
+    chunks = chunk_pages(pages, file_hash=file_hash)
+
+    gate_result = await asyncio.to_thread(
+        validate_academic_document,
+        filename,
+        full_text,
+        chunks,
+    )
+    if not gate_result.is_valid:
+        raise HTTPException(
+            status_code=422,
+            detail=gate_result.reason,
+        )
+
     for h in dict.fromkeys(x for x in (old_hash, file_hash) if x):
         try:
             DatabaseService.delete_chunks_by_file_hash(h)
@@ -436,6 +481,10 @@ async def retry_group_document(
         group_id,
         True,
         filename,
+        pages,
+        page_count,
+        chunks,
+        True,
     )
 
     return success_response({"document": updated_doc})
@@ -732,6 +781,12 @@ def _format_roadmap_node(
     has_coding, expected_task_types = resolve_node_expected_task_types(
         node, existing_tasks=raw_tasks
     )
+    node_difficulty = extract_node_difficulty(node)
+    node_xp_reward = xp_for_node(
+        node_difficulty,
+        has_coding=has_coding,
+        task_types=expected_task_types or None,
+    )
     return {
         "id": node.get("id"),
         "groupId": node.get("group_id"),
@@ -739,6 +794,9 @@ def _format_roadmap_node(
         "label": node.get("label") or "",
         "description": node.get("description") or "",
         "complexity": node.get("target_complexity") or "O(N)",
+        "difficulty": node_difficulty.capitalize(),
+        "xpReward": node_xp_reward,
+        "xp_reward": node_xp_reward,
         "prerequisites": prerequisites,
         "totalTasks": total_tasks,
         "completedTasks": completed_count,
@@ -874,6 +932,8 @@ def generate_group_roadmap(
                 "reuseMode": result.get("reuse_mode") or "generated",
             }
         )
+    except HTTPException:
+        raise
     except ValueError as exc:
         return error_response(str(exc), status_code=status.HTTP_400_BAD_REQUEST)
     except DatabaseError as exc:
@@ -918,6 +978,15 @@ def generate_group_roadmap_stream(
                     "completedNodes": int(result.get("completedNodes") or len(result.get("nodes") or [])),
                     "totalNodes": int(result.get("totalNodes") or len(result.get("nodes") or [])),
                     "backgroundGenerating": bool(result.get("backgroundGenerating", False)),
+                }
+            )
+        except HTTPException as exc:
+            logger.info("SSE roadmap generation rejected for group=%s: %s", group_id, exc.detail)
+            event_queue.put(
+                {
+                    "stage": "error",
+                    "message": str(exc.detail),
+                    "status_code": exc.status_code,
                 }
             )
         except Exception as exc:

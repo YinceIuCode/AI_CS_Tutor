@@ -21,6 +21,7 @@ import { TrophyDrawer } from "./TrophyDrawer"
 
 interface GamificationContextValue {
   summary: GamificationSummary
+  isSummaryLoaded: boolean
   isDrawerOpen: boolean
   openDrawer: () => void
   closeDrawer: () => void
@@ -31,6 +32,7 @@ interface GamificationContextValue {
 
 const GamificationContext = React.createContext<GamificationContextValue>({
   summary: DEFAULT_GAMIFICATION_SUMMARY,
+  isSummaryLoaded: false,
   isDrawerOpen: false,
   openDrawer: () => {},
   closeDrawer: () => {},
@@ -74,7 +76,7 @@ export function GamificationProvider({
     [currentUser?.id]
   )
 
-  const { data: summary = DEFAULT_GAMIFICATION_SUMMARY } =
+  const { data: summary = DEFAULT_GAMIFICATION_SUMMARY, isFetched: isSummaryLoaded } =
     useQuery<GamificationSummary>({
       queryKey,
       queryFn: fetchAchievementsSummary,
@@ -166,6 +168,7 @@ export function GamificationProvider({
   const value = React.useMemo<GamificationContextValue>(
     () => ({
       summary,
+      isSummaryLoaded,
       isDrawerOpen,
       openDrawer: () => setIsDrawerOpen(true),
       closeDrawer: () => setIsDrawerOpen(false),
@@ -173,7 +176,7 @@ export function GamificationProvider({
       enqueueAchievements,
       setHintTokens,
     }),
-    [summary, isDrawerOpen, showNodeCleared, enqueueAchievements, setHintTokens]
+    [summary, isSummaryLoaded, isDrawerOpen, showNodeCleared, enqueueAchievements, setHintTokens]
   )
 
   return (
