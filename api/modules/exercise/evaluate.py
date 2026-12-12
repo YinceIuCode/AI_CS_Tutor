@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from modules.authenticate.deps import get_current_user
 from modules.common.config import settings
@@ -39,6 +39,12 @@ from modules.common.response import (
 from modules.exercise.sandbox import Sandbox, SandboxResult
 from services.database import DatabaseError, DatabaseService
 from services.exercise.constraints import validate_cpp_constraints
+from services.exercise.problems import (
+    ProblemVersionNotFoundError,
+    list_task_problems_for_client,
+    resolve_problem_content,
+    sanitize_problem_content,
+)
 from services.gamification import evaluate_task_completion_rewards
 
 logger = logging.getLogger(__name__)
@@ -478,24 +484,29 @@ def run_code(payload: ExerciseRunRequest):
     """Run the public/sample test cases only (fast feedback)."""
     try:
         task = _load_coding_task(payload.taskId)
+        problem_content, problem_id, _problem_title, _is_archived = _resolve_task_problem(
+            task, payload.problemId
+        )
         violation_result = _check_precompile_constraints(
-            payload.code, payload.language, task.get("content")
+            payload.code, payload.language, problem_content
         )
         if violation_result is not None:
             result = violation_result
         else:
-            test_cases = extract_test_cases(task.get("content"), public_only=True)
+            test_cases = extract_test_cases(problem_content, public_only=True)
             result = Judge().evaluate(payload.code, payload.language, test_cases)
     except (_JudgeApiError, CodeJudgeError) as exc:
         return _judge_error_response(exc)
+    response = _execution_payload(
+        result=result,
+        content=problem_content,
+        public_only=True,
+        action="run",
+        code=payload.code,
+    )
+    response["problemId"] = problem_id
     return success_response(
-        data=_execution_payload(
-            result=result,
-            content=task.get("content"),
-            public_only=True,
-            action="run",
-            code=payload.code,
-        ),
+        data=response,
         message="Run completed.",
     )
 
@@ -508,13 +519,16 @@ def submit_code(
     """Grade all test cases, persist the submission and update progress."""
     try:
         task = _load_coding_task(payload.taskId)
+        problem_content, problem_id, problem_title, is_archived = _resolve_task_problem(
+            task, payload.problemId
+        )
         violation_result = _check_precompile_constraints(
-            payload.code, payload.language, task.get("content")
+            payload.code, payload.language, problem_content
         )
         if violation_result is not None:
             result = violation_result
         else:
-            test_cases = extract_test_cases(task.get("content"), public_only=False)
+            test_cases = extract_test_cases(problem_content, public_only=False)
             result = Judge().evaluate(payload.code, payload.language, test_cases)
     except (_JudgeApiError, CodeJudgeError) as exc:
         return _judge_error_response(exc)
@@ -533,6 +547,9 @@ def submit_code(
         code=payload.code,
         language=payload.language,
         result=result,
+        problem_id=problem_id,
+        problem_title=problem_title,
+        problem_content=problem_content,
     )
     rewards: dict[str, Any] = {
         "newlyUnlocked": [],
@@ -542,8 +559,9 @@ def submit_code(
         "nextNodes": [],
     }
     if result.verdict is Verdict.AC:
-        _mark_task_completed(user_id=user_id, task_id=payload.taskId)
         prev_completed = (prev_progress or {}).get("completed_tasks") or {}
+        if not bool(prev_completed.get(payload.taskId)):
+            _mark_task_completed(user_id=user_id, task_id=payload.taskId)
         new_completed = {**prev_completed, payload.taskId: True}
         rewards = evaluate_task_completion_rewards(
             user_id,
@@ -557,15 +575,215 @@ def submit_code(
 
     response = _execution_payload(
         result=result,
-        content=task.get("content"),
+        content=problem_content,
         public_only=False,
         action="submit",
         code=payload.code,
     )
     response["submissionId"] = submission_id
     response["recorded"] = recorded
+    response["problemId"] = problem_id
+    response["isArchivedProblem"] = is_archived
     response.update(rewards)
     return success_response(data=response, message="Submission graded.")
+
+
+@router.get("/nodes/{node_id}/submissions")
+def list_node_submissions(
+    node_id: str,
+    current_user: Annotated[dict[str, Any], Depends(get_current_user)],
+    limit: int = Query(default=50, ge=1, le=100),
+    problem_id: str | None = Query(default=None),
+):
+    """List the current user's coding submissions and problem versions for a node."""
+    try:
+        _ensure_node_access(node_id, current_user)
+        node_tasks = DatabaseService.get_tasks_by_node_id(node_id)
+    except _JudgeApiError as exc:
+        return _judge_error_response(exc)
+    except DatabaseError as exc:
+        logger.exception("Failed to load node tasks for submissions")
+        return error_response(
+            message="Database service is currently unavailable.",
+            status_code=503,
+        )
+
+    coding_tasks = [
+        t for t in node_tasks if str(t.get("task_type") or "").lower() == "coding"
+    ]
+    if not coding_tasks:
+        return success_response(
+            data={
+                "nodeId": node_id,
+                "taskId": None,
+                "currentProblemId": None,
+                "problems": [],
+                "submissions": [],
+            },
+            message="No coding task found for this node.",
+        )
+
+    primary_task = coding_tasks[0]
+    task_ids = [str(t["id"]) for t in coding_tasks if t.get("id")]
+    problems = list_task_problems_for_client(primary_task)
+    problems_by_id = {p["problemId"]: p for p in problems if p.get("problemId")}
+    current_problem_id = problems[0]["problemId"] if problems else None
+
+    try:
+        rows = DatabaseService.get_submissions_by_user_and_tasks(
+            str(current_user["id"]),
+            task_ids,
+            limit=limit,
+        )
+    except DatabaseError:
+        logger.exception("Failed to load user submissions for node=%s", node_id)
+        return error_response(
+            message="Database service is currently unavailable.",
+            status_code=503,
+        )
+
+    serialized_all = [
+        _serialize_submission_row(
+            row,
+            problems_by_id=problems_by_id,
+            current_problem_id=current_problem_id,
+        )
+        for row in rows
+    ]
+
+    stats_by_problem: dict[str, dict[str, Any]] = {}
+    for sub in serialized_all:
+        pid = sub.get("problemId")
+        if not pid:
+            continue
+        stat = stats_by_problem.setdefault(
+            pid,
+            {"submissionCount": 0, "bestVerdict": None},
+        )
+        stat["submissionCount"] += 1
+        verdict = sub.get("verdict")
+        if verdict == "AC" or stat["bestVerdict"] is None:
+            stat["bestVerdict"] = verdict
+
+    enriched_problems = []
+    for p in problems:
+        stat = stats_by_problem.get(p["problemId"], {})
+        enriched_problems.append(
+            {
+                **p,
+                "submissionCount": stat.get("submissionCount", 0),
+                "bestVerdict": stat.get("bestVerdict"),
+            }
+        )
+
+    filtered_submissions = (
+        [s for s in serialized_all if s.get("problemId") == problem_id]
+        if problem_id
+        else serialized_all
+    )
+
+    return success_response(
+        data={
+            "nodeId": node_id,
+            "taskId": str(primary_task.get("id") or ""),
+            "currentProblemId": current_problem_id,
+            "problems": enriched_problems,
+            "submissions": filtered_submissions,
+        },
+        message="Submissions retrieved.",
+    )
+
+
+@router.get("/submissions/{submission_id}")
+def get_submission_detail(
+    submission_id: str,
+    current_user: Annotated[dict[str, Any], Depends(get_current_user)],
+):
+    """Return a single submission with its matched sanitized problem statement."""
+    try:
+        row = DatabaseService.get_submission_by_id(submission_id)
+    except DatabaseError:
+        logger.exception("Failed to load submission=%s", submission_id)
+        return error_response(
+            message="Database service is currently unavailable.",
+            status_code=503,
+        )
+
+    if not row:
+        return error_response(message="Submission not found.", status_code=404)
+
+    is_privileged = current_user.get("role") in ("admin", "tutor")
+    if str(row.get("user_id")) != str(current_user["id"]) and not is_privileged:
+        return error_response(
+            message="Access denied for this submission.",
+            status_code=403,
+        )
+
+    task_id = str(row.get("task_id") or "")
+    problems_by_id: dict[str, dict[str, Any]] = {}
+    current_problem_id: str | None = None
+    if task_id:
+        try:
+            task = DatabaseService.get_task_by_id(task_id)
+        except DatabaseError:
+            task = None
+        if task:
+            problems = list_task_problems_for_client(task)
+            problems_by_id = {p["problemId"]: p for p in problems if p.get("problemId")}
+            current_problem_id = problems[0]["problemId"] if problems else None
+
+    serialized = _serialize_submission_row(
+        row,
+        problems_by_id=problems_by_id,
+        current_problem_id=current_problem_id,
+    )
+    return success_response(
+        data={"submission": serialized},
+        message="Submission retrieved.",
+    )
+
+
+@router.get("/tasks/{task_id}/problems/{problem_id}")
+def get_task_problem_version(
+    task_id: str,
+    problem_id: str,
+    current_user: Annotated[dict[str, Any], Depends(get_current_user)],
+):
+    """Load a sanitized problem version (current or archived) for practice/re-attempt."""
+    try:
+        task = _load_coding_task(task_id)
+        node_id = str(task.get("node_id") or "")
+        if node_id:
+            _ensure_node_access(node_id, current_user)
+        problem_content, resolved_pid, resolved_title, is_archived = _resolve_task_problem(
+            task, problem_id
+        )
+    except _JudgeApiError as exc:
+        return _judge_error_response(exc)
+    except DatabaseError:
+        return error_response(
+            message="Database service is currently unavailable.",
+            status_code=503,
+        )
+
+    sanitized = sanitize_problem_content(
+        problem_content,
+        title=resolved_title,
+        include_history_summary=False,
+    )
+    sanitized["id"] = task_id
+    sanitized["nodeId"] = node_id or None
+    sanitized["type"] = "coding"
+    return success_response(
+        data={
+            "taskId": task_id,
+            "problemId": resolved_pid,
+            "title": resolved_title,
+            "isArchived": is_archived,
+            "problem": sanitized,
+        },
+        message="Problem version retrieved.",
+    )
 
 
 def _load_coding_task(task_id: str) -> dict[str, Any]:
@@ -581,6 +799,31 @@ def _load_coding_task(task_id: str) -> dict[str, Any]:
     if task.get("task_type") != "coding":
         raise _JudgeApiError("This task is not a coding exercise.", status_code=400)
     return task
+
+
+def _resolve_task_problem(
+    task: dict[str, Any],
+    problem_id: str | None,
+) -> tuple[dict[str, Any], str, str, bool]:
+    try:
+        return resolve_problem_content(task, problem_id)
+    except ProblemVersionNotFoundError as exc:
+        raise _JudgeApiError(str(exc), status_code=404) from exc
+
+
+def _ensure_node_access(node_id: str, current_user: dict[str, Any]) -> dict[str, Any]:
+    node = DatabaseService.get_roadmap_node_by_id(node_id)
+    if not node:
+        raise _JudgeApiError("Roadmap node not found.", status_code=404)
+    group_id = node.get("group_id")
+    if group_id and current_user.get("role") not in ("admin", "tutor"):
+        group = DatabaseService.get_group_by_id(str(group_id))
+        if not group or str(group.get("user_id")) != str(current_user["id"]):
+            raise _JudgeApiError(
+                "Access denied for this course group.",
+                status_code=403,
+            )
+    return node
 
 
 class _JudgeApiError(Exception):
@@ -741,12 +984,35 @@ def _persist_submission(
     code: str,
     language: str,
     result: JudgeResult,
+    problem_id: str | None = None,
+    problem_title: str | None = None,
+    problem_content: dict[str, Any] | None = None,
 ) -> tuple[str | None, bool]:
     status = {
         Verdict.AC: "success",
         Verdict.CE: "compilation_error",
         Verdict.TLE: "timeout",
     }.get(result.verdict, "failed")
+    error_details: dict[str, Any] = {
+        "verdict": result.verdict.value,
+    }
+    if result.verdict is not Verdict.AC:
+        error_details["message"] = result.message
+    if problem_id:
+        error_details["problemId"] = problem_id
+    if problem_title:
+        error_details["problemTitle"] = problem_title
+    if isinstance(problem_content, dict):
+        error_details["problemSnapshot"] = sanitize_problem_content(
+            {
+                **problem_content,
+                **({"title": problem_title} if problem_title else {}),
+                **({"problemId": problem_id} if problem_id else {}),
+            },
+            title=problem_title or "",
+            include_history_summary=False,
+        )
+
     payload = {
         "user_id": user_id,
         "task_id": task_id,
@@ -759,11 +1025,7 @@ def _persist_submission(
         "runtime_ms": result.runtime_ms,
         "memory_mb": f"{result.max_rss_mb:.1f} MB",
         "stdout": result.stdout,
-        "error_details": (
-            {"verdict": result.verdict.value, "message": result.message}
-            if result.verdict is not Verdict.AC
-            else None
-        ),
+        "error_details": error_details,
         "test_case_results": [
             _test_case_payload(outcome, public_only=False)
             for outcome in result.outcomes
@@ -775,6 +1037,127 @@ def _persist_submission(
         logger.exception("Failed to persist code submission")
         return None, False
     return (str(record.get("id")) if record and record.get("id") else None), True
+
+
+def _parse_error_details(raw_details: Any) -> dict[str, Any]:
+    if isinstance(raw_details, dict):
+        return raw_details
+    if isinstance(raw_details, str) and raw_details.strip():
+        try:
+            parsed = json.loads(raw_details)
+            if isinstance(parsed, dict):
+                return parsed
+        except ValueError:
+            return {"message": raw_details}
+        return {"message": raw_details}
+    return {}
+
+
+def _mask_test_case_results(raw_results: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw_results, list):
+        return []
+    masked: list[dict[str, Any]] = []
+    for idx, tc in enumerate(raw_results):
+        if not isinstance(tc, dict):
+            continue
+        is_hidden = bool(tc.get("hidden")) or (tc.get("isPublic") is False)
+        item: dict[str, Any] = {
+            "id": tc.get("id") if isinstance(tc.get("id"), int) else idx + 1,
+            "label": str(
+                tc.get("label")
+                or (f"Hidden Test #{idx + 1}" if is_hidden else f"Test Case #{idx + 1}")
+            ),
+            "passed": bool(tc.get("passed")),
+            "input": "" if is_hidden else str(tc.get("input") or ""),
+            "expected": "" if is_hidden else str(tc.get("expected") or tc.get("expectedOutput") or ""),
+            "actual": "" if is_hidden else str(tc.get("actual") or tc.get("actualOutput") or ""),
+        }
+        if is_hidden:
+            item["hidden"] = True
+        if tc.get("error"):
+            item["error"] = str(tc["error"])
+        masked.append(item)
+    return masked
+
+
+def _infer_verdict_from_status(raw_status: str) -> str:
+    lower = str(raw_status or "").strip().lower()
+    if lower == "success":
+        return Verdict.AC.value
+    if lower == "compilation_error":
+        return Verdict.CE.value
+    if lower == "timeout":
+        return Verdict.TLE.value
+    return Verdict.WA.value
+
+
+def _serialize_submission_row(
+    row: dict[str, Any],
+    *,
+    problems_by_id: dict[str, dict[str, Any]],
+    current_problem_id: str | None,
+) -> dict[str, Any]:
+    details = _parse_error_details(row.get("error_details"))
+    raw_pid = str(details.get("problemId") or "").strip() or None
+    raw_title = str(details.get("problemTitle") or "").strip() or None
+    raw_snapshot = details.get("problemSnapshot")
+
+    matched_problem: dict[str, Any] | None = None
+    if isinstance(raw_snapshot, dict):
+        matched_problem = sanitize_problem_content(
+            raw_snapshot,
+            title=raw_title or "",
+            include_history_summary=False,
+        )
+        if not raw_pid:
+            raw_pid = matched_problem.get("problemId")
+        if not raw_title:
+            raw_title = str(matched_problem.get("title") or "").strip() or None
+
+    if raw_pid and raw_pid in problems_by_id:
+        entry = problems_by_id[raw_pid]
+        if matched_problem is None:
+            matched_problem = entry.get("problem")
+        if not raw_title:
+            raw_title = entry.get("title")
+    elif raw_pid is None and len(problems_by_id) == 1 and current_problem_id:
+        entry = problems_by_id[current_problem_id]
+        raw_pid = current_problem_id
+        raw_title = raw_title or entry.get("title")
+        matched_problem = matched_problem or entry.get("problem")
+
+    verdict = str(details.get("verdict") or "").strip().upper()
+    if verdict not in {v.value for v in Verdict}:
+        verdict = _infer_verdict_from_status(str(row.get("status") or ""))
+
+    error_message = details.get("message")
+    if error_message is not None:
+        error_message = str(error_message)
+
+    return {
+        "id": str(row.get("id") or ""),
+        "taskId": str(row.get("task_id") or ""),
+        "problemId": raw_pid,
+        "problemTitle": raw_title or "Original Problem",
+        "isCurrentProblem": bool(
+            raw_pid and current_problem_id and raw_pid == current_problem_id
+        ),
+        "canRedo": bool(raw_pid and raw_pid in problems_by_id),
+        "actionType": str(row.get("action_type") or "submit"),
+        "status": str(row.get("status") or "failed"),
+        "verdict": verdict,
+        "code": str(row.get("code") or ""),
+        "language": str(row.get("language") or "C++"),
+        "passedCount": int(row.get("passed_test_cases") or 0),
+        "totalCount": int(row.get("total_test_cases") or 0),
+        "runtimeMs": int(row.get("runtime_ms") or 0),
+        "memoryMb": str(row.get("memory_mb") or "0 MB"),
+        "stdout": str(row.get("stdout") or ""),
+        "errorMessage": error_message,
+        "testCases": _mask_test_case_results(row.get("test_case_results")),
+        "submittedAt": row.get("submitted_at"),
+        "problem": matched_problem,
+    }
 
 
 def _mark_task_completed(*, user_id: str, task_id: str) -> None:

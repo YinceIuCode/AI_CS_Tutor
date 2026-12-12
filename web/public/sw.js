@@ -41,15 +41,15 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(event.request.url);
 
-  // Never intercept or cache cross-origin calls, API endpoints, auth requests, or dynamic learning pages
+  // Never intercept or cache cross-origin calls, API endpoints, Next.js assets, auth requests, or dynamic learning pages
   if (
     url.origin !== self.location.origin ||
     url.pathname.startsWith('/api') ||
+    url.pathname.startsWith('/_next/') ||
     url.pathname.includes('/roadmap') ||
     url.pathname.includes('/workspace') ||
     url.pathname.includes('/status') ||
     url.pathname.includes('/achievements') ||
-    url.pathname.includes('/_next/webpack-hmr') ||
     event.request.headers.has('authorization') ||
     !url.protocol.startsWith('http')
   ) {

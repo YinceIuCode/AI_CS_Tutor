@@ -45,6 +45,31 @@ class Submissions(_BaseDatabase):
         return self._get_many("get_submissions_by_user", _build_query)
 
     @_ClassOrInstanceMethod
+    def get_submissions_by_user_and_tasks(
+        self,
+        user_id: str,
+        task_ids: list[str],
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Lấy lịch sử nộp bài của user theo danh sách `task_ids` (mới nhất trước)."""
+        unique_task_ids = list(dict.fromkeys(str(tid) for tid in task_ids if tid))
+        if not unique_task_ids:
+            return []
+        safe_limit = max(1, min(int(limit), _MAX_SUBMISSIONS_LIMIT))
+
+        def _build_query(client: Any) -> Any:
+            return (
+                client.table("code_submissions")
+                .select("*")
+                .eq("user_id", user_id)
+                .in_("task_id", unique_task_ids)
+                .order("submitted_at", desc=True)
+                .limit(safe_limit)
+            )
+
+        return self._get_many("get_submissions_by_user_and_tasks", _build_query)
+
+    @_ClassOrInstanceMethod
     def get_submission_by_id(self, submission_id: str) -> dict[str, Any] | None:
         """Lấy chi tiết một lần nộp bài theo `submission_id`."""
         return self._get_one(

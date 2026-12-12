@@ -60,13 +60,30 @@ export function usePwaInstall(): UsePwaInstallReturn {
     setIsWindows(/windows/.test(ua))
     setIsAndroid(/android/.test(ua))
 
-    // 3. Register Service Worker for PWA criteria & offline support
+    // 3. Register Service Worker only in production; clean up stale SW/caches in dev
     if ("serviceWorker" in navigator) {
-      navigator.serviceWorker
-        .register("/sw.js")
-        .catch(() => {
+      if (process.env.NODE_ENV === "production") {
+        navigator.serviceWorker.register("/sw.js").catch(() => {
           // SW registration failed gracefully
         })
+      } else {
+        navigator.serviceWorker
+          .getRegistrations()
+          .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+          .catch(() => {})
+        if ("caches" in window) {
+          caches
+            .keys()
+            .then((names) =>
+              Promise.all(
+                names
+                  .filter((name) => name.startsWith("offbyone-pwa-"))
+                  .map((name) => caches.delete(name))
+              )
+            )
+            .catch(() => {})
+        }
+      }
     }
 
     // 4. Capture BeforeInstallPrompt Event (Chromium / Edge / Android)

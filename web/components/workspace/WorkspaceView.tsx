@@ -12,6 +12,7 @@ if (typeof window !== "undefined") {
 }
 import {
   AlertTriangle,
+  Archive,
   ArrowLeft,
   ArrowRight,
   BarChart2,
@@ -26,6 +27,7 @@ import {
   Copy,
   FileText,
   HelpCircle,
+  History,
   Layers,
   Lightbulb,
   Loader2,
@@ -51,6 +53,8 @@ import { useTheme } from "next-themes"
 import themeConfig from "@/config/theme.config.json"
 import { SocraticTutorPanel } from "@/components/workspace/SocraticTutorPanel"
 import { ProblemDescriptionPanel } from "@/components/workspace/ProblemDescriptionPanel"
+import { SubmissionsHistoryPanel } from "@/components/workspace/SubmissionsHistoryPanel"
+import { SubmissionReviewModal } from "@/components/workspace/SubmissionReviewModal"
 import { CodeAnalysisPanel } from "@/components/workspace/CodeAnalysisPanel"
 import { GridVisualizerCanvas } from "@/components/workspace/GridVisualizerCanvas"
 import { TraceInspectorPanel } from "@/components/workspace/TraceInspectorPanel"
@@ -60,9 +64,12 @@ import {
   TheoryMarkdownView,
 } from "@/components/workspace/TheoryMarkdownView"
 import type { ExecutionTrace } from "@/lib/visualizerTypes"
+import { normalizeTaskToProblemDetail } from "@/lib/problemDetail"
 import {
   runCode,
   submitCode,
+  fetchNodeSubmissions,
+  fetchTaskProblemVersion,
   fetchVisualizerTrace,
   resolveWorkspaceSession,
   fetchNodeWithTasks,
@@ -74,6 +81,8 @@ import {
   syncTaskProgressToSupabase,
   updateUserProgress,
   type ExecutionResult,
+  type NodeProblemVersion,
+  type SubmissionRecord,
 } from "@/services"
 import { isCapstoneRoadmapNode } from "@/lib/graphLayout"
 import { dispatchGamificationRewards } from "@/services/gamificationService"
@@ -792,7 +801,32 @@ function WorkspaceViewInner({
     quizQuestions.length > 0 &&
     correctQuizQuestionsCount < quizRequiredCorrectCount
 
-  const resolvedStarterCode = taskDetail?.starterCode || taskDetail?.initialCode || ""
+  const [activeProblemOverride, setActiveProblemOverride] = React.useState<{
+    problemId: string
+    title: string
+    isArchived: boolean
+    taskPayload: any
+  } | null>(null)
+  const effectiveTaskDetail = activeProblemOverride?.taskPayload || taskDetail
+  const activeProblemId: string | null =
+    activeProblemOverride?.problemId || effectiveTaskDetail?.problemId || null
+  const activeDraftKey = activeProblemOverride
+    ? `${activeTask.id}__${activeProblemOverride.problemId}`
+    : activeTask.id
+
+  const [codingLeftTab, setCodingLeftTab] = React.useState<"description" | "submissions">(
+    () => (searchParams.get("tab") === "submissions" ? "submissions" : "description")
+  )
+  const [nodeSubmissions, setNodeSubmissions] = React.useState<SubmissionRecord[]>([])
+  const [nodeProblems, setNodeProblems] = React.useState<NodeProblemVersion[]>([])
+  const [isLoadingSubmissions, setIsLoadingSubmissions] = React.useState<boolean>(false)
+  const [submissionsError, setSubmissionsError] = React.useState<string | null>(null)
+  const [selectedProblemFilter, setSelectedProblemFilter] = React.useState<string>("all")
+  const [reviewingSubmission, setReviewingSubmission] =
+    React.useState<SubmissionRecord | null>(null)
+
+  const resolvedStarterCode =
+    effectiveTaskDetail?.starterCode || effectiveTaskDetail?.initialCode || ""
   const [code, setCode] = React.useState<string>(resolvedStarterCode)
   const [isCodeSavedBadge, setIsCodeSavedBadge] = React.useState<boolean>(false)
   const [isRunningCode, setIsRunningCode] = React.useState<boolean>(false)
@@ -1104,11 +1138,13 @@ function WorkspaceViewInner({
 
   const handleStartVisualize = React.useCallback(async () => {
     if (isTracing) return
-    const rawLang = String(taskDetail?.language || "cpp").toLowerCase()
+    const rawLang = String(effectiveTaskDetail?.language || "cpp").toLowerCase()
     const language: "cpp" | "python" = rawLang.includes("python") ? "python" : "cpp"
     const sampleStdin =
-      (Array.isArray(taskDetail?.problem?.examples) && taskDetail.problem.examples[0]?.input) ||
-      (Array.isArray(taskDetail?.testCases) && taskDetail.testCases[0]?.input) ||
+      (Array.isArray(effectiveTaskDetail?.problem?.examples) &&
+        effectiveTaskDetail.problem.examples[0]?.input) ||
+      (Array.isArray(effectiveTaskDetail?.testCases) &&
+        effectiveTaskDetail.testCases[0]?.input) ||
       ""
 
     setIsTracing(true)
@@ -1140,7 +1176,7 @@ function WorkspaceViewInner({
     } finally {
       setIsTracing(false)
     }
-  }, [isTracing, code, taskDetail])
+  }, [isTracing, code, effectiveTaskDetail])
 
   const handleBackToCode = React.useCallback(() => {
     setIsPlaying(false)
@@ -1550,9 +1586,14 @@ function WorkspaceViewInner({
       setShowUnansweredConfirm(false)
     }
 
-    // 2. Chá»‘ng reset code & executionResult khi Alt-Tab / visibilitychange
+  // 2. Chống reset code & executionResult khi Alt-Tab / visibilitychange
+    if (isNewTask) {
+      setActiveProblemOverride(null)
+      setReviewingSubmission(null)
+      setSelectedProblemFilter("all")
+    }
     if (isNewTask || isNewVersion) {
-      const savedCodeObj = userProgress.codeDrafts?.[activeTask.id] as any
+      const savedCodeObj = userProgress.codeDrafts?.[activeDraftKey] as any
       const savedCodeMatchesVersion =
         !savedCodeObj?.contentVersion || savedCodeObj.contentVersion === taskContentVersion
       const savedCode = savedCodeMatchesVersion
@@ -1566,11 +1607,11 @@ function WorkspaceViewInner({
         setCode(resolvedStarterCode)
       }
 
-      // KhÃ´i phá»¥c káº¿t quáº£ cháº¡y code tá»« sessionStorage náº¿u cÃ³
+      // Khôi phục kết quả chạy code từ sessionStorage nếu có
       const cachedRaw =
         typeof window !== "undefined"
           ? window.sessionStorage.getItem(
-              `offbyone_exec_result_${activeTask.id}_${taskContentVersion}`
+              `offbyone_exec_result_${activeTask.id}_${activeProblemId || taskContentVersion}`
             )
           : null
 
@@ -1629,6 +1670,8 @@ function WorkspaceViewInner({
     activeTask.id,
     taskContentVersion,
     activeMode,
+    activeDraftKey,
+    activeProblemId,
     resolvedStarterCode,
     isProgressLoaded,
     userProgress.userId,
@@ -1907,6 +1950,107 @@ function WorkspaceViewInner({
     saveQuizAnswer,
   ])
 
+  const loadNodeSubmissions = React.useCallback(async () => {
+    if (!hasLoadedRealNode || !isAuthenticated || !node.id || activeMode !== "coding") {
+      return
+    }
+    setIsLoadingSubmissions(true)
+    setSubmissionsError(null)
+    try {
+      const res = await fetchNodeSubmissions(node.id, { limit: 50 })
+      setNodeSubmissions(res.submissions)
+      setNodeProblems(res.problems)
+    } catch (err: any) {
+      setSubmissionsError(err?.message || "Failed to load submission history.")
+    } finally {
+      setIsLoadingSubmissions(false)
+    }
+  }, [hasLoadedRealNode, isAuthenticated, node.id, activeMode])
+
+  React.useEffect(() => {
+    if (activeMode === "coding" && hasLoadedRealNode && isAuthenticated) {
+      void loadNodeSubmissions()
+    }
+  }, [activeMode, hasLoadedRealNode, isAuthenticated, loadNodeSubmissions])
+
+  const handleBackToCurrentProblem = React.useCallback(() => {
+    setActiveProblemOverride(null)
+    setExecutionResult(null)
+    setExecutionStatus("idle")
+    setCodeRunOutcome("initial")
+    setLastRunMetrics(null)
+    setActiveAction(null)
+    setIsOutdated(false)
+    setTraceError(null)
+    setActiveTrace(null)
+    setIsTraceStale(false)
+    executedCodeRef.current = ""
+    const savedObj = userProgress.codeDrafts?.[activeTask.id] as any
+    const savedCode = typeof savedObj === "string" ? savedObj : savedObj?.code
+    const fallbackStarter = taskDetail?.starterCode || taskDetail?.initialCode || ""
+    setCode(typeof savedCode === "string" ? savedCode : fallbackStarter)
+  }, [activeTask.id, taskDetail, userProgress.codeDrafts])
+
+  const handleRedoProblem = React.useCallback(
+    async (problemId: string, mode: "fresh" | "code", submittedCode?: string) => {
+      setPracticeError(null)
+      const currentPid = taskDetail?.problemId
+      const isCurrent = Boolean(currentPid && problemId === currentPid)
+
+      let nextStarter = taskDetail?.starterCode || taskDetail?.initialCode || ""
+      if (isCurrent) {
+        setActiveProblemOverride(null)
+      } else {
+        const cachedProb = nodeProblems.find((p) => p.problemId === problemId)
+        let probPayload = cachedProb?.problem || null
+        let probTitle = cachedProb?.title || "Archived Problem"
+        if (!probPayload || !probPayload.problemStatement) {
+          try {
+            const loaded = await fetchTaskProblemVersion(activeTask.id, problemId)
+            probPayload = loaded.problem
+            probTitle = loaded.title
+          } catch (err: any) {
+            setPracticeError(err?.message || "Could not load this problem version.")
+            return
+          }
+        }
+        nextStarter = probPayload?.starterCode || probPayload?.initialCode || ""
+        setActiveProblemOverride({
+          problemId,
+          title: probTitle,
+          isArchived: true,
+          taskPayload: {
+            ...probPayload,
+            id: activeTask.id,
+            nodeId: node.id,
+            type: "coding",
+            title: probTitle,
+          },
+        })
+      }
+
+      const nextCode =
+        mode === "code" && typeof submittedCode === "string" ? submittedCode : nextStarter
+      setCode(nextCode)
+      setExecutionResult(null)
+      setExecutionStatus("idle")
+      setCodeRunOutcome("initial")
+      setLastRunMetrics(null)
+      setActiveAction(null)
+      setIsOutdated(false)
+      setTraceError(null)
+      setActiveTrace(null)
+      setIsTraceStale(false)
+      executedCodeRef.current = ""
+      if (codingMode === "visualize") {
+        setCodingMode("code")
+      }
+      setCodingLeftTab("description")
+      setReviewingSubmission(null)
+    },
+    [activeTask.id, codingMode, node.id, nodeProblems, taskDetail]
+  )
+
   const handleGenerateNewCoding = React.useCallback(async () => {
     if (isRegeneratingCoding || executionStatus === "running") return
     setPracticeError(null)
@@ -1921,6 +2065,7 @@ function WorkspaceViewInner({
           : typeof freshTask?.content?.starterCode === "string"
           ? freshTask.content.starterCode
           : ""
+      setActiveProblemOverride(null)
       syncRegeneratedTaskIntoNodeState(freshTask)
       setExecutionResult(null)
       setExecutionStatus("idle")
@@ -1941,6 +2086,7 @@ function WorkspaceViewInner({
         } as any)
       }
       setIsPracticeModeCoding(Boolean(res?.isPracticeMode || wasCompleted))
+      void loadNodeSubmissions()
     } catch (err: any) {
       setPracticeError(err?.message || "Failed to generate a new problem. Please try again.")
     } finally {
@@ -1957,6 +2103,7 @@ function WorkspaceViewInner({
     codingMode,
     saveCodeDraft,
     taskDetail?.language,
+    loadNodeSubmissions,
   ])
 
   const handleRegenerateNodeTasks = React.useCallback(async () => {
@@ -1983,9 +2130,9 @@ function WorkspaceViewInner({
     (nextValue: string | undefined) => {
       const nextCode = nextValue ?? ""
       setCode(nextCode)
-      saveCodeDraft(activeTask.id, {
+      saveCodeDraft(activeDraftKey, {
         code: nextCode,
-        language: taskDetail?.language || "C++",
+        language: effectiveTaskDetail?.language || "C++",
         contentVersion: taskContentVersion,
       } as any)
       setIsCodeSavedBadge(true)
@@ -2002,7 +2149,7 @@ function WorkspaceViewInner({
         setIsOutdated(true)
       }
     },
-    [activeTask.id, saveCodeDraft, taskDetail?.language, codingMode, activeTrace, traceError]
+    [activeDraftKey, saveCodeDraft, effectiveTaskDetail?.language, taskContentVersion, codingMode, activeTrace, traceError]
   )
 
   const handleCompleteAndAdvance = React.useCallback(
@@ -2024,9 +2171,9 @@ function WorkspaceViewInner({
     setActiveAction("run")
     setIsOutdated(false)
 
-    saveCodeDraft(activeTask.id, {
+    saveCodeDraft(activeDraftKey, {
       code,
-      language: taskDetail?.language || "C++",
+      language: effectiveTaskDetail?.language || "C++",
       contentVersion: taskContentVersion,
     } as any)
 
@@ -2034,8 +2181,9 @@ function WorkspaceViewInner({
       const result = await runCode(
         activeTask.id,
         code,
-        taskDetail?.language || "C++",
-        taskDetail
+        effectiveTaskDetail?.language || "C++",
+        effectiveTaskDetail,
+        activeProblemId
       )
       executedCodeRef.current = code
       setExecutionResult(result)
@@ -2048,11 +2196,11 @@ function WorkspaceViewInner({
       setHasNewHintAlert(!isPass && activeTool !== "tutor")
       setIsCodeSavedBadge(true)
 
-      // LÆ°u káº¿t quáº£ vÃ o sessionStorage Ä‘á»ƒ chá»‘ng reset khi Alt-Tab
+      // Lưu kết quả vào sessionStorage để chống reset khi Alt-Tab
       if (typeof window !== "undefined") {
         try {
           window.sessionStorage.setItem(
-            `offbyone_exec_result_${activeTask.id}_${taskContentVersion}`,
+            `offbyone_exec_result_${activeTask.id}_${activeProblemId || taskContentVersion}`,
             JSON.stringify({
               executionResult: result,
               executionStatus: result.status,
@@ -2071,8 +2219,11 @@ function WorkspaceViewInner({
   }, [
     executionStatus,
     activeTask.id,
+    activeDraftKey,
+    activeProblemId,
     code,
-    taskDetail,
+    effectiveTaskDetail,
+    taskContentVersion,
     saveCodeDraft,
     activeTool,
   ])
@@ -2102,9 +2253,10 @@ function WorkspaceViewInner({
       const result = await submitCode(
         activeTask.id,
         code,
-        taskDetail?.language || "C++",
-        taskDetail,
-        vitality.nodeMetrics
+        effectiveTaskDetail?.language || "C++",
+        effectiveTaskDetail,
+        vitality.nodeMetrics,
+        activeProblemId
       )
       executedCodeRef.current = code
       setExecutionResult(result)
@@ -2162,9 +2314,9 @@ function WorkspaceViewInner({
             vitality.nodeMetrics
           ).catch(() => {})
         }
-        saveCodeDraft(activeTask.id, {
+        saveCodeDraft(activeDraftKey, {
           code,
-          language: taskDetail?.language || "C++",
+          language: effectiveTaskDetail?.language || "C++",
           isSubmitted: true,
           contentVersion: taskContentVersion,
         } as any)
@@ -2177,12 +2329,13 @@ function WorkspaceViewInner({
       }
       setLastRunMetrics(result.metrics)
       setIsCodeSavedBadge(true)
+      void loadNodeSubmissions()
 
-      // LÆ°u káº¿t quáº£ vÃ o sessionStorage Ä‘á»ƒ chá»‘ng reset khi Alt-Tab
+      // Lưu kết quả vào sessionStorage để chống reset khi Alt-Tab
       if (typeof window !== "undefined") {
         try {
           window.sessionStorage.setItem(
-            `offbyone_exec_result_${activeTask.id}_${taskContentVersion}`,
+            `offbyone_exec_result_${activeTask.id}_${activeProblemId || taskContentVersion}`,
             JSON.stringify({
               executionResult: result,
               executionStatus: result.status,
@@ -2201,12 +2354,16 @@ function WorkspaceViewInner({
   }, [
     executionStatus,
     activeTask.id,
+    activeDraftKey,
+    activeProblemId,
     code,
-    taskDetail,
+    effectiveTaskDetail,
+    taskContentVersion,
     completeTask,
     saveCodeDraft,
     activeTool,
     currentUser?.id,
+    loadNodeSubmissions,
   ])
 
   const [isCompletingTheory, setIsCompletingTheory] = React.useState(false)
@@ -2336,132 +2493,10 @@ function WorkspaceViewInner({
     )
   }, [currentQSelectedOption, currentQ])
 
-  const resolvedProblem = React.useMemo(() => {
-    if (taskDetail?.problem) {
-      const p = taskDetail.problem
-      let descText = ""
-      if (typeof p.description === "string") {
-        descText = p.description
-      } else if (p.description && typeof p.description === "object") {
-        const paragraphs = [p.description.paragraph1, p.description.paragraph2].filter(Boolean)
-        descText =
-          paragraphs.length > 0
-            ? paragraphs.join("\n\n")
-            : typeof p.description.description === "string"
-            ? p.description.description
-            : typeof p.description.summaryLead === "string"
-            ? p.description.summaryLead
-            : "Problem Specification"
-      } else if (typeof p.summaryLead === "string") {
-        descText = p.summaryLead
-      } else {
-        descText = "No description provided."
-      }
-
-      const fallbackExamples = Array.isArray(taskDetail.testCases)
-        ? taskDetail.testCases.slice(0, 3).map((tc: any, i: number) => ({
-            input: tc.input || "",
-            output: tc.expected ?? tc.expectedOutput ?? tc.output ?? "",
-            explanation: tc.explanation || `Sample test case ${i + 1}`,
-          }))
-        : []
-
-      return {
-        ...p,
-        title: p.title || activeTask.title || "Problem Specification",
-        difficulty: (p.difficulty || "Medium") as "Easy" | "Medium" | "Hard",
-        description: descText,
-        inputFormat: p.inputFormat || "Standard input format according to C++ function signature.",
-        outputFormat: p.outputFormat || "Standard output format or return value.",
-        examples: Array.isArray(p.examples) && p.examples.length > 0 ? p.examples : fallbackExamples,
-        constraints: Array.isArray(p.constraints)
-          ? p.constraints
-          : p.constraints && typeof p.constraints === "object"
-          ? p.constraints
-          : ["C++17 / C++20 compliance", "Optimal time and memory bounds"],
-        libraryConstraints:
-          !Array.isArray(taskDetail?.constraints) &&
-          taskDetail?.constraints &&
-          typeof taskDetail.constraints === "object"
-            ? taskDetail.constraints
-            : !Array.isArray(p.constraints) && p.constraints && typeof p.constraints === "object"
-            ? p.constraints
-            : null,
-      }
-    }
-
-    // If taskDetail has an object-shaped description (e.g. OOP coding tasks)
-    if (typeof taskDetail?.description === "object" && taskDetail?.description !== null) {
-      const descObj = taskDetail.description
-      const paragraphs = [descObj.paragraph1, descObj.paragraph2].filter(Boolean)
-      const textDescription =
-        paragraphs.length > 0
-          ? paragraphs.join("\n\n")
-          : typeof descObj.description === "string"
-          ? descObj.description
-          : typeof descObj.summaryLead === "string"
-          ? descObj.summaryLead
-          : "Problem Specification"
-
-      return {
-        title: descObj.title || taskDetail.title || activeTask.title || "Problem Specification",
-        difficulty: (descObj.difficulty || taskDetail.difficulty || "Medium") as "Easy" | "Medium" | "Hard",
-        description: textDescription,
-        inputFormat: descObj.inputFormat || taskDetail.inputFormat || "Standard input format according to C++ function signature.",
-        outputFormat: descObj.outputFormat || taskDetail.outputFormat || "Standard output format or return value.",
-        examples: Array.isArray(descObj.examples)
-          ? descObj.examples
-          : Array.isArray(taskDetail.testCases)
-          ? taskDetail.testCases.slice(0, 3).map((tc: any, i: number) => ({
-              input: tc.input || "",
-              output: tc.expected ?? tc.expectedOutput ?? tc.output ?? "",
-              explanation: tc.explanation || `Sample test case ${i + 1}`,
-            }))
-          : [],
-        constraints: descObj.constraints || taskDetail.constraints || [
-          "C++17 / C++20 compliance",
-          "Optimal time and memory bounds",
-        ],
-      }
-    }
-
-    if (
-      taskDetail?.problemStatement ||
-      taskDetail?.description ||
-      taskDetail?.markdown ||
-      taskDetail?.content
-    ) {
-      return {
-        title: taskDetail.title || activeTask.title || "Problem Specification",
-        difficulty: (taskDetail.difficulty || "Medium") as "Easy" | "Medium" | "Hard",
-        description:
-          typeof taskDetail.problemStatement === "string" && taskDetail.problemStatement.trim()
-            ? taskDetail.problemStatement
-            : typeof taskDetail.description === "string"
-            ? taskDetail.description
-            : typeof taskDetail.markdown === "string"
-            ? taskDetail.markdown
-            : typeof taskDetail.content === "string"
-            ? taskDetail.content
-            : "No description provided.",
-        inputFormat: taskDetail.inputFormat || "Standard Input as described.",
-        outputFormat: taskDetail.outputFormat || "Standard Output result.",
-        examples: Array.isArray(taskDetail.testCases)
-          ? taskDetail.testCases.slice(0, 3).map((tc: any, i: number) => ({
-              input: tc.input || "",
-              output: tc.expected ?? tc.expectedOutput ?? tc.output ?? "",
-              explanation: tc.explanation || `Sample test case ${i + 1}`,
-            }))
-          : [],
-        constraints: taskDetail.constraints || [
-          "1 <= N <= 10^5",
-          "Time Limit: 2.0s",
-          "Memory Limit: 256MB",
-        ],
-      }
-    }
-    return null
-  }, [taskDetail, activeTask.title])
+  const resolvedProblem = React.useMemo(
+    () => normalizeTaskToProblemDetail(effectiveTaskDetail, activeTask.title),
+    [effectiveTaskDetail, activeTask.title]
+  )
 
   if (isInitializing || !isAuthenticated || isLoadingNode) {
     return <WorkspacePageSkeleton />
@@ -3428,48 +3463,129 @@ function WorkspaceViewInner({
                     style={{ width: `${problemWidthPx}px` }}
                     className="h-full shrink-0 flex flex-col rounded-xl border border-[#D1D8E3] dark:border-slate-800/80 bg-[#FFFFFF] dark:bg-[#111420] overflow-hidden shadow-sm"
                   >
-                    {(isPracticeModeCoding ||
-                      practiceError ||
-                      (executionStatus === "success" &&
-                        Boolean(
-                          executionResult &&
-                            executionResult.totalCount > 0 &&
-                            executionResult.passedCount >= executionResult.totalCount
-                        ) &&
-                        isTaskCompleted(activeTask.id, activeTask.status))) && (
-                      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[#D1D8E3] dark:border-slate-800/80 bg-[#F8FAFC] dark:bg-[#0d0f17]/90 px-3 py-1.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          {(isPracticeModeCoding || isTaskCompleted(activeTask.id, activeTask.status)) && (
-                            <span className="inline-flex items-center gap-1 rounded-md border border-amber-400/50 bg-amber-50 px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:border-amber-400/40 dark:bg-amber-500/15 dark:text-amber-300">
-                              <Sparkles className="size-2.5" />
-                              <span>Practice Mode</span>
+                    {/* OJ-style Left Panel Tab Bar: Description vs Submissions */}
+                    <div className="flex h-10 shrink-0 items-center justify-between gap-1 border-b border-[#D1D8E3] dark:border-slate-800/80 bg-[#F8FAFC] dark:bg-[#0d0f17] px-2">
+                      <div className="flex flex-1 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setCodingLeftTab("description")}
+                          className={cn(
+                            "inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-colors",
+                            codingLeftTab === "description"
+                              ? "border border-[#C7D2FE] bg-[#FFFFFF] text-[#4F46E5] shadow-xs dark:border-indigo-500/45 dark:bg-indigo-500/20 dark:text-white"
+                              : "text-[#64748B] hover:text-[#111827] dark:text-slate-400 dark:hover:text-slate-200"
+                          )}
+                        >
+                          <BookOpen className="size-3 shrink-0" />
+                          <span>Description</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCodingLeftTab("submissions")
+                            void loadNodeSubmissions()
+                          }}
+                          className={cn(
+                            "inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-colors",
+                            codingLeftTab === "submissions"
+                              ? "border border-[#C7D2FE] bg-[#FFFFFF] text-[#4F46E5] shadow-xs dark:border-indigo-500/45 dark:bg-indigo-500/20 dark:text-white"
+                              : "text-[#64748B] hover:text-[#111827] dark:text-slate-400 dark:hover:text-slate-200"
+                          )}
+                        >
+                          <History className="size-3 shrink-0" />
+                          <span>Submissions</span>
+                          {nodeSubmissions.length > 0 && (
+                            <span className="rounded-full bg-[#E4E9F2] dark:bg-slate-800 px-1.5 py-0.2 font-mono text-[9.5px] font-bold text-[#4B5563] dark:text-slate-300 tabular-nums">
+                              {nodeSubmissions.length}
                             </span>
                           )}
-                          {executionStatus === "success" &&
+                        </button>
+                      </div>
+                    </div>
+
+                    {codingLeftTab === "submissions" ? (
+                      <SubmissionsHistoryPanel
+                        submissions={nodeSubmissions}
+                        problems={nodeProblems}
+                        isLoading={isLoadingSubmissions}
+                        error={submissionsError}
+                        selectedProblemFilter={selectedProblemFilter}
+                        activeProblemId={activeProblemId}
+                        onChangeProblemFilter={setSelectedProblemFilter}
+                        onRefresh={() => void loadNodeSubmissions()}
+                        onSelectSubmission={(sub) => setReviewingSubmission(sub)}
+                        onRedoProblem={(problemId, mode, submittedCode) =>
+                          void handleRedoProblem(problemId, mode, submittedCode)
+                        }
+                        className="h-full min-h-0 flex-1 w-full bg-transparent border-none rounded-none"
+                      />
+                    ) : (
+                      <>
+                        {(activeProblemOverride?.isArchived ||
+                          isPracticeModeCoding ||
+                          practiceError ||
+                          (executionStatus === "success" &&
                             Boolean(
                               executionResult &&
                                 executionResult.totalCount > 0 &&
                                 executionResult.passedCount >= executionResult.totalCount
                             ) &&
-                            (isPracticeModeCoding || isTaskCompleted(activeTask.id, activeTask.status)) && (
-                              <span className="inline-flex items-center gap-1 rounded-md border border-emerald-400/50 bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300">
-                                <Check className="size-2.5 stroke-[3]" />
-                                <span>All test cases passed! (Practice Mode)</span>
+                            isTaskCompleted(activeTask.id, activeTask.status))) && (
+                          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[#D1D8E3] dark:border-slate-800/80 bg-[#F8FAFC] dark:bg-[#0d0f17]/90 px-3 py-1.5">
+                            <div className="flex flex-wrap items-center gap-2 min-w-0">
+                              {activeProblemOverride?.isArchived ? (
+                                <span className="inline-flex items-center gap-1 rounded-md border border-amber-400/50 bg-amber-50 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-800 dark:border-amber-400/40 dark:bg-amber-500/15 dark:text-amber-300 truncate max-w-[230px]">
+                                  <Archive className="size-2.5 shrink-0" />
+                                  <span className="truncate">
+                                    Archived: {activeProblemOverride.title}
+                                  </span>
+                                </span>
+                              ) : (isPracticeModeCoding ||
+                                  isTaskCompleted(activeTask.id, activeTask.status)) && (
+                                <span className="inline-flex items-center gap-1 rounded-md border border-amber-400/50 bg-amber-50 px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:border-amber-400/40 dark:bg-amber-500/15 dark:text-amber-300">
+                                  <Sparkles className="size-2.5" />
+                                  <span>Practice Mode</span>
+                                </span>
+                              )}
+                              {executionStatus === "success" &&
+                                Boolean(
+                                  executionResult &&
+                                    executionResult.totalCount > 0 &&
+                                    executionResult.passedCount >= executionResult.totalCount
+                                ) &&
+                                (activeProblemOverride?.isArchived ||
+                                  isPracticeModeCoding ||
+                                  isTaskCompleted(activeTask.id, activeTask.status)) && (
+                                  <span className="inline-flex items-center gap-1 rounded-md border border-emerald-400/50 bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300">
+                                    <Check className="size-2.5 stroke-[3]" />
+                                    <span>All test cases passed!</span>
+                                  </span>
+                                )}
+                            </div>
+                            {activeProblemOverride?.isArchived && (
+                              <button
+                                type="button"
+                                onClick={handleBackToCurrentProblem}
+                                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-[#C7D2FE] bg-[#EEF2FF] px-2 py-0.5 font-mono text-[10px] font-bold text-[#4F46E5] hover:bg-[#E0E7FF] dark:border-indigo-500/40 dark:bg-indigo-500/20 dark:text-indigo-200 transition-colors"
+                              >
+                                <ArrowLeft className="size-2.5" />
+                                <span>Current Problem</span>
+                              </button>
+                            )}
+                            {practiceError && (
+                              <span className="truncate text-[11px] font-medium text-rose-600 dark:text-rose-300">
+                                {practiceError}
                               </span>
                             )}
-                        </div>
-                        {practiceError && (
-                          <span className="truncate text-[11px] font-medium text-rose-600 dark:text-rose-300">
-                            {practiceError}
-                          </span>
+                          </div>
                         )}
-                      </div>
+                        <ProblemDescriptionPanel
+                          problem={resolvedProblem}
+                          taskTitle={effectiveTaskDetail?.title || activeTask.title}
+                          className="h-full min-h-0 flex-1 w-full bg-transparent border-none rounded-none"
+                        />
+                      </>
                     )}
-                    <ProblemDescriptionPanel
-                      problem={resolvedProblem}
-                      taskTitle={activeTask.title}
-                      className="h-full min-h-0 flex-1 w-full bg-transparent border-none rounded-none"
-                    />
                   </div>
 
                   <div
@@ -3505,10 +3621,10 @@ function WorkspaceViewInner({
                       <div className="h-10 shrink-0 flex items-center justify-between gap-2 border-b border-[#D1D8E3] dark:border-slate-800/80 bg-[#F8FAFC] dark:bg-[#0d0f17]/90 px-3 select-none">
                         <div className="inline-flex min-w-0 items-center gap-1.5 rounded-lg border border-[#D1D8E3] dark:border-slate-800 bg-[#E4E9F2] dark:bg-[#0d0f17] px-2.5 py-1 text-xs font-medium">
                           <span className="font-mono text-[11px] font-bold text-[#4F46E5] dark:text-indigo-400">
-                            {taskDetail?.language || "C++"}
+                            {effectiveTaskDetail?.language || "C++"}
                           </span>
                           <span className="truncate font-mono text-[11px] text-[#4B5563] dark:text-slate-400">
-                            {taskDetail?.fileName || "solution.cpp"}
+                            {effectiveTaskDetail?.fileName || "solution.cpp"}
                           </span>
                         </div>
 
@@ -3636,7 +3752,7 @@ function WorkspaceViewInner({
                         <span>
                           Ln {cursorPos.line}, Col {cursorPos.col}
                         </span>
-                        <span>{taskDetail?.language || "C++"}</span>
+                        <span>{effectiveTaskDetail?.language || "C++"}</span>
                         <span>UTF-8</span>
                         <span className="inline-flex items-center gap-1.5 text-[#059669] dark:text-emerald-400">
                           <span className="size-1.5 rounded-full bg-[#059669] dark:bg-emerald-400" />
@@ -3909,7 +4025,7 @@ function WorkspaceViewInner({
                       ) : vizRightTab === "problem" ? (
                         <ProblemDescriptionPanel
                           problem={resolvedProblem}
-                          taskTitle={activeTask.title}
+                          taskTitle={effectiveTaskDetail?.title || activeTask.title}
                           className="h-full w-full bg-transparent border-none rounded-none"
                         />
                       ) : (
@@ -3919,7 +4035,7 @@ function WorkspaceViewInner({
                           nodeComplexity={node.complexity || "O(N)"}
                           taskId={activeTask.id}
                           activeMode={activeMode}
-                          taskDetail={taskDetail}
+                          taskDetail={effectiveTaskDetail}
                           selectedOption={currentQSelectedOption}
                           selectedQuizOptionObj={selectedQuizOptionObj}
                           codeRunOutcome={codeRunOutcome}
@@ -4013,7 +4129,7 @@ function WorkspaceViewInner({
                 nodeComplexity={node.complexity || "O(N)"}
                 taskId={activeTask.id}
                 activeMode={activeMode}
-                taskDetail={taskDetail}
+                taskDetail={effectiveTaskDetail}
                 selectedOption={currentQSelectedOption}
                 selectedQuizOptionObj={selectedQuizOptionObj}
                 codeRunOutcome={codeRunOutcome}
@@ -4087,6 +4203,22 @@ function WorkspaceViewInner({
           }}
         />
       )}
+
+      <SubmissionReviewModal
+        submission={reviewingSubmission}
+        monacoTheme={monacoTheme}
+        onClose={() => setReviewingSubmission(null)}
+        onLoadCodeIntoEditor={(sub) => {
+          if (sub.problemId) {
+            void handleRedoProblem(sub.problemId, "code", sub.code)
+          }
+        }}
+        onRedoProblemFresh={(sub) => {
+          if (sub.problemId) {
+            void handleRedoProblem(sub.problemId, "fresh")
+          }
+        }}
+      />
     </div>
   )
 }

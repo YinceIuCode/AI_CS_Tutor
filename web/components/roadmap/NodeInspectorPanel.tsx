@@ -10,6 +10,7 @@ import {
   CloudUpload,
   FileText,
   GitBranch,
+  History,
   Loader2,
   Lock,
   RefreshCw,
@@ -469,8 +470,12 @@ export function NodeInspectorPanel({
                 {tasks.map((task: any, idx: number) => {
                   const taskLocked = task.status === "locked"
                   const taskDone = task.status === "completed"
+                  const isCodingTask = String(task.type || "").toLowerCase() === "coding"
                   const isTaskOpening = openingTaskId === task.id
                   const taskHref = buildWorkspaceUrl(node.id, task)
+                  const submissionsHref = buildWorkspaceUrl(node.id, task, {
+                    tab: "submissions",
+                  })
                   const rowClass = `group flex w-full text-left items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 transition-colors ${
                     taskLocked
                       ? "border-[#C5DCEF]/70 bg-[#F1F5F9]/70 opacity-65 dark:border-[#292e42] dark:bg-[#16161e]/40 cursor-not-allowed"
@@ -529,19 +534,38 @@ export function NodeInspectorPanel({
                       {inner}
                     </div>
                   ) : (
-                    <button
-                      key={task.id}
-                      type="button"
-                      disabled={Boolean(openingTaskId || isEntering)}
-                      onClick={() => {
-                        markRoadmapTourCompleteForWorkspace(currentUser?.id)
-                        setOpeningTaskId(task.id)
-                        router.push(taskHref)
-                      }}
-                      className={rowClass}
-                    >
-                      {inner}
-                    </button>
+                    <div key={task.id} className="space-y-1">
+                      <button
+                        type="button"
+                        disabled={Boolean(openingTaskId || isEntering)}
+                        onClick={() => {
+                          markRoadmapTourCompleteForWorkspace(currentUser?.id)
+                          setOpeningTaskId(task.id)
+                          router.push(taskHref)
+                        }}
+                        className={rowClass}
+                      >
+                        {inner}
+                      </button>
+                      {isCodingTask && (
+                        <button
+                          type="button"
+                          disabled={Boolean(openingTaskId || isEntering)}
+                          onClick={() => {
+                            markRoadmapTourCompleteForWorkspace(currentUser?.id)
+                            setOpeningTaskId(task.id)
+                            router.push(submissionsHref)
+                          }}
+                          className="flex w-full cursor-pointer items-center justify-between rounded-lg border border-dashed border-[#C5DCEF] dark:border-[#292e42] bg-[#F8FBFE] dark:bg-[#16161e]/50 px-3 py-1.5 text-[11px] font-medium text-[#1D6FA5] dark:text-[#7aa2f7] hover:border-[#1D6FA5] dark:hover:border-[#7aa2f7]/60 transition-colors"
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            <History className="size-3" />
+                            <span>View Submissions &amp; Problem History</span>
+                          </span>
+                          <ArrowRight className="size-3" />
+                        </button>
+                      )}
+                    </div>
                   )
                 })}
               </div>
