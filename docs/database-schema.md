@@ -32,6 +32,9 @@ tasks 1──* code_submissions
 | `account_type` | `varchar` | `registered` \| `guest` (mặc định `registered`) |
 | `policy_accepted_at` | `timestamptz` | Thời điểm đồng ý điều khoản & chính sách chia sẻ tri thức |
 | `policy_version` | `text` | Phiên bản điều khoản đã đồng ý |
+| `hint_tokens` | `integer` | `NOT NULL DEFAULT 0`, số token gợi ý OffByOne AI còn lại (tặng `5` token khởi đầu cho tài khoản đăng ký / nâng cấp từ guest) |
+| `roadmap_onboarding_completed` | `boolean` | `NOT NULL DEFAULT false`, đánh dấu đã hoàn thành hướng dẫn tương tác trang Roadmap |
+| `workspace_onboarding_completed` | `boolean` | `NOT NULL DEFAULT false`, đánh dấu đã hoàn thành hướng dẫn tương tác trang Workspace |
 | `created_at`, `updated_at` | `timestamptz` | Trigger `trg_users_set_updated_at` (`public.set_updated_at()`) |
 
 ### 2.2. `public.course_groups`
@@ -159,7 +162,7 @@ Hai hàm RPC được định nghĩa sẵn trong [`supabase/schema.sql`](../supa
 
 Mở **Supabase SQL Editor**, dán toàn bộ [`supabase/schema.sql`](../supabase/schema.sql) và chạy một lần duy nhất (hoặc dùng `psql "$DATABASE_URL" -f supabase/schema.sql`).
 
-> **Lưu ý:** Toàn bộ các file DDL/migration lịch sử rời rạc cũ đã được gộp vào [`supabase/schema.sql`](../supabase/schema.sql) để tránh sai lệch giữa bản 6 bảng và bản 9 bảng hiện tại.
+> **Lưu ý:** Toàn bộ các file DDL/migration lịch sử rời rạc (bao gồm các bản bổ sung `hint_tokens` và cờ onboarding trên `public.users`) đã được gộp vào [`supabase/schema.sql`](../supabase/schema.sql) để làm nguồn cấu trúc duy nhất cho cả 9 bảng.
 
 ---
 

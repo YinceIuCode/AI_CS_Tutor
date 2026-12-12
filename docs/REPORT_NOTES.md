@@ -38,7 +38,7 @@
 | **Health / Metadata** | `api/modules/api/__main__.py` | 2 | `GET /`, `GET /health` |
 
 ### Các bảng chính trong Supabase ([`supabase/schema.sql`](../supabase/schema.sql) — 9 bảng)
-1. `public.users` (`email`, `full_name`, `password_hash`, `role`, `account_type`, `policy_accepted_at`, `policy_version`)
+1. `public.users` (`email`, `full_name`, `password_hash`, `role`, `account_type`, `policy_accepted_at`, `policy_version`, `hint_tokens`, `roadmap_onboarding_completed`, `workspace_onboarding_completed`)
 2. `public.course_groups` (`user_id`, `name`, `source_syllabus_hash`, `outline_embedding vector(1024)`, `is_reusable` — tối đa 5 Course Group / user)
 3. `public.knowledge_documents` (`group_id`, `user_id`, `name`, `role`: `syllabus`/`lecture`, `pinned_node_ids text[]`, `file_hash`, `page_count`, `status`, `chunks_count`)
 4. `public.document_chunks` (`file_hash`, `content_hash`, `page_number`, `chunk_index`, `content`, `content_length`, `embedding vector(1024)` + RPC `match_group_chunks` & `match_reusable_syllabus_group`)
