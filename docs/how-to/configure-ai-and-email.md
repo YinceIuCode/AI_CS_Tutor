@@ -2,9 +2,9 @@
 
 > **Diátaxis Quadrant:** `How-to Guide` *(Task-oriented · Các công thức cấu hình tích hợp bên ngoài)*
 
-Tài liệu này hướng dẫn cách thực hiện 4 tác vụ cấu hình phổ biến trong `api/.env` và `web/` mà không cần sửa logic mã nguồn.
+Tài liệu này hướng dẫn cách thực hiện 4 tác vụ cấu hình phổ biến trong `backend/.env` và `frontend/` mà không cần sửa logic mã nguồn.
 
-> **Quy tắc an toàn:** Chỉ thêm hoặc cập nhật đúng các khóa cần đổi trong `api/.env` / `web/.env.local`; không xóa các khóa hiện có khác.
+> **Quy tắc an toàn:** Chỉ thêm hoặc cập nhật đúng các khóa cần đổi trong `backend/.env` / `frontend/.env.local`; không xóa các khóa hiện có khác.
 
 ---
 
@@ -17,7 +17,7 @@ Khi muốn chạy hoàn toàn offline hoặc tiết kiệm quota API đám mây 
    ollama pull qwen2.5-coder:7b
    ollama pull bge-m3
    ```
-2. Cập nhật nhóm biến LLM & Embedding trong `api/.env`:
+2. Cập nhật nhóm biến LLM & Embedding trong `backend/.env`:
    ```env
    USE_EXTERNAL_LLM=false
 
@@ -39,7 +39,7 @@ Khi muốn chạy hoàn toàn offline hoặc tiết kiệm quota API đám mây 
 
 Khi muốn dùng một model lớn (OpenRouter, DeepSeek, Groq, hoặc máy chủ 27B/70B) cho các tác vụ suy luận sâu (**Tier-1 DAG**, **Quiz**, **C++17 Coding**, **OffByOne AI**) trong khi giữ model nhẹ cho kiểm duyệt nhanh (Gatekeeper L3) và embedding `1024` chiều:
 
-1. Mở `api/.env` và bật `USE_EXTERNAL_LLM=true`:
+1. Mở `backend/.env` và bật `USE_EXTERNAL_LLM=true`:
    ```env
    USE_EXTERNAL_LLM=true
    EXTERNAL_LLM_BASE_URL=https://openrouter.ai/api/v1
@@ -64,7 +64,7 @@ OffByOne gửi email xác thực đăng ký, khôi phục mật khẩu (OTP 6 s�
 2. Mở [OAuth 2.0 Playground](https://developers.google.com/oauthplayground):
    - Bấm biểu tượng bánh răng góc phải → tích *Use your own OAuth credentials* → nhập `Client ID` và `Client Secret`.
    - Chọn scope `https://www.googleapis.com/auth/gmail.send` → bấm **Authorize APIs** bằng tài khoản Gmail gửi thư → bấm **Exchange authorization code for tokens** để lấy `Refresh token`.
-3. Điền đủ 6 biến vào `api/.env`:
+3. Điền đủ 6 biến vào `backend/.env`:
    ```env
    ENABLE_EMAIL_OTP=true
    GMAIL_CLIENT_ID=<client_id>.apps.googleusercontent.com
@@ -82,7 +82,7 @@ OffByOne gửi email xác thực đăng ký, khôi phục mật khẩu (OTP 6 s�
 
 Để tạo mới hoặc cập nhật email/mật khẩu tài khoản quản trị (`/admin`) mà không cần sửa tay trong bảng `public.users`:
 
-1. Khai báo trong `api/.env`:
+1. Khai báo trong `backend/.env`:
    ```env
    ADMIN_EMAIL=admin@yourdomain.com
    ADMIN_PASSWORD=<mat_khau_manh>
@@ -94,7 +94,7 @@ OffByOne gửi email xác thực đăng ký, khôi phục mật khẩu (OTP 6 s�
 
 ## 5. Đổi đường dẫn Google Form của nút "Send Feedback"
 
-Mục **Send Feedback** trong menu người dùng đọc URL từ [`web/components/user-profile-menu.tsx`](../../web/components/user-profile-menu.tsx):
+Mục **Send Feedback** trong menu người dùng đọc URL từ [`frontend/components/user-profile-menu.tsx`](../../frontend/components/user-profile-menu.tsx):
 
-- **Cách 1 (sửa mặc định dùng chung cho cả local và Docker):** Cập nhật hằng số chuỗi dự phòng trong `FEEDBACK_FORM_URL` tại `web/components/user-profile-menu.tsx` rồi build/chạy lại `web`.
-- **Cách 2 (qua biến môi trường local):** Đặt `NEXT_PUBLIC_FEEDBACK_URL=https://docs.google.com/forms/...` trong `web/.env.local` và khởi động lại `npm run web`.
+- **Cách 1 (sửa mặc định dùng chung cho cả local và Docker):** Cập nhật hằng số chuỗi dự phòng trong `FEEDBACK_FORM_URL` tại `frontend/components/user-profile-menu.tsx` rồi build/chạy lại `frontend`.
+- **Cách 2 (qua biến môi trường local):** Đặt `NEXT_PUBLIC_FEEDBACK_URL=https://docs.google.com/forms/...` trong `frontend/.env.local` và khởi động lại `npm run frontend`.

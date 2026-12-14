@@ -43,9 +43,9 @@ Mô tả khách quan, đầy đủ và đồng bộ trực tiếp với mã ngu�
 
 | Tài liệu | Nội dung đặc tả |
 | :--- | :--- |
-| **[HTTP & SSE API Contract](reference/api-contract.md)** | Quy ước JSON envelope, cookie xác thực, mã trạng thái và danh mục **93 operations trên 84 paths** của FastAPI (`api/`). |
+| **[HTTP & SSE API Contract](reference/api-contract.md)** | Quy ước JSON envelope, cookie xác thực, mã trạng thái và danh mục **93 operations trên 84 paths** của FastAPI (`backend/`). |
 | **[Database Schema, pgvector RPCs & RLS](reference/database-schema.md)** | Lược đồ **9 bảng PostgreSQL** (`public.*`), quan hệ khóa ngoại, 2 hàm RPC `vector(1024)` và ma trận phân quyền RLS. |
-| **[Configuration Variables & Package Layout](reference/configuration.md)** | Từ điển toàn bộ biến môi trường có kiểu trong `Settings` (`api/`), biến `NEXT_PUBLIC_*` (`web/`), và cây module dự án. |
+| **[Configuration Variables & Package Layout](reference/configuration.md)** | Từ điển toàn bộ biến môi trường có kiểu trong `Settings` (`backend/`), biến `NEXT_PUBLIC_*` (`frontend/`), và cây module dự án. |
 
 ---
 

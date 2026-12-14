@@ -37,7 +37,7 @@ Sự phân tách này mang lại tốc độ phản hồi tức thì khi chấm 
 
 Với người mới học lập trình và cấu trúc dữ liệu, một lời giải $O(N^2)$ vẫn có thể vượt qua các sample tests nhỏ trong vài mili-giây khiến người học lầm tưởng thuật toán đã tối ưu, hoặc ngược lại bị `Time Limit Exceeded` ở hidden test mà không rõ nút thắt nằm ở đâu.
 
-Bộ ước lượng độ phức tạp tĩnh (`api/modules/exercise/complexity.py`) phân tích trực tiếp cấu trúc mã nguồn C++ sau khi chuẩn hóa (loại bỏ chuỗi ký tự và chú thích để không nhận diện nhầm từ khóa bên trong comment):
+Bộ ước lượng độ phức tạp tĩnh (`backend/modules/exercise/complexity.py`) phân tích trực tiếp cấu trúc mã nguồn C++ sau khi chuẩn hóa (loại bỏ chuỗi ký tự và chú thích để không nhận diện nhầm từ khóa bên trong comment):
 - Đo độ sâu lồng nhau thực tế của các vòng lặp (`for`, `while`, `do`), nhận diện bước nhảy nhân/chia logarit (`i *= 2`, `mid = (l + r) / 2` → $O(\log N)$ hay $O(N \log N)$).
 - Phát hiện các lời gọi hàm đệ quy đơn nhánh hay phân nhánh đa lời gọi (như đệ quy cây/quy hoạch động chưa nhớ), cùng chi phí tiềm ẩn của các thao tác thư viện chuẩn STL (`std::sort`, cấu trúc cây cân bằng `std::map`/`std::set`, bảng băm `std::unordered_map`).
 - Đánh giá độ phức tạp không gian dựa trên cấp phát mảng/vector 1 chiều, ma trận 2 chiều và chiều sâu ngăn xếp đệ quy.

@@ -15,7 +15,7 @@
 <br />
 <div align="center">
   <a href="https://github.com/YinceIuCode/AI_CS_Tutor">
-    <img src="web/public/icon-192.png" alt="OffByOne Logo" width="80" height="80">
+    <img src="frontend/public/icon-192.png" alt="OffByOne Logo" width="80" height="80">
   </a>
 
   <h3 align="center">OffByOne (AI_CS_Tutor)</h3>
@@ -130,7 +130,7 @@ Follow these steps to get a complete local development copy running.
 
 ### Prerequisites
 
-* **Python 3.12+** (backend virtual environment lives in `api/.venv`)
+* **Python 3.12+** (backend virtual environment lives in `backend/.venv`)
 * **Node.js 20+** and **npm**
 * **Git**
 * **A free [Supabase](https://supabase.com) project** (PostgreSQL + `pgvector`)
@@ -155,11 +155,11 @@ Follow these steps to get a complete local development copy running.
    * Apply any incremental migrations in [`supabase/migrations/`](supabase/migrations/) (such as `003_add_user_hint_tokens.sql` and `004_add_user_onboarding_columns.sql`).
    * Copy your **Project URL**, **anon/publishable key**, and **service_role secret key** from **Project Settings → API**.
 
-3. **Set up the FastAPI Backend (`api/`)**
+3. **Set up the FastAPI Backend (`backend/`)**
 
    *Linux / macOS:*
    ```bash
-   cd api
+   cd backend
    python3 -m venv .venv
    source .venv/bin/activate
    python -m pip install --upgrade pip
@@ -170,7 +170,7 @@ Follow these steps to get a complete local development copy running.
 
    *Windows PowerShell:*
    ```powershell
-   cd api
+   cd backend
    python -m venv .venv
    .\.venv\Scripts\Activate.ps1
    python -m pip install --upgrade pip
@@ -179,7 +179,7 @@ Follow these steps to get a complete local development copy running.
    Copy-Item .env.example .env
    ```
 
-   Generate a random `>= 32`-character HMAC secret for `API_JWT_KEY` and fill in `api/.env`:
+   Generate a random `>= 32`-character HMAC secret for `API_JWT_KEY` and fill in `backend/.env`:
    ```bash
    python -c "import secrets; print(secrets.token_hex(32))"
    ```
@@ -187,27 +187,27 @@ Follow these steps to get a complete local development copy running.
    * Configure your LLM & Embedding credentials (`LLM_*` and `EMBEDDING_*`; optionally `USE_EXTERNAL_LLM=true` + `EXTERNAL_LLM_*` for hybrid routing).
    * On Windows local dev, set `API_JUDGE_BACKEND=process` (and `ENABLE_EMAIL_OTP=false` if testing locally without Gmail OAuth credentials).
 
-4. **Set up the Next.js Frontend (`web/`)**
+4. **Set up the Next.js Frontend (`frontend/`)**
 
    *Linux / macOS:*
    ```bash
-   cd ../web
+   cd ../frontend
    npm install
    cp .env.example .env.local
    ```
 
    *Windows PowerShell:*
    ```powershell
-   cd ..\web
+   cd ..\frontend
    npm install
    Copy-Item .env.example .env.local
    ```
 
-   Update `web/.env.local` with `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_KEY` (keep `NEXT_PUBLIC_API_URL=http://127.0.0.1:8000` and `NEXT_PUBLIC_USE_MOCK_DATA=false`).
+   Update `frontend/.env.local` with `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_KEY` (keep `NEXT_PUBLIC_API_URL=http://127.0.0.1:8000` and `NEXT_PUBLIC_USE_MOCK_DATA=false`).
 
 5. **(Optional) Build the C++17 GDB Visualizer image for local non-Compose runs**
    ```bash
-   docker build -t offbyone-cpp-tracer:latest api/sandbox/cpp_tracer
+   docker build -t offbyone-cpp-tracer:latest backend/sandbox/cpp_tracer
    ```
 
 ### Docker Deployment
@@ -233,8 +233,8 @@ Open two terminals at the repository root `AI_CS_Tutor/`:
 
 * **Terminal 1 — Backend API (`:8000`):**
   ```bash
-  npm run api
-  # Or directly inside api/ with .venv active:
+  npm run backend
+  # Or directly inside backend/ with .venv active:
   # uvicorn modules.api.__main__:app --reload --host 127.0.0.1 --port 8000
   ```
   * Health check: <http://127.0.0.1:8000/health>
@@ -242,15 +242,17 @@ Open two terminals at the repository root `AI_CS_Tutor/`:
 
 * **Terminal 2 — Web Client (`:3000`):**
   ```bash
-  npm run web
-  # Or directly inside web/:
+  npm run frontend
+  # Or directly inside frontend/:
   # npm run dev
   ```
   * App UI: <http://localhost:3000>
 
+> **Tip:** On Windows, you can also run `npm run dev` from the repository root to launch both services together in an interactive two-panel TUI (`scripts/dev.py`).
+
 ### Configuration Reference
 
-All backend environment settings are validated in [`api/modules/common/config.py`](api/modules/common/config.py). See [`api/.env.example`](api/.env.example) and [`web/.env.example`](web/.env.example) for full templates.
+All backend environment settings are validated in [`backend/modules/common/config.py`](backend/modules/common/config.py). See [`backend/.env.example`](backend/.env.example), [`frontend/.env.example`](frontend/.env.example), and [`.env.example`](.env.example) for full templates.
 
 | Variable | Required | Purpose |
 | :--- | :--- | :--- |
@@ -271,17 +273,17 @@ All backend environment settings are validated in [`api/modules/common/config.py
   <summary><strong>Common Troubleshooting Tips</strong></summary>
   <br />
   <ul>
-    <li><strong><code>API_JWT_KEY is not configured</code>:</strong> Run <code>python -c "import secrets; print(secrets.token_hex(32))"</code> and paste the output into <code>api/.env</code>.</li>
-    <li><strong><code>503 Database service is currently unavailable</code>:</strong> Confirm <code>SUPABASE_URL</code> and <code>SUPABASE_SERVICE_ROLE_KEY</code> in <code>api/.env</code> and verify <code>supabase/schema.sql</code> was executed.</li>
-    <li><strong>Judge returns <code>503</code> on Windows:</strong> Set <code>API_JUDGE_BACKEND=process</code> in <code>api/.env</code> (<code>bubblewrap</code> is Linux-only).</li>
+    <li><strong><code>API_JWT_KEY is not configured</code>:</strong> Run <code>python -c "import secrets; print(secrets.token_hex(32))"</code> and paste the output into <code>backend/.env</code>.</li>
+    <li><strong><code>503 Database service is currently unavailable</code>:</strong> Confirm <code>SUPABASE_URL</code> and <code>SUPABASE_SERVICE_ROLE_KEY</code> in <code>backend/.env</code> and verify <code>supabase/schema.sql</code> was executed.</li>
+    <li><strong>Judge returns <code>503</code> on Windows:</strong> Set <code>API_JUDGE_BACKEND=process</code> in <code>backend/.env</code> (<code>bubblewrap</code> is Linux-only).</li>
     <li><strong>PDF upload returns <code>422</code>:</strong> Either the file was blocked by the 3-Layer Academic Gatekeeper (non-study document / 0 readable chunks) or <code>tesseract-ocr</code> is missing for scanned slides.</li>
-    <li><strong>Stale Next.js chunks:</strong> Remove <code>web/.next</code> and restart <code>npm run web</code>.</li>
+    <li><strong>Stale Next.js chunks:</strong> Remove <code>frontend/.next</code> and restart <code>npm run frontend</code>.</li>
   </ul>
 </details>
 
 ### Testing & Linting
 
-* **Backend (`api/` with `.venv` active):**
+* **Backend (`backend/` with `.venv` active):**
   ```bash
   pytest                     # Full test suite (Linux/Docker with bwrap & g++)
   ruff check .               # Python linter
@@ -292,7 +294,7 @@ All backend environment settings are validated in [`api/modules/common/config.py
   .\.venv\Scripts\python.exe -m pytest -q --ignore=tests/manual --ignore=tests/module/evaluate_test.py --ignore=tests/api/evaluate_api_test.py --ignore=tests/visualizer_test.py
   ```
 
-* **Frontend (`web/`):**
+* **Frontend (`frontend/`):**
   ```bash
   npm run typecheck          # tsc --noEmit
   npm run lint               # ESLint
@@ -303,18 +305,19 @@ All backend environment settings are validated in [`api/modules/common/config.py
 
 ```text
 AI_CS_Tutor/
-├── api/                         # FastAPI backend (Python 3.12)
+├── backend/                     # FastAPI backend (Python 3.12)
 │   ├── modules/                 # HTTP routers (authenticate, lecture, exercise, visualizer, tutor, gamification, admin)
 │   ├── services/                # Core domain logic (ai, rag, document, database, exercise, gamification, visualizer)
 │   ├── sandbox/cpp_tracer/      # Ephemeral GDB + LD_PRELOAD memory tracer Docker image
 │   ├── tests/                   # Unit, API, and manual benchmark suites
 │   └── Dockerfile
+├── frontend/                    # Next.js 16 App Router client (TypeScript, Tailwind CSS 4, Monaco, XYFlow)
+├── scripts/                     # Cross-platform dev runners & dual-panel TUI (run.py, dev.py)
+├── supabase/                    # Consolidated PostgreSQL/pgvector schema.sql + SQL migrations
 ├── docs/                        # Diátaxis documentation (tutorials, how-to, reference, explanation)
 │   └── diagrams/                # Editorial HTML/SVG sources + 4K PNG exports
-├── supabase/                    # Consolidated PostgreSQL/pgvector schema.sql + SQL migrations
-├── scripts/                     # Cross-platform dev runners
-├── web/                         # Next.js 16 App Router client (TypeScript, Tailwind CSS 4, Monaco, XYFlow)
 ├── docker-compose.yml           # Production orchestration (cpp-tracer-builder + api + web)
+├── .env.example                 # Root Docker Compose environment template
 └── README.md
 ```
 

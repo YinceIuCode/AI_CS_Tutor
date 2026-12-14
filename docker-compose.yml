@@ -1,7 +1,7 @@
 services:
   cpp-tracer-builder:
     build:
-      context: ./api/sandbox/cpp_tracer
+      context: ./backend/sandbox/cpp_tracer
       dockerfile: Dockerfile
     image: offbyone-cpp-tracer:latest
     entrypoint: []
@@ -10,14 +10,14 @@ services:
 
   api:
     build:
-      context: ./api
+      context: ./backend
       dockerfile: Dockerfile
     image: offbyone-api
     depends_on:
       cpp-tracer-builder:
         condition: service_completed_successfully
     env_file:
-      - ./api/.env
+      - ./backend/.env
     environment:
       API_JUDGE_BACKEND: bubblewrap
     ports:
@@ -45,7 +45,7 @@ services:
 
   web:
     build:
-      context: ./web
+      context: ./frontend
       dockerfile: Dockerfile
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}

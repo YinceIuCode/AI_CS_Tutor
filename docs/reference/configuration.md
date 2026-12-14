@@ -1,11 +1,11 @@
 # Reference: Configuration Variables & Package Layout
 
 > **Diátaxis Quadrant:** `Reference` *(Information-oriented · Danh mục toàn bộ biến môi trường có kiểu và cấu trúc module)*  
-> **Nguồn định nghĩa:** [`api/modules/common/config.py`](../../api/modules/common/config.py), [`api/.env.example`](../../api/.env.example), [`web/.env.example`](../../web/.env.example).
+> **Nguồn định nghĩa:** [`backend/modules/common/config.py`](../../backend/modules/common/config.py), [`backend/.env.example`](../../backend/.env.example), [`frontend/.env.example`](../../frontend/.env.example), [`.env.example`](../../.env.example).
 
 ---
 
-## 1. Biến môi trường Backend (`api/.env` → `Settings`)
+## 1. Biến môi trường Backend (`backend/.env` → `Settings`)
 
 Các biến kiểu liệt kê (`API_JWT_ALGORITHM`, `API_COOKIE_SAMESITE`, `API_JUDGE_BACKEND`, `API_JUDGE_OUTPUT_COMPARISON`) được kiểm tra nghiêm ngặt khi khởi tạo `Settings` và sẽ dừng tiến trình ngay lập tức (**fail-fast**) nếu nhận giá trị ngoài tập hợp hợp lệ.
 
@@ -101,14 +101,14 @@ Các biến kiểu liệt kê (`API_JWT_ALGORITHM`, `API_COOKIE_SAMESITE`, `API_
 
 ---
 
-## 2. Biến môi trường Frontend (`web/.env.local`)
+## 2. Biến môi trường Frontend (`frontend/.env.local`)
 
 Lưu ý: Các biến mang tiền tố `NEXT_PUBLIC_*` được Next.js nhúng tĩnh vào gói bundle tại thời điểm chạy `next build`.
 
 | Biến | Mặc định | Ý nghĩa |
 | :--- | :--- | :--- |
 | `NEXT_PUBLIC_API_URL` | `http://127.0.0.1:8000` | Base URL của dịch vụ FastAPI |
-| `NEXT_PUBLIC_USE_MOCK_DATA` | `false` | `false` để gọi API thật; `true` chỉ dùng dữ liệu tĩnh trong `web/mocks/` |
+| `NEXT_PUBLIC_USE_MOCK_DATA` | `false` | `false` để gọi API thật; `true` chỉ dùng dữ liệu tĩnh trong `frontend/mocks/` |
 | `NEXT_PUBLIC_SUPABASE_URL` | `""` | URL dự án Supabase |
 | `NEXT_PUBLIC_SUPABASE_KEY` | `""` | Khóa `anon` / `publishable` của Supabase |
 | `NEXT_PUBLIC_FEEDBACK_URL` | Google Form mặc định | Ghi đè liên kết mở từ nút **Send Feedback** trên thanh Header |
@@ -119,7 +119,7 @@ Lưu ý: Các biến mang tiền tố `NEXT_PUBLIC_*` được Next.js nhúng t�
 
 ```text
 AI_CS_Tutor/
-├── api/
+├── backend/
 │   ├── main.py                          # Điểm vào Uvicorn xuất đối tượng FastAPI app
 │   ├── modules/
 │   │   ├── api/__main__.py              # Khởi tạo FastAPI, lifespan hooks, CORS, đăng ký routers
@@ -133,7 +133,7 @@ AI_CS_Tutor/
 │   │   ├── admin.py                     # API quản trị RBAC (/api/admin/*)
 │   │   └── tutor.py                     # OffByOne AI Socratic Tutor (SSE + Hint Tokens)
 │   ├── services/
-│   │   ├── ai/                          # llm_client (Strong/Fast/Ollama), language_policy
+│   │   ├── ai/                          # llm_client (Strong/Fast/Ollama), language_policy, client
 │   │   ├── database/                    # DatabaseService facade & các mixin truy cập bảng
 │   │   ├── document/                    # Trích xuất PDF PyMuPDF & Selective Tesseract OCR
 │   │   ├── email/                       # Gửi thư OTP & Welcome qua Gmail REST API OAuth 2.0
@@ -143,14 +143,16 @@ AI_CS_Tutor/
 │   │   └── visualizer/                  # Điều khiển container Docker GDB cpp_gdb_runner
 │   ├── sandbox/cpp_tracer/              # Dockerfile, gdb_tracer.py, alloc_hook.c (LD_PRELOAD)
 │   └── tests/                           # Unit tests, API tests & tests/manual/
-├── web/
+├── frontend/
 │   ├── app/                             # Next.js 16 App Router (/, /roadmap, /workspace, /profile, /admin)
 │   ├── components/                      # Giao diện DAG, Workspace, OnboardingTour, PageSkeletons, Gamification
 │   ├── services/                        # Lớp gọi HTTP/SSE thật tới Backend
 │   ├── mocks/                           # Dữ liệu mẫu tách biệt hoàn toàn khỏi services/
 │   └── middleware.ts                    # Bảo vệ tuyến /admin phía máy chủ Next.js
+├── scripts/                             # Trình khởi chạy đa nền tảng & giao diện TUI (run.py, dev.py)
 ├── supabase/
 │   ├── schema.sql                       # DDL hợp nhất 9 bảng + triggers + RPCs + RLS
 │   └── migrations/                      # Các bản vá cột tăng thêm (003, 004)
-└── docker-compose.yml                   # Điều phối cpp-tracer-builder, api, và web
+├── docker-compose.yml                   # Điều phối cpp-tracer-builder, api, và web
+└── .env.example                         # Mẫu biến môi trường Docker Compose cấp gốc
 ```

@@ -1,8 +1,8 @@
-# Reference: HTTP & SSE API Contract (`api/`)
+# Reference: HTTP & SSE API Contract (`backend/`)
 
 > **Diátaxis Quadrant:** `Reference` *(Information-oriented · Đặc tả giao thức & danh mục toàn bộ endpoints)*  
 > **Base URL (Local):** `http://127.0.0.1:8000` · **Swagger UI:** `/docs` · **OpenAPI JSON:** `/openapi.json`  
-> **Phạm vi:** Đặc tả chính xác **93 operations trên 84 paths** đăng ký tại [`api/modules/api/__main__.py`](../../api/modules/api/__main__.py).
+> **Phạm vi:** Đặc tả chính xác **93 operations trên 84 paths** đăng ký tại [`backend/modules/api/__main__.py`](../../backend/modules/api/__main__.py).
 
 ---
 
@@ -50,7 +50,7 @@
 
 ---
 
-## 2. Health & Service Metadata (`api/modules/api/__main__.py`)
+## 2. Health & Service Metadata (`backend/modules/api/__main__.py`)
 
 | Method | Path | Auth | Phản hồi chính |
 | :--- | :--- | :--- | :--- |
@@ -59,7 +59,7 @@
 
 ---
 
-## 3. Authentication, Email OTP & Onboarding (`api/modules/authenticate/`)
+## 3. Authentication, Email OTP & Onboarding (`backend/modules/authenticate/`)
 
 Các tuyến chuẩn đặt dưới `/authenticate/*`; toàn bộ alias tương thích `/api/auth/*` hoạt động song song.
 
@@ -79,7 +79,7 @@ Các tuyến chuẩn đặt dưới `/authenticate/*`; toàn bộ alias tương 
 
 ---
 
-## 4. Course Groups, RAG Documents & Roadmap Pipeline (`api/modules/lecture/groups.py`)
+## 4. Course Groups, RAG Documents & Roadmap Pipeline (`backend/modules/lecture/groups.py`)
 
 | Method | Path | Auth | Payload / Hành vi |
 | :--- | :--- | :--- | :--- |
@@ -102,11 +102,11 @@ Các tuyến chuẩn đặt dưới `/authenticate/*`; toàn bộ alias tương 
 | `POST` | `/api/groups/{group_id}/nodes/{node_id}/generate` | `get_current_user` | Sinh nội dung Tier 2 (`theory`, `quiz`, `coding`) cho 1 node (JSON) |
 | `POST` | `/api/groups/{group_id}/nodes/{node_id}/generate/stream` | `get_current_user` | Sinh nội dung Tier 2 cho 1 node qua **SSE stream** |
 
-*Tuyến OCR nội bộ cho quản trị:* `POST /lecture/documents` (`require_role("admin", "tutor")`, [`api/modules/lecture/ocr.py`](../../api/modules/lecture/ocr.py)).
+*Tuyến OCR nội bộ cho quản trị:* `POST /lecture/documents` (`require_role("admin", "tutor")`, [`backend/modules/lecture/ocr.py`](../../backend/modules/lecture/ocr.py)).
 
 ---
 
-## 5. Nodes, Tasks, Practice Mode & User Progress (`api/modules/lecture/roadmap.py`)
+## 5. Nodes, Tasks, Practice Mode & User Progress (`backend/modules/lecture/roadmap.py`)
 
 | Method | Path chuẩn | Alias tương thích | Auth | Hành vi |
 | :--- | :--- | :--- | :--- | :--- |
@@ -123,7 +123,7 @@ Các tuyến chuẩn đặt dưới `/authenticate/*`; toàn bộ alias tương 
 
 ---
 
-## 6. Socratic AI Tutor — `OffByOne AI` (`api/modules/tutor.py`)
+## 6. Socratic AI Tutor — `OffByOne AI` (`backend/modules/tutor.py`)
 
 | Method | Path | Auth | Hành vi |
 | :--- | :--- | :--- | :--- |
@@ -131,11 +131,11 @@ Các tuyến chuẩn đặt dưới `/authenticate/*`; toàn bộ alias tương 
 | `GET` | `/api/tutor/history` | `get_current_user` | Lấy lịch sử chat theo `node_id` (và `task_type?`) |
 | `DELETE` | `/api/tutor/history` | `get_current_user` | Xóa lịch sử chat theo `node_id` (và `task_type?`) |
 | `POST` | `/api/progress/draft` | Public | *(Legacy no-op)* Giữ tương thích ngược cho lưu nháp |
-| `POST` | `/lecture/tasks/{task_id}/guidance` | Public | *(Legacy)* Tuyến gợi ý JSON cũ trong `api/modules/lecture/tutor.py` |
+| `POST` | `/lecture/tasks/{task_id}/guidance` | Public | *(Legacy)* Tuyến gợi ý JSON cũ trong `backend/modules/lecture/tutor.py` |
 
 ---
 
-## 7. Code Judge, GDB Visualizer & Gamification (`api/modules/exercise/`, `visualizer/`, `gamification/`)
+## 7. Code Judge, GDB Visualizer & Gamification (`backend/modules/exercise/`, `visualizer/`, `gamification/`)
 
 | Method | Path | Auth | Hành vi |
 | :--- | :--- | :--- | :--- |
@@ -146,11 +146,11 @@ Các tuyến chuẩn đặt dưới `/authenticate/*`; toàn bộ alias tương 
 | `GET` | `/exercise/tasks/{task_id}/problems/{problem_id}` | `get_current_user` | Tải lại một phiên bản đề bài hiện hành hoặc đã lưu trong `problemHistory` |
 | `POST` | `/api/visualizer/trace` | Public | `{ code, stdin? }` → chạy container `offbyone-cpp-tracer:latest` (GDB MI + `alloc_hook`), trả danh sách frame Stack/Heap từng dòng |
 | `GET` | `/api/achievements` | `get_current_user` | Tổng hợp XP, Level, Rank Tier, `hint_tokens` và trạng thái 12 huy hiệu thành tựu |
-| `POST` | `/api/code/run`, `POST /api/evaluate`, `POST /api/code/submit` | Public / Optional JWT | *(Legacy)* Các tuyến chấm mô phỏng cũ tại `api/modules/judge/evaluate.py` |
+| `POST` | `/api/code/run`, `POST /api/evaluate`, `POST /api/code/submit` | Public / Optional JWT | *(Legacy)* Các tuyến chấm mô phỏng cũ tại `backend/modules/judge/evaluate.py` |
 
 ---
 
-## 8. Admin RBAC Console (`api/modules/admin.py`)
+## 8. Admin RBAC Console (`backend/modules/admin.py`)
 
 Yêu cầu `Depends(require_role("admin", "tutor"))`; riêng thao tác ghi/xóa trên bảng `users` chỉ cho phép `admin`.
 

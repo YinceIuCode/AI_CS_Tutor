@@ -45,13 +45,13 @@ cd AI_CS_Tutor
 
 ---
 
-## Bước 3 — Cài đặt và cấu hình Backend (`api/`)
+## Bước 3 — Cài đặt và cấu hình Backend (`backend/`)
 
 ### 3.1. Tạo môi trường ảo Python và cài thư viện
 
 *Trên Windows PowerShell:*
 ```powershell
-cd api
+cd backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
@@ -61,7 +61,7 @@ Copy-Item .env.example .env
 
 *Trên Linux / macOS:*
 ```bash
-cd api
+cd backend
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
@@ -79,9 +79,9 @@ python -c "import secrets; print(secrets.token_hex(32))"
 
 Copy chuỗi vừa in ra màn hình.
 
-### 3.3. Điền cấu hình tối thiểu vào `api/.env`
+### 3.3. Điền cấu hình tối thiểu vào `backend/.env`
 
-Mở file `api/.env` bằng trình soạn thảo và cập nhật đúng các khóa sau:
+Mở file `backend/.env` bằng trình soạn thảo và cập nhật đúng các khóa sau:
 
 ```env
 SUPABASE_URL=https://<project-ref-cua-ban>.supabase.co
@@ -104,25 +104,25 @@ ENABLE_EMAIL_OTP=false
 
 ---
 
-## Bước 4 — Cài đặt và cấu hình Frontend (`web/`)
+## Bước 4 — Cài đặt và cấu hình Frontend (`frontend/`)
 
-Mở sang thư mục `web/` từ thư mục gốc dự án:
+Mở sang thư mục `frontend/` từ thư mục gốc dự án:
 
 *Trên Windows PowerShell:*
 ```powershell
-cd ..\web
+cd ..\frontend
 npm install
 Copy-Item .env.example .env.local
 ```
 
 *Trên Linux / macOS:*
 ```bash
-cd ../web
+cd ../frontend
 npm install
 cp .env.example .env.local
 ```
 
-Mở file `web/.env.local` và điền **Project URL** cùng **anon key** của Supabase (lưu ý **không** dùng `service_role` ở Frontend):
+Mở file `frontend/.env.local` và điền **Project URL** cùng **anon key** của Supabase (lưu ý **không** dùng `service_role` ở Frontend):
 
 ```env
 NEXT_PUBLIC_API_URL=http://127.0.0.1:8000
@@ -139,14 +139,14 @@ Mở **2 cửa sổ terminal** đặt tại thư mục gốc `AI_CS_Tutor/`:
 
 **Terminal 1 — Chạy Backend API (cổng `8000`):**
 ```bash
-npm run api
+npm run backend
 ```
 
 > **Điểm kiểm tra:** Mở <http://127.0.0.1:8000/health> trên trình duyệt. Bạn sẽ nhận được phản hồi JSON báo `"status": "healthy"` và `"databaseConfigured": true`.
 
 **Terminal 2 — Chạy Web Client (cổng `3000`):**
 ```bash
-npm run web
+npm run frontend
 ```
 
 > **Điểm kiểm tra:** Mở <http://localhost:3000> trên trình duyệt để thấy trang chủ **OffByOne**.

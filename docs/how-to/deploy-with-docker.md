@@ -10,7 +10,7 @@ Tài liệu này hướng dẫn cách đóng gói và khởi chạy toàn bộ n
 
 - Máy chủ đã cài **Docker Engine `24+`** và plugin **Docker Compose v2** (`docker compose version`).
 - Đã khởi tạo schema Supabase từ [`supabase/schema.sql`](../../supabase/schema.sql) và các file trong [`supabase/migrations/`](../../supabase/migrations/).
-- Đã cấu hình sẵn file `api/.env` (từ [`api/.env.example`](../../api/.env.example)).
+- Đã cấu hình sẵn file `backend/.env` (từ [`backend/.env.example`](../../backend/.env.example)).
 
 ---
 
@@ -25,11 +25,11 @@ Trong [`docker-compose.yml`](../../docker-compose.yml), hệ thống được đ
 
 1. Tại thư mục gốc dự án, tạo file biến môi trường cho Compose (nếu triển khai trên VPS với tên miền riêng):
    ```bash
-   cp .env.prod.example .env
+   cp .env.example .env
    ```
    Cập nhật `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_KEY`, và `DOCKER_GID` (lấy GID của group `docker` trên máy chủ Linux bằng `stat -c '%g' /var/run/docker.sock`).
 
-2. Trong `api/.env`, cấu hình các thông số bảo mật cho HTTPS production:
+2. Trong `backend/.env`, cấu hình các thông số bảo mật cho HTTPS production:
    ```env
    ALLOWED_ORIGINS=https://your-domain.example.com
    API_COOKIE_SECURE=true
@@ -60,7 +60,7 @@ Nếu bạn chạy `api` và `web` trực tiếp trên máy host (`npm run api` 
 1. Đảm bảo Docker Desktop / Docker daemon đang hoạt động.
 2. Tại thư mục gốc dự án, chạy:
    ```bash
-   docker build -t offbyone-cpp-tracer:latest api/sandbox/cpp_tracer
+   docker build -t offbyone-cpp-tracer:latest backend/sandbox/cpp_tracer
    ```
 3. Kiểm tra image đã sẵn sàng:
    ```bash
@@ -73,7 +73,7 @@ Khi người dùng gửi yêu cầu tới `POST /api/visualizer/trace`, Backend 
 
 ## 3. Cập nhật riêng từng service sau khi sửa code
 
-- **Chỉ rebuild Frontend (`web`)** (cần chạy lại build khi thay đổi code `web/` hoặc các biến `NEXT_PUBLIC_*`):
+- **Chỉ rebuild Frontend (`web`)** (cần chạy lại build khi thay đổi code `frontend/` hoặc các biến `NEXT_PUBLIC_*`):
   ```bash
   docker compose up -d --build web
   ```
