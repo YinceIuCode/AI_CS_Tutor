@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OffByOne AI · System Architecture</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    /* ── OffByOne Brand Skin (extracted from web/app/globals.css, WCAG AA ≥ 4.87:1) ── */
+    :root {
+      --color-paper:       #eef1f6;
+      --color-paper-2:     #e4e9f2;
+      --color-ink:         #111827;
+      --color-muted:       #4b5563;
+      --color-soft:        #525e70;
+      --color-rule:        rgba(17,24,39,0.12);
+      --color-rule-solid:  #cbd5e1;
+      --color-accent:      #4338ca;
+      --color-accent-tint: rgba(67,56,202,0.08);
+      --color-link:        #0369a1;
+      --font-sans:   'Geist', system-ui, sans-serif;
+      --font-serif:  'Instrument Serif', 'Noto Serif', 'Times New Roman', serif;
+      --font-mono:   'Geist Mono', ui-monospace, Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      min-height: 100vh;
+      padding: 3rem 2rem;
+      color: var(--color-ink);
+    }
+
+    .container { max-width: 1280px; margin: 0 auto; }
+
+    .header { margin-bottom: 2rem; }
+
+    .header-eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.75rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.85rem, 3vw + 1rem, 2.6rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.1;
+      color: var(--color-ink);
+      margin-bottom: 0.6rem;
+    }
+
+    .subtitle {
+      font-family: var(--font-sans);
+      font-size: 1rem;
+      line-height: 1.55;
+      color: var(--color-muted);
+      max-width: 68ch;
+    }
+
+    .diagram-container {
+      background: var(--color-paper-2);
+      border-radius: 8px;
+      border: 1px solid var(--color-rule);
+      padding: 1.5rem;
+      overflow-x: auto;
+    }
+
+    svg { width: 100%; min-width: 1280px; display: block; }
+
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+
+    .cards {
+      display: grid;
+      grid-template-columns: 1.15fr 1fr 0.85fr;
+      gap: 1rem;
+      margin-top: 1.5rem;
+    }
+
+    @media (max-width: 860px) {
+      .cards { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: #ffffff;
+      border-radius: 6px;
+      border: 1px solid var(--color-rule);
+      padding: 1.25rem;
+    }
+
+    .card .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.56rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      margin-bottom: 0.875rem;
+      padding-bottom: 0.875rem;
+      border-bottom: 1px solid rgba(17,24,39,0.08);
+    }
+
+    .card-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .card-dot.coral { background: var(--color-accent); }
+    .card-dot.ink   { background: var(--color-ink); }
+    .card-dot.link  { background: var(--color-link); }
+
+    .card h3 {
+      font-family: var(--font-sans);
+      font-size: 0.875rem;
+      font-weight: 600;
+      color: var(--color-ink);
+      letter-spacing: -0.005em;
+    }
+
+    .card ul {
+      list-style: none;
+      color: var(--color-muted);
+      font-size: 0.8125rem;
+      line-height: 1.55;
+    }
+
+    .card li {
+      margin-bottom: 0.35rem;
+      padding-left: 0.875rem;
+      position: relative;
+    }
+
+    .card li::before {
+      content: '—';
+      position: absolute;
+      left: 0;
+      color: rgba(17,24,39,0.28);
+      font-size: 0.75rem;
+    }
+
+    .footer {
+      margin-top: 2rem;
+      padding-top: 1.5rem;
+      border-top: 1px solid rgba(17,24,39,0.10);
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      letter-spacing: 0.06em;
+      color: var(--color-soft);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+
+    <div class="header">
+      <p class="header-eyebrow">01 · System Architecture · OffByOne AI</p>
+      <h1>Four-tier RAG learning platform with isolated code sandboxes</h1>
+      <p class="subtitle">Next.js 16 communicates over HttpOnly JWT cookies and SSE with a FastAPI security gateway that coordinates group-isolated pgvector retrieval, hybrid LLM routing, and ephemeral C++17 execution containers.</p>
+    </div>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="offbyone-arch-title offbyone-arch-desc">
+        <title id="offbyone-arch-title">OffByOne AI System Architecture</title>
+        <desc id="offbyone-arch-desc">System architecture showing the Next.js 16 web client connecting to the FastAPI backend gateway, isolated C++17 judge and GDB Docker tracer, Supabase pgvector database, hybrid LLM providers, and Gmail OAuth 2.0 API.</desc>
+        <defs>
+          <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+            <circle cx="1" cy="1" r="0.9" fill="rgba(17,24,39,0.10)"/>
+          </pattern>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#4b5563"/>
+          </marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#4338ca"/>
+          </marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#0369a1"/>
+          </marker>
+        </defs>
+
+        <!-- Background -->
+        <rect width="1280" height="720" fill="#eef1f6"/>
+        <rect width="1280" height="720" fill="url(#dots)" opacity="0.55"/>
+
+        <!-- =================================================================
+             ZONES (drawn first, behind connectors and nodes)
+             ================================================================= -->
+
+        <!-- Zone 1: FastAPI Backend (:8000) -->
+        <rect x="308" y="68" width="252" height="464" rx="8" fill="rgba(17,24,39,0.02)" stroke="rgba(17,24,39,0.14)" stroke-width="0.8"/>
+        <rect x="350" y="72" width="168" height="12" rx="2" fill="#eef1f6"/>
+        <text x="434" y="81" fill="#525e70" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">FASTAPI GATEWAY · :8000</text>
+
+        <!-- Zone 2: Isolated Code Sandbox -->
+        <rect x="628" y="420" width="264" height="196" rx="8" fill="rgba(17,24,39,0.02)" stroke="rgba(17,24,39,0.14)" stroke-width="0.8"/>
+        <rect x="668" y="424" width="184" height="12" rx="2" fill="#eef1f6"/>
+        <text x="760" y="433" fill="#525e70" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">ISOLATED CODE SANDBOX</text>
+
+        <!-- Zone 3: Data & External Cloud -->
+        <rect x="960" y="68" width="272" height="372" rx="8" fill="rgba(17,24,39,0.02)" stroke="rgba(17,24,39,0.14)" stroke-width="0.8"/>
+        <rect x="1004" y="72" width="184" height="12" rx="2" fill="#eef1f6"/>
+        <text x="1096" y="81" fill="#525e70" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">DATA &amp; EXTERNAL CLOUD</text>
+
+        <!-- =================================================================
+             CONNECTORS (orthogonal r=8, fanned ports ≥20px apart, behind nodes)
+             ================================================================= -->
+
+        <!-- 1. Web Client (228,276) → Auth & RBAC Gateway (328,140) -->
+        <path d="M 228,276 H 236 Q 244,276 244,268 V 148 Q 244,140 252,140 H 328"
+              fill="none" stroke="#4338ca" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow-accent)"/>
+
+        <!-- 2. Web Client (228,296) → RAG & Socratic Core (328,296) [Headline focal path] -->
+        <line x1="228" y1="296" x2="328" y2="296" stroke="#4338ca" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+
+        <!-- 3. Web Client (228,316) → Judge & Gamification (328,472) -->
+        <path d="M 228,316 H 236 Q 244,316 244,324 V 464 Q 244,472 252,472 H 328"
+              fill="none" stroke="#0369a1" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+
+        <!-- 4. Auth Gateway (528,128) → Gmail OAuth 2.0 API (988,128) -->
+        <line x1="528" y1="128" x2="988" y2="128" stroke="#0369a1" stroke-width="1.1" stroke-dasharray="5,4" marker-end="url(#arrow-link)"/>
+
+        <!-- 5. Auth Gateway (528,156) → Supabase PostgreSQL (988,356) [hops over y=276] -->
+        <path d="M 528,156 H 924 Q 932,156 932,164 V 268 a 8,8 0 0,0 0,16 V 348 Q 932,356 940,356 H 988"
+              fill="none" stroke="#4b5563" stroke-width="1.1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+
+        <!-- 6. RAG & Socratic Core (528,276) → Hybrid LLM Router (988,276) [Focal AI path] -->
+        <line x1="528" y1="276" x2="988" y2="276" stroke="#4338ca" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+
+        <!-- 7. RAG & Socratic Core (528,312) → Supabase PostgreSQL (988,378) [Focal RAG vector path] -->
+        <path d="M 528,312 H 896 Q 904,312 904,320 V 370 Q 904,378 912,378 H 988"
+              fill="none" stroke="#4338ca" stroke-width="1.3" marker-end="url(#arrow-accent)"/>
+
+        <!-- 8. Judge & Gamification (528,448) → Supabase PostgreSQL (988,400) [Clears above Zone 2] -->
+        <path d="M 528,448 H 580 Q 588,448 588,440 V 408 Q 588,400 596,400 H 988"
+              fill="none" stroke="#4b5563" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- 9. Judge & Gamification (528,472) → C++17 Process Judge (660,472) -->
+        <line x1="528" y1="472" x2="660" y2="472" stroke="#4b5563" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- 10. Judge & Gamification (528,492) → GDB Memory Tracer (660,568) -->
+        <path d="M 528,492 H 580 Q 588,492 588,500 V 560 Q 588,568 596,568 H 660"
+              fill="none" stroke="#4b5563" stroke-width="1.1" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+
+        <!-- =================================================================
+             CONNECTOR LABELS (opaque paper masks, 8px clear of strokes & nodes)
+             ================================================================= -->
+
+        <!-- L1: JWT COOKIE (8px left of vertical x=244) -->
+        <rect x="156" y="196" width="80" height="12" rx="2" fill="#eef1f6"/>
+        <text x="196" y="205" fill="#4338ca" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">JWT COOKIE</text>
+
+        <!-- L2: REST+SSE (8px above y=296, cleanly in corridor x=252..304 before Zone 1 x=308) -->
+        <rect x="252" y="276" width="52" height="12" rx="2" fill="#eef1f6"/>
+        <text x="278" y="285" fill="#4338ca" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">REST+SSE</text>
+
+        <!-- L3: RUN / TRACE (8px left of vertical x=244) -->
+        <rect x="156" y="392" width="80" height="12" rx="2" fill="#eef1f6"/>
+        <text x="196" y="401" fill="#0369a1" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">RUN / TRACE</text>
+
+        <!-- L4: OAUTH2 HTTPS (8px above y=128) -->
+        <rect x="708" y="108" width="96" height="12" rx="2" fill="#eef1f6"/>
+        <text x="756" y="117" fill="#0369a1" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">OAUTH2 HTTPS</text>
+
+        <!-- L5: USERS · RLS (8px below y=156) -->
+        <rect x="716" y="164" width="80" height="12" rx="2" fill="#eef1f6"/>
+        <text x="756" y="173" fill="#525e70" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">USERS · RLS</text>
+
+        <!-- L6: LLM + EMBED (8px above y=276) -->
+        <rect x="712" y="256" width="88" height="12" rx="2" fill="#eef1f6"/>
+        <text x="756" y="265" fill="#4338ca" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">LLM + EMBED</text>
+
+        <!-- L7: PGVECTOR RPC (8px below y=312) -->
+        <rect x="708" y="320" width="96" height="12" rx="2" fill="#eef1f6"/>
+        <text x="756" y="329" fill="#4338ca" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">PGVECTOR RPC</text>
+
+        <!-- L8: PROGRESS · XP (8px above y=400) -->
+        <rect x="708" y="380" width="96" height="12" rx="2" fill="#eef1f6"/>
+        <text x="756" y="389" fill="#525e70" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">PROGRESS · XP</text>
+
+        <!-- L9: G++ RUN (8px above y=472, in corridor x=564..620 before Zone 2 x=628) -->
+        <rect x="564" y="452" width="56" height="12" rx="2" fill="#eef1f6"/>
+        <text x="592" y="461" fill="#525e70" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">G++ RUN</text>
+
+        <!-- L10: DOCKER SOCK (8px left of vertical x=588, centered below Zone 1) -->
+        <rect x="496" y="540" width="84" height="12" rx="2" fill="#eef1f6"/>
+        <text x="538" y="549" fill="#525e70" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">DOCKER SOCK</text>
+
+        <!-- =================================================================
+             COMPONENT NODES (9 nodes total — paper mask + styled box)
+             ================================================================= -->
+
+        <!-- 1. Next.js 16 Web App (input/client) -->
+        <rect x="48" y="256" width="180" height="80" rx="6" fill="#eef1f6"/>
+        <rect x="48" y="256" width="180" height="80" rx="6" fill="rgba(75,85,99,0.09)" stroke="#525e70" stroke-width="1"/>
+        <rect x="56" y="264" width="32" height="12" rx="2" fill="transparent" stroke="rgba(82,94,112,0.45)" stroke-width="0.8"/>
+        <text x="72" y="273" fill="#525e70" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">WEB</text>
+        <text x="138" y="296" fill="#111827" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Next.js 16 Web App</text>
+        <text x="138" y="312" fill="#4b5563" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">App Router · :3000</text>
+        <text x="138" y="326" fill="#525e70" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">DAG · Monaco · Tutor UI</text>
+
+        <!-- 2. Auth & RBAC Gateway (security) -->
+        <rect x="328" y="108" width="200" height="68" rx="6" fill="#eef1f6"/>
+        <rect x="328" y="108" width="200" height="68" rx="6" fill="rgba(67,56,202,0.05)" stroke="rgba(67,56,202,0.50)" stroke-width="1" stroke-dasharray="4,4"/>
+        <rect x="336" y="116" width="36" height="12" rx="2" fill="transparent" stroke="rgba(67,56,202,0.45)" stroke-width="0.8"/>
+        <text x="354" y="125" fill="#4338ca" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">AUTH</text>
+        <text x="428" y="144" fill="#111827" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Auth &amp; RBAC Gateway</text>
+        <text x="428" y="160" fill="#4b5563" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">HS256 · 6-digit OTP · Admin</text>
+
+        <!-- 3. RAG & Socratic Core (FOCAL) -->
+        <rect x="328" y="256" width="200" height="80" rx="6" fill="#eef1f6"/>
+        <rect x="328" y="256" width="200" height="80" rx="6" fill="rgba(67,56,202,0.08)" stroke="#4338ca" stroke-width="1.2"/>
+        <rect x="336" y="264" width="36" height="12" rx="2" fill="transparent" stroke="rgba(67,56,202,0.55)" stroke-width="0.8"/>
+        <text x="354" y="273" fill="#4338ca" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CORE</text>
+        <text x="428" y="296" fill="#111827" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">RAG &amp; Socratic Core</text>
+        <text x="428" y="312" fill="#4b5563" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">3-Layer Gate · Lazy DAG</text>
+        <text x="428" y="326" fill="#525e70" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">OffByOne AI · Hint Tokens</text>
+
+        <!-- 4. Judge & Gamification (backend) -->
+        <rect x="328" y="432" width="200" height="76" rx="6" fill="#eef1f6"/>
+        <rect x="328" y="432" width="200" height="76" rx="6" fill="#ffffff" stroke="#111827" stroke-width="1"/>
+        <rect x="336" y="440" width="28" height="12" rx="2" fill="transparent" stroke="rgba(17,24,39,0.40)" stroke-width="0.8"/>
+        <text x="350" y="449" fill="#111827" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">API</text>
+        <text x="428" y="472" fill="#111827" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Judge &amp; Gamification</text>
+        <text x="428" y="488" fill="#4b5563" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">Evaluator · Big-O · XP Tiers</text>
+
+        <!-- 5. C++17 Process Judge (backend) -->
+        <rect x="660" y="452" width="200" height="64" rx="6" fill="#eef1f6"/>
+        <rect x="660" y="452" width="200" height="64" rx="6" fill="#ffffff" stroke="#111827" stroke-width="1"/>
+        <rect x="668" y="460" width="36" height="12" rx="2" fill="transparent" stroke="rgba(17,24,39,0.40)" stroke-width="0.8"/>
+        <text x="686" y="469" fill="#111827" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">EXEC</text>
+        <text x="760" y="488" fill="#111827" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">C++17 Process Judge</text>
+        <text x="760" y="504" fill="#4b5563" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">g++ -O2 · RLIMIT · Batch I/O</text>
+
+        <!-- 6. GDB Memory Tracer (security/isolated container) -->
+        <rect x="660" y="536" width="200" height="64" rx="6" fill="#eef1f6"/>
+        <rect x="660" y="536" width="200" height="64" rx="6" fill="rgba(67,56,202,0.05)" stroke="rgba(67,56,202,0.50)" stroke-width="1" stroke-dasharray="4,4"/>
+        <rect x="668" y="544" width="36" height="12" rx="2" fill="transparent" stroke="rgba(67,56,202,0.45)" stroke-width="0.8"/>
+        <text x="686" y="553" fill="#4338ca" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DOCK</text>
+        <text x="760" y="572" fill="#111827" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">GDB Memory Tracer</text>
+        <text x="760" y="588" fill="#4b5563" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">cpp-tracer · --network none</text>
+
+        <!-- 7. Gmail OAuth 2.0 API (external) -->
+        <rect x="988" y="108" width="216" height="68" rx="6" fill="#eef1f6"/>
+        <rect x="988" y="108" width="216" height="68" rx="6" fill="rgba(17,24,39,0.03)" stroke="rgba(17,24,39,0.30)" stroke-width="1"/>
+        <rect x="996" y="116" width="36" height="12" rx="2" fill="transparent" stroke="rgba(17,24,39,0.25)" stroke-width="0.8"/>
+        <text x="1014" y="125" fill="#525e70" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">MAIL</text>
+        <text x="1096" y="144" fill="#111827" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Gmail OAuth 2.0 API</text>
+        <text x="1096" y="160" fill="#4b5563" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">OTP &amp; Welcome · Background</text>
+
+        <!-- 8. Hybrid LLM Router (external) -->
+        <rect x="988" y="224" width="216" height="76" rx="6" fill="#eef1f6"/>
+        <rect x="988" y="224" width="216" height="76" rx="6" fill="rgba(17,24,39,0.03)" stroke="rgba(17,24,39,0.30)" stroke-width="1"/>
+        <rect x="996" y="232" width="28" height="12" rx="2" fill="transparent" stroke="rgba(17,24,39,0.25)" stroke-width="0.8"/>
+        <text x="1010" y="241" fill="#525e70" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">LLM</text>
+        <text x="1096" y="264" fill="#111827" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Hybrid LLM &amp; Embeddings</text>
+        <text x="1096" y="280" fill="#4b5563" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">Strong/Fast API · Ollama</text>
+        <text x="1096" y="292" fill="#525e70" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">qwen2.5-coder · bge-m3 CPU</text>
+
+        <!-- 9. Supabase PostgreSQL (store) -->
+        <rect x="988" y="336" width="216" height="84" rx="6" fill="#eef1f6"/>
+        <rect x="988" y="336" width="216" height="84" rx="6" fill="rgba(17,24,39,0.05)" stroke="#4b5563" stroke-width="1"/>
+        <rect x="996" y="344" width="28" height="12" rx="2" fill="transparent" stroke="rgba(75,85,99,0.50)" stroke-width="0.8"/>
+        <text x="1010" y="353" fill="#4b5563" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DB</text>
+        <text x="1096" y="376" fill="#111827" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Supabase PostgreSQL</text>
+        <text x="1096" y="392" fill="#4b5563" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">9 RLS Tables · service_role</text>
+        <text x="1096" y="406" fill="#525e70" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">pgvector(1024) · Group RPC</text>
+
+        <!-- =================================================================
+             LEGEND STRIP (outside all zones/boxes, bottom 60px band)
+             ================================================================= -->
+        <line x1="48" y1="644" x2="1232" y2="644" stroke="rgba(17,24,39,0.12)" stroke-width="0.8"/>
+        <text x="48" y="660" fill="#4b5563" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">LEGEND</text>
+
+        <rect x="48" y="676" width="14" height="10" rx="2" fill="rgba(67,56,202,0.08)" stroke="#4338ca" stroke-width="1.2"/>
+        <text x="68" y="685" fill="#4b5563" font-size="8.5" font-family="'Geist', sans-serif">Focal RAG Core</text>
+
+        <rect x="176" y="676" width="14" height="10" rx="2" fill="#ffffff" stroke="#111827" stroke-width="1"/>
+        <text x="196" y="685" fill="#4b5563" font-size="8.5" font-family="'Geist', sans-serif">Backend / Judge</text>
+
+        <rect x="308" y="676" width="14" height="10" rx="2" fill="rgba(17,24,39,0.05)" stroke="#4b5563" stroke-width="1"/>
+        <text x="328" y="685" fill="#4b5563" font-size="8.5" font-family="'Geist', sans-serif">Vector / SQL Store</text>
+
+        <rect x="448" y="676" width="14" height="10" rx="2" fill="rgba(17,24,39,0.03)" stroke="rgba(17,24,39,0.30)" stroke-width="1"/>
+        <text x="468" y="685" fill="#4b5563" font-size="8.5" font-family="'Geist', sans-serif">External Cloud</text>
+
+        <rect x="572" y="676" width="14" height="10" rx="2" fill="rgba(75,85,99,0.09)" stroke="#525e70" stroke-width="1"/>
+        <text x="592" y="685" fill="#4b5563" font-size="8.5" font-family="'Geist', sans-serif">Web Client</text>
+
+        <rect x="684" y="676" width="14" height="10" rx="2" fill="rgba(67,56,202,0.05)" stroke="rgba(67,56,202,0.50)" stroke-width="1" stroke-dasharray="3,3"/>
+        <text x="704" y="685" fill="#4b5563" font-size="8.5" font-family="'Geist', sans-serif">Auth / Sandbox Boundary</text>
+
+        <line x1="860" y1="681" x2="884" y2="681" stroke="#4338ca" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+        <text x="892" y="685" fill="#4b5563" font-size="8.5" font-family="'Geist', sans-serif">Primary RAG / AI</text>
+
+        <line x1="1008" y1="681" x2="1032" y2="681" stroke="#0369a1" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <text x="1040" y="685" fill="#4b5563" font-size="8.5" font-family="'Geist', sans-serif">HTTP / OAuth2</text>
+
+        <line x1="1140" y1="681" x2="1164" y2="681" stroke="#4b5563" stroke-width="1.1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+        <text x="1172" y="685" fill="#4b5563" font-size="8.5" font-family="'Geist', sans-serif">Async / IPC</text>
+      </svg>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <p class="eyebrow">FOCAL HUB · RAG &amp; TUTOR</p>
+        <div class="card-header">
+          <span class="card-dot coral"></span>
+          <h3>Group-Isolated RAG &amp; Socratic Guardrails</h3>
+        </div>
+        <ul>
+          <li>1 Course Group = 1 isolated Skill Tree DAG (max 5 groups/user); <code>match_group_chunks</code> filters strictly by <code>group_id</code>.</li>
+          <li>3-Layer Fail-Closed Gatekeeper blocks 0-chunk scans, admin/personal PDFs, and non-academic files before vector storage.</li>
+          <li>Hybrid routing separates <code>strong</code> reasoning (Quiz, Coding, Socratic Chat) from <code>fast</code> classification and CPU <code>bge-m3</code> embeddings.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <p class="eyebrow">SECURITY &amp; SANDBOX</p>
+        <div class="card-header">
+          <span class="card-dot ink"></span>
+          <h3>Defense-in-Depth Execution Boundaries</h3>
+        </div>
+        <ul>
+          <li>Stateless HS256 JWT stored in <code>HttpOnly</code> cookie (<code>offbyone_access_token</code>); guest login disabled by default; startup <code>sync_admin_account()</code>.</li>
+          <li>All 9 Supabase tables enforce RLS with write privileges revoked from <code>anon</code>/<code>authenticated</code>; writes funnel through FastAPI <code>service_role</code>.</li>
+          <li>GDB Visualizer spawns ephemeral <code>offbyone-cpp-tracer</code> containers with <code>--network none</code>, <code>--read-only</code>, <code>--cap-drop ALL</code>, and 64 PIDs.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <p class="eyebrow">RUNTIME TOPOLOGY</p>
+        <div class="card-header">
+          <span class="card-dot link"></span>
+          <h3>Docker Compose &amp; Async Delivery</h3>
+        </div>
+        <ul>
+          <li><code>offbyone-web</code> (:3000 standalone Node 20) and <code>offbyone-api</code> (:8000 Python 3.12 + g++ + Tesseract OCR) share <code>offbyone-net</code>.</li>
+          <li>SSE streams node generation status so users enter Node 01 immediately while remaining lessons build in background workers.</li>
+          <li>Gmail OAuth 2.0 HTTPS dispatches 6-digit OTP and Welcome emails via non-blocking FastAPI <code>BackgroundTasks</code>.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="footer">
+      <span>OffByOne AI (AI_CS_Tutor) · 01 System Architecture</span>
+      <span>Skin: OffByOne Slate/Indigo · Preset: doc-wide (1280×720)</span>
+    </div>
+
+  </div>
+</body>
+</html>

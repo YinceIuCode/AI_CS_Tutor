@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OffByOne AI · Judge &amp; GDB C++17 Visualizer Sandbox</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --color-paper:       #eef1f6;
+      --color-paper-2:     #e4e9f2;
+      --color-ink:         #111827;
+      --color-muted:       #4b5563;
+      --color-soft:        #525e70;
+      --color-rule:        rgba(17,24,39,0.12);
+      --color-rule-solid:  #cbd5e1;
+      --color-accent:      #4338ca;
+      --color-accent-tint: rgba(67,56,202,0.08);
+      --color-link:        #0369a1;
+      --font-sans:   'Geist', system-ui, sans-serif;
+      --font-serif:  'Instrument Serif', 'Noto Serif', 'Times New Roman', serif;
+      --font-mono:   'Geist Mono', ui-monospace, Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      min-height: 100vh;
+      padding: 3rem 2rem;
+      color: var(--color-ink);
+    }
+
+    .container { max-width: 1280px; margin: 0 auto; }
+
+    .header { margin-bottom: 2rem; }
+
+    .header-eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.75rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.85rem, 3vw + 1rem, 2.6rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.1;
+      color: var(--color-ink);
+      margin-bottom: 0.6rem;
+    }
+
+    .subtitle {
+      font-family: var(--font-sans);
+      font-size: 1rem;
+      line-height: 1.55;
+      color: var(--color-muted);
+      max-width: 68ch;
+    }
+
+    .diagram-container {
+      background: var(--color-paper-2);
+      border-radius: 8px;
+      border: 1px solid var(--color-rule);
+      padding: 1.5rem;
+      overflow-x: auto;
+    }
+
+    svg { width: 100%; min-width: 1280px; display: block; }
+
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+
+    .cards {
+      display: grid;
+      grid-template-columns: 1.15fr 1fr 0.85fr;
+      gap: 1rem;
+      margin-top: 1.5rem;
+    }
+
+    @media (max-width: 860px) {
+      .cards { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: #ffffff;
+      border-radius: 6px;
+      border: 1px solid var(--color-rule);
+      padding: 1.25rem;
+    }
+
+    .card .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.56rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      margin-bottom: 0.875rem;
+      padding-bottom: 0.875rem;
+      border-bottom: 1px solid rgba(17,24,39,0.08);
+    }
+
+    .card-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .card-dot.coral { background: var(--color-accent); }
+    .card-dot.ink   { background: var(--color-ink); }
+    .card-dot.link  { background: var(--color-link); }
+
+    .card h3 {
+      font-family: var(--font-sans);
+      font-size: 0.875rem;
+      font-weight: 600;
+      color: var(--color-ink);
+      letter-spacing: -0.005em;
+    }
+
+    .card ul {
+      list-style: none;
+      color: var(--color-muted);
+      font-size: 0.8125rem;
+      line-height: 1.55;
+    }
+
+    .card li {
+      margin-bottom: 0.35rem;
+      padding-left: 0.875rem;
+      position: relative;
+    }
+
+    .card li::before {
+      content: '—';
+      position: absolute;
+      left: 0;
+      color: rgba(17,24,39,0.28);
+      font-size: 0.75rem;
+    }
+
+    .footer {
+      margin-top: 2rem;
+      padding-top: 1.5rem;
+      border-top: 1px solid rgba(17,24,39,0.10);
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      letter-spacing: 0.06em;
+      color: var(--color-soft);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+
+    <div class="header">
+      <p class="header-eyebrow">03 · Execution Sequence · OffByOne AI</p>
+      <h1>C++17 batch code judge &amp; GDB memory-trace sandbox</h1>
+      <p class="subtitle">FastAPI routes standard test evaluation to a resource-limited C++17 batch judge with static Big-O estimation, while step-by-step visualization launches a zero-network GDB container with preload heap hooks.</p>
+    </div>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="offbyone-sandbox-title offbyone-sandbox-desc">
+        <title id="offbyone-sandbox-title">C++17 Judge and GDB Visualizer Sequence</title>
+        <desc id="offbyone-sandbox-desc">Sequence diagram with an ALT fragment comparing C++17 batch submission grading and XP persistence against ephemeral Docker GDB step-by-step memory tracing.</desc>
+        <defs>
+          <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+            <circle cx="1" cy="1" r="0.9" fill="rgba(17,24,39,0.10)"/>
+          </pattern>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#4b5563"/>
+          </marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#4338ca"/>
+          </marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#0369a1"/>
+          </marker>
+        </defs>
+
+        <!-- Background -->
+        <rect width="1280" height="720" fill="#eef1f6"/>
+        <rect width="1280" height="720" fill="url(#dots)" opacity="0.55"/>
+
+        <!-- =================================================================
+             ALT COMBINED FRAGMENT (drawn first so labels stay cleanly on top)
+             Spans all 5 lifelines: cx = 136, 388, 640, 892, 1144
+             ================================================================= -->
+        <rect x="88" y="128" width="1104" height="492" rx="4" fill="rgba(17,24,39,0.02)" stroke="rgba(17,24,39,0.22)" stroke-width="1"/>
+        <rect x="88" y="128" width="44" height="16" rx="2" fill="#eef1f6" stroke="rgba(17,24,39,0.22)" stroke-width="1"/>
+        <text x="110" y="140" fill="#4b5563" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.12em">ALT</text>
+
+        <!-- Region 1 guard -->
+        <text x="104" y="160" fill="#4b5563" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.04em">[action == run || submit]</text>
+
+        <!-- Region divider -->
+        <line x1="96" y1="416" x2="1184" y2="416" stroke="rgba(17,24,39,0.20)" stroke-width="1" stroke-dasharray="4,3"/>
+
+        <!-- Region 2 guard -->
+        <text x="104" y="440" fill="#4b5563" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.04em">[else · step-by-step gdb visualizer]</text>
+
+        <!-- =================================================================
+             LIFELINES (5 actors: 136, 388, 640, 892, 1144)
+             ================================================================= -->
+        <line x1="136" y1="108" x2="136" y2="628" stroke="rgba(17,24,39,0.20)" stroke-width="1" stroke-dasharray="3,3"/>
+        <line x1="388" y1="108" x2="388" y2="628" stroke="rgba(17,24,39,0.20)" stroke-width="1" stroke-dasharray="3,3"/>
+        <line x1="640" y1="108" x2="640" y2="628" stroke="rgba(17,24,39,0.20)" stroke-width="1" stroke-dasharray="3,3"/>
+        <line x1="892" y1="108" x2="892" y2="628" stroke="rgba(17,24,39,0.20)" stroke-width="1" stroke-dasharray="3,3"/>
+        <line x1="1144" y1="108" x2="1144" y2="628" stroke="rgba(17,24,39,0.20)" stroke-width="1" stroke-dasharray="3,3"/>
+
+        <!-- =================================================================
+             ACTIVATION BARS (w=8, centered on lifelines)
+             ================================================================= -->
+        <!-- Region 1 activations -->
+        <rect x="384" y="188" width="8" height="204" fill="rgba(67,56,202,0.10)" stroke="#4338ca" stroke-width="0.8"/>
+        <rect x="636" y="228" width="8" height="44" fill="rgba(17,24,39,0.06)" stroke="#4b5563" stroke-width="0.8"/>
+        <rect x="1140" y="308" width="8" height="44" fill="rgba(17,24,39,0.06)" stroke="#4b5563" stroke-width="0.8"/>
+
+        <!-- Region 2 activations -->
+        <rect x="384" y="476" width="8" height="124" fill="rgba(67,56,202,0.10)" stroke="#4338ca" stroke-width="0.8"/>
+        <rect x="888" y="516" width="8" height="44" fill="rgba(17,24,39,0.06)" stroke="#4b5563" stroke-width="0.8"/>
+
+        <!-- =================================================================
+             MESSAGE ARROWS (10 messages, time flows top → down, 40px rhythm)
+             ================================================================= -->
+
+        <!-- M1: Workspace → FastAPI Evaluator (POST /evaluate) -->
+        <line x1="136" y1="188" x2="384" y2="188" stroke="#0369a1" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+
+        <!-- M2: FastAPI Evaluator → C++17 Process Judge (compile + batch tests) -->
+        <line x1="392" y1="228" x2="636" y2="228" stroke="#4b5563" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- M3: C++17 Process Judge → FastAPI Evaluator (test results + AST Big-O) -->
+        <line x1="636" y1="268" x2="392" y2="268" stroke="#4b5563" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+
+        <!-- M4: FastAPI Evaluator → Supabase DB (record submission + tiered XP) -->
+        <line x1="392" y1="308" x2="1140" y2="308" stroke="#4b5563" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- M5: Supabase DB → FastAPI Evaluator (newly_completed + hint_tokens) -->
+        <line x1="1140" y1="348" x2="392" y2="348" stroke="#4b5563" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+
+        <!-- M6: FastAPI Evaluator → Workspace (HEADLINE FOCAL SUCCESS) -->
+        <line x1="384" y1="388" x2="136" y2="388" stroke="#4338ca" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+
+        <!-- M7: Workspace → FastAPI Evaluator (POST /visualizer/trace) -->
+        <line x1="136" y1="476" x2="384" y2="476" stroke="#0369a1" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+
+        <!-- M8: FastAPI Evaluator → GDB Docker Tracer (docker run --rm --network none) -->
+        <line x1="392" y1="516" x2="888" y2="516" stroke="#4b5563" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- M9: GDB Docker Tracer → FastAPI Evaluator (GDB MI + alloc_hook frames) -->
+        <line x1="888" y1="556" x2="392" y2="556" stroke="#4b5563" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+
+        <!-- M10: FastAPI Evaluator → Workspace (200 · trace frames JSON) -->
+        <line x1="384" y1="596" x2="136" y2="596" stroke="#4b5563" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+
+        <!-- =================================================================
+             MESSAGE LABELS (opaque paper masks, 8px above strokes, clear of lifelines)
+             ================================================================= -->
+
+        <!-- L1 (between 136 and 388, cx=260) -->
+        <rect x="200" y="168" width="120" height="12" rx="2" fill="#eef1f6"/>
+        <text x="260" y="177" fill="#0369a1" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">POST /EVALUATE</text>
+
+        <!-- L2 (between 388 and 640, cx=514) -->
+        <rect x="452" y="208" width="124" height="12" rx="2" fill="#eef1f6"/>
+        <text x="514" y="217" fill="#525e70" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">G++ -O2 · RLIMIT</text>
+
+        <!-- L3 (between 388 and 640, cx=514) -->
+        <rect x="452" y="248" width="124" height="12" rx="2" fill="#eef1f6"/>
+        <text x="514" y="257" fill="#525e70" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">TESTS + BIG-O</text>
+
+        <!-- L4 (between 892 and 1144, cx=1018 — clear of lifelines 640 & 892) -->
+        <rect x="956" y="288" width="124" height="12" rx="2" fill="#eef1f6"/>
+        <text x="1018" y="297" fill="#525e70" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">UPSERT SUBM+XP</text>
+
+        <!-- L5 (between 892 and 1144, cx=1018) -->
+        <rect x="956" y="328" width="124" height="12" rx="2" fill="#eef1f6"/>
+        <text x="1018" y="337" fill="#525e70" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">XP + TOKENS OK</text>
+
+        <!-- L6 (between 136 and 388, cx=260 — FOCAL SUCCESS) -->
+        <rect x="196" y="368" width="128" height="12" rx="2" fill="#eef1f6"/>
+        <text x="260" y="377" fill="#4338ca" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">200 · AC + XP</text>
+
+        <!-- L7 (between 136 and 388, cx=260) -->
+        <rect x="200" y="456" width="120" height="12" rx="2" fill="#eef1f6"/>
+        <text x="260" y="465" fill="#0369a1" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">POST /TRACE</text>
+
+        <!-- L8 (between 640 and 892, cx=766 — clear of lifeline 640) -->
+        <rect x="704" y="496" width="124" height="12" rx="2" fill="#eef1f6"/>
+        <text x="766" y="505" fill="#525e70" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">RUN --NET NONE</text>
+
+        <!-- L9 (between 640 and 892, cx=766) -->
+        <rect x="704" y="536" width="124" height="12" rx="2" fill="#eef1f6"/>
+        <text x="766" y="545" fill="#525e70" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">GDB + HEAP LOG</text>
+
+        <!-- L10 (between 136 and 388, cx=260) -->
+        <rect x="196" y="576" width="128" height="12" rx="2" fill="#eef1f6"/>
+        <text x="260" y="585" fill="#525e70" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">200 · FRAMES</text>
+
+        <!-- =================================================================
+             ACTOR BOXES (5 lifelines across top row y=52..108)
+             ================================================================= -->
+
+        <!-- Actor 1: Coding Workspace (cx=136) -->
+        <rect x="48" y="52" width="176" height="56" rx="6" fill="#eef1f6"/>
+        <rect x="48" y="52" width="176" height="56" rx="6" fill="rgba(75,85,99,0.09)" stroke="#525e70" stroke-width="1"/>
+        <rect x="56" y="60" width="28" height="12" rx="2" fill="transparent" stroke="rgba(82,94,112,0.45)" stroke-width="0.8"/>
+        <text x="70" y="69" fill="#525e70" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">UI</text>
+        <text x="136" y="84" fill="#111827" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Coding Workspace</text>
+        <text x="136" y="99" fill="#4b5563" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">Monaco · Visualizer</text>
+
+        <!-- Actor 2: FastAPI Evaluator (cx=388 · FOCAL) -->
+        <rect x="296" y="52" width="184" height="56" rx="6" fill="#eef1f6"/>
+        <rect x="296" y="52" width="184" height="56" rx="6" fill="rgba(67,56,202,0.08)" stroke="#4338ca" stroke-width="1.2"/>
+        <rect x="304" y="60" width="28" height="12" rx="2" fill="transparent" stroke="rgba(67,56,202,0.55)" stroke-width="0.8"/>
+        <text x="318" y="69" fill="#4338ca" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">API</text>
+        <text x="388" y="84" fill="#111827" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">FastAPI Evaluator</text>
+        <text x="388" y="99" fill="#4b5563" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">evaluate · trace.py</text>
+
+        <!-- Actor 3: C++17 Process Judge (cx=640) -->
+        <rect x="548" y="52" width="184" height="56" rx="6" fill="#eef1f6"/>
+        <rect x="548" y="52" width="184" height="56" rx="6" fill="#ffffff" stroke="#111827" stroke-width="1"/>
+        <rect x="556" y="60" width="36" height="12" rx="2" fill="transparent" stroke="rgba(17,24,39,0.40)" stroke-width="0.8"/>
+        <text x="574" y="69" fill="#111827" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">EXEC</text>
+        <text x="640" y="84" fill="#111827" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">C++17 Process Judge</text>
+        <text x="640" y="99" fill="#4b5563" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">sandbox · complexity</text>
+
+        <!-- Actor 4: GDB Docker Tracer (cx=892) -->
+        <rect x="800" y="52" width="184" height="56" rx="6" fill="#eef1f6"/>
+        <rect x="800" y="52" width="184" height="56" rx="6" fill="rgba(67,56,202,0.05)" stroke="rgba(67,56,202,0.50)" stroke-width="1" stroke-dasharray="4,4"/>
+        <rect x="808" y="60" width="36" height="12" rx="2" fill="transparent" stroke="rgba(67,56,202,0.45)" stroke-width="0.8"/>
+        <text x="826" y="69" fill="#4338ca" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DOCK</text>
+        <text x="892" y="84" fill="#111827" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">GDB Docker Tracer</text>
+        <text x="892" y="99" fill="#4b5563" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">cpp-tracer:latest</text>
+
+        <!-- Actor 5: Supabase DB (cx=1144) -->
+        <rect x="1056" y="52" width="176" height="56" rx="6" fill="#eef1f6"/>
+        <rect x="1056" y="52" width="176" height="56" rx="6" fill="rgba(17,24,39,0.05)" stroke="#4b5563" stroke-width="1"/>
+        <rect x="1064" y="60" width="28" height="12" rx="2" fill="transparent" stroke="rgba(75,85,99,0.50)" stroke-width="0.8"/>
+        <text x="1078" y="69" fill="#4b5563" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DB</text>
+        <text x="1144" y="84" fill="#111827" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Supabase DB</text>
+        <text x="1144" y="99" fill="#4b5563" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">submissions · XP</text>
+
+        <!-- =================================================================
+             LEGEND STRIP
+             ================================================================= -->
+        <line x1="48" y1="648" x2="1232" y2="648" stroke="rgba(17,24,39,0.12)" stroke-width="0.8"/>
+        <text x="48" y="664" fill="#4b5563" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">LEGEND</text>
+
+        <rect x="48" y="678" width="14" height="10" rx="2" fill="rgba(67,56,202,0.08)" stroke="#4338ca" stroke-width="1.2"/>
+        <text x="68" y="687" fill="#4b5563" font-size="8.5" font-family="'Geist', sans-serif">Focal Orchestrator</text>
+
+        <rect x="204" y="678" width="14" height="10" rx="2" fill="rgba(67,56,202,0.05)" stroke="rgba(67,56,202,0.50)" stroke-width="1" stroke-dasharray="3,3"/>
+        <text x="224" y="687" fill="#4b5563" font-size="8.5" font-family="'Geist', sans-serif">Ephemeral Docker</text>
+
+        <rect x="356" y="674" width="6" height="18" fill="rgba(17,24,39,0.06)" stroke="#4b5563" stroke-width="0.8"/>
+        <text x="370" y="687" fill="#4b5563" font-size="8.5" font-family="'Geist', sans-serif">Activation Span</text>
+
+        <line x1="484" y1="683" x2="512" y2="683" stroke="#0369a1" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <text x="520" y="687" fill="#4b5563" font-size="8.5" font-family="'Geist', sans-serif">HTTP Call</text>
+
+        <line x1="604" y1="683" x2="632" y2="683" stroke="#4b5563" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <text x="640" y="687" fill="#4b5563" font-size="8.5" font-family="'Geist', sans-serif">Sync Subprocess / SQL</text>
+
+        <line x1="796" y1="683" x2="824" y2="683" stroke="#4b5563" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+        <text x="832" y="687" fill="#4b5563" font-size="8.5" font-family="'Geist', sans-serif">Return Payload</text>
+
+        <line x1="948" y1="683" x2="976" y2="683" stroke="#4338ca" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+        <text x="984" y="687" fill="#4b5563" font-size="8.5" font-family="'Geist', sans-serif">Headline Accepted + XP</text>
+      </svg>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <p class="eyebrow">BRANCH 1 · BATCH JUDGE &amp; BIG-O</p>
+        <div class="card-header">
+          <span class="card-dot coral"></span>
+          <h3>C++17 Compilation, RLIMIT &amp; Complexity</h3>
+        </div>
+        <ul>
+          <li>Compiles once via <code>g++ -std=c++17 -O2</code> and executes all sample + hidden test cases under POSIX <code>resource.setrlimit</code> CPU/memory caps.</li>
+          <li>Static Complexity Estimator analyzes loop nesting, recursion patterns, and STL structures to report estimated Time &amp; Space Big-O.</li>
+          <li>Checks <code>was_already_completed</code> before awarding tiered XP (175 / 250 / 350 XP) and +3 Hint Tokens on level-up so Practice Mode never double-awards.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <p class="eyebrow">BRANCH 2 · EPHEMERAL GDB TRACER</p>
+        <div class="card-header">
+          <span class="card-dot ink"></span>
+          <h3>Hardened Zero-Network Docker Visualizer</h3>
+        </div>
+        <ul>
+          <li>Spawns one-shot <code>offbyone-cpp-tracer:latest</code> with <code>--rm</code>, <code>--network none</code>, <code>--read-only</code>, <code>--cap-drop ALL</code>, <code>--pids-limit 64</code>, and 256 MB RAM.</li>
+          <li>Preloads <code>alloc_hook.c</code> (<code>LD_PRELOAD</code>) alongside <code>gdb_tracer.py</code> (GDB MI) to capture stack frames, pointers, and heap allocations line by line.</li>
+          <li>Container auto-built at deploy time via the exit-immediately <code>cpp-tracer-builder</code> service in <code>docker-compose.yml</code>.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <p class="eyebrow">VERSIONED SUBMISSIONS</p>
+        <div class="card-header">
+          <span class="card-dot link"></span>
+          <h3>Practice Mode &amp; Problem Snapshots</h3>
+        </div>
+        <ul>
+          <li>Each submission stores <code>problemId</code>, <code>problemTitle</code>, and <code>problemSnapshot</code> inside <code>code_submissions.error_details</code>.</li>
+          <li><code>POST /api/nodes/{id}/coding/regenerate</code> archives prior problems in <code>tasks.content.problemHistory</code> so students can revisit old submissions.</li>
+          <li>Task-2 Quiz and Task-3 Coding maintain independent attempt counters in Workspace UI.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="footer">
+      <span>OffByOne AI (AI_CS_Tutor) · 03 Judge &amp; GDB C++17 Visualizer Sequence</span>
+      <span>Skin: OffByOne Slate/Indigo · Preset: doc-wide (1280×720)</span>
+    </div>
+
+  </div>
+</body>
+</html>

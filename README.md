@@ -1,307 +1,434 @@
-# OffByOne (`AI_CS_Tutor`) — Automated CS & DSA Learning Pathway
+<a id="readme-top"></a>
 
-OffByOne is an educational full-stack platform built for the Computational Thinking course. It turns course syllabi and lecture PDFs into an interactive skill-tree roadmap, generates Theory lessons, Quizzes, and C++17 Coding exercises, grades submissions in a sandboxed judge, visualizes C++ memory, and provides Socratic guidance through **OffByOne AI**.
+<!-- PROJECT SHIELDS -->
+<div align="center">
 
-The backend is a FastAPI service in `api/`. The Next.js client lives in `web/`.
+[![Contributors][contributors-shield]][contributors-url]
+[![Forks][forks-shield]][forks-url]
+[![Stargazers][stars-shield]][stars-url]
+[![Issues][issues-shield]][issues-url]
+[![MIT License][license-shield]][license-url]
 
+</div>
 
-1. [Introduction](#introduction)
-2. [Quickstart (Step-by-step)](#quickstart-step-by-step)
-3. [Configuration Reference](#configuration-reference)
-4. [Execution](#execution)
-5. [Testing and Linting](#testing-and-linting)
-6. [Docker](#docker)
-7. [Project Structure](#project-structure)
-8. [Troubleshooting](#troubleshooting)
-9. [Contributing](#contributing)
-10. [License](#license)
+<!-- PROJECT LOGO -->
+<br />
+<div align="center">
+  <a href="https://github.com/YinceIuCode/AI_CS_Tutor">
+    <img src="web/public/icon-192.png" alt="OffByOne Logo" width="80" height="80">
+  </a>
 
-## Introduction
+  <h3 align="center">OffByOne (AI_CS_Tutor)</h3>
+
+  <p align="center">
+    <strong>Almost Right. Think Again.</strong><br />
+    An AI-powered learning platform that transforms course syllabi and lecture PDFs into interactive Skill-Tree DAG roadmaps, sandboxed C++17 coding challenges, step-by-step GDB memory visualizations, and zero-spoiler Socratic AI guidance.
+    <br />
+    <a href="docs/README.md"><strong>Explore the docs »</strong></a>
+    <br />
+    <br />
+    <a href="https://offbyone-tutor.duckdns.org">View Demo</a>
+    &middot;
+    <a href="https://github.com/YinceIuCode/AI_CS_Tutor/issues/new?labels=bug">Report Bug</a>
+    &middot;
+    <a href="https://github.com/YinceIuCode/AI_CS_Tutor/issues/new?labels=enhancement">Request Feature</a>
+  </p>
+</div>
+
+<!-- TABLE OF CONTENTS -->
+<details>
+  <summary>Table of Contents</summary>
+  <ol>
+    <li>
+      <a href="#about-the-project">About The Project</a>
+      <ul>
+        <li><a href="#built-with">Built With</a></li>
+        <li><a href="#system-architecture">System Architecture</a></li>
+      </ul>
+    </li>
+    <li>
+      <a href="#getting-started">Getting Started</a>
+      <ul>
+        <li><a href="#prerequisites">Prerequisites</a></li>
+        <li><a href="#installation">Installation</a></li>
+        <li><a href="#docker-deployment">Docker Deployment</a></li>
+      </ul>
+    </li>
+    <li>
+      <a href="#usage">Usage</a>
+      <ul>
+        <li><a href="#running-locally">Running Locally</a></li>
+        <li><a href="#configuration-reference">Configuration Reference</a></li>
+        <li><a href="#testing--linting">Testing &amp; Linting</a></li>
+        <li><a href="#project-structure">Project Structure</a></li>
+      </ul>
+    </li>
+    <li><a href="#roadmap">Roadmap</a></li>
+    <li><a href="#contributing">Contributing</a></li>
+    <li><a href="#license">License</a></li>
+    <li><a href="#contact">Contact</a></li>
+    <li><a href="#acknowledgments">Acknowledgments</a></li>
+  </ol>
+</details>
+
+---
+
+<!-- ABOUT THE PROJECT -->
+## About The Project
+
+[![OffByOne System Architecture][product-screenshot]](docs/diagrams/01-system-architecture.png)
+
+**OffByOne (`AI_CS_Tutor`)** is a full-stack educational platform originally developed for the **Computational Thinking** course at VNUHCM — University of Science (HCMUS). Instead of handing out instant solutions like generic chatbots, OffByOne turns a student's actual course materials into a structured mastery loop while enforcing strict academic grounding and Socratic guardrails.
 
 Key capabilities:
 
-- **Course-to-Roadmap:** Organize each course into its own workspace and turn uploaded syllabi and lecture PDFs into an interactive skill-tree roadmap.
-- **Theory, Quizzes & Coding:** Generate grounded Theory lessons, Quizzes, and C++17 Coding tasks node-by-node, with Practice Mode for extra challenges.
-- **Code Judge & Memory Visualizer:** Run and grade C/C++/Python submissions in a sandbox, and inspect C++ stack/heap execution step-by-step.
-- **OffByOne AI:** Provide Socratic hints grounded in your course materials without spoiling quiz answers.
+* **Multi-Group Course-to-Roadmap DAG:** Create up to 5 isolated Course Groups per account. Upload syllabus and lecture PDFs (extracted via `PyMuPDF` with selective `Tesseract` OCR fallback) through a **3-Layer Fail-Closed Academic Gatekeeper** that rejects empty scans and non-academic files before indexing `1024`-dim `pgvector` chunks.
+* **Two-Tier Lazy Lesson Synthesis:** Tier 1 builds the prerequisite Skill Tree + Capstone node; Tier 2 fast-tracks **Node 01** synchronously (~2–3 minutes to unlock the first lesson) while streaming remaining nodes in the background over SSE. Every node delivers **01 Theory**, **02 Quiz** (6 questions per standard node; 15 dual-batch questions for Capstone), and **03 C++17 Coding** with on-demand **Practice Mode** regeneration.
+* **Sandboxed Code Judge & GDB Memory Visualizer:** Grade submissions inside an isolated `bubblewrap` / `RLIMIT` execution sandbox accompanied by a static AST/loop **Time & Space Big-O Estimator**, or launch an ephemeral zero-network Docker container (`offbyone-cpp-tracer`) with `GDB MI` + `LD_PRELOAD` heap hooks to inspect stack frames and pointers line by line.
+* **OffByOne Socratic AI & Gamified Token Economy:** Chat with **OffByOne AI** for context-grounded hints that never leak answers. Earn difficulty-tiered XP (`175 / 250 / 350 XP`), unlock **12 Achievements**, and manage **3 Free Hints per task** backed by a persistent **Hint Tokens** wallet (`+5` starter tokens on registration, `+3` on every level-up).
+* **Zero-Trust Auth & Security:** Stateless HS256 JWT sessions in `HttpOnly` cookies, 6-digit Email OTP verification & Forgot Password via **Gmail OAuth 2.0 HTTPS**, automatic Admin bootstrap, and Row-Level Security (RLS) across all 9 Supabase tables.
 
-Further documentation: [`docs/setup-local.md`](docs/setup-local.md) (Vietnamese setup guide), [`docs/architecture.md`](docs/architecture.md), [`docs/api-contract.md`](docs/api-contract.md), [`docs/database-schema.md`](docs/database-schema.md), and [`docs/README.md`](docs/README.md).
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
-## Quickstart (Step-by-step)
-> **Optional:** You can read the Vietnamese instruction on build this project at [`docs/setup-local.md`](docs/setup-local.md).
+### Built With
+
+* [![Next][Next.js]][Next-url]
+* [![React][React.js]][React-url]
+* [![TypeScript][TypeScript-badge]][TypeScript-url]
+* [![TailwindCSS][Tailwind-badge]][Tailwind-url]
+* [![FastAPI][FastAPI-badge]][FastAPI-url]
+* [![Python][Python-badge]][Python-url]
+* [![Supabase][Supabase-badge]][Supabase-url]
+* [![Docker][Docker-badge]][Docker-url]
+* [![C++17][Cpp-badge]][Cpp-url]
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+### System Architecture
+
+Detailed engineering documentation follows the **Diátaxis** framework in [`docs/README.md`](docs/README.md), including [`docs/explanation/system-architecture.md`](docs/explanation/system-architecture.md), [`docs/reference/api-contract.md`](docs/reference/api-contract.md), [`docs/reference/database-schema.md`](docs/reference/database-schema.md), and [`docs/reference/configuration.md`](docs/reference/configuration.md).
+
+<details>
+  <summary><strong>View Deep-Dive Pipeline &amp; Sandbox Diagrams (4K)</strong></summary>
+  <br />
+  <p><strong>02 — Fail-Closed Academic Gatekeeper &amp; Two-Tier Lazy RAG Pipeline</strong></p>
+  <img src="docs/diagrams/02-rag-lazy-pipeline.png" alt="RAG Gatekeeper and Lazy Roadmap Pipeline">
+  <br /><br />
+  <p><strong>03 — C++17 Batch Code Judge &amp; Ephemeral GDB Visualizer Sequence</strong></p>
+  <img src="docs/diagrams/03-sandbox-visualizer.png" alt="C++17 Judge and GDB Visualizer Sequence">
+</details>
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+---
+
+<!-- GETTING STARTED -->
+## Getting Started
+
+Follow these steps to get a complete local development copy running.
+> **Vietnamese Guide:** Một bản hướng dẫn thực hành từng bước bằng tiếng Việt có sẵn tại [`docs/tutorials/getting-started-local.md`](docs/tutorials/getting-started-local.md).
 
 ### Prerequisites
 
-- **Python 3.12+** (backend uses `api/.venv`).
-- **Node.js 20+** and **npm** (frontend).
-- **Git**.
-- **A free [Supabase](https://supabase.com) account** (PostgreSQL + `pgvector`).
-- **An AI provider** (either an [NVIDIA NIM](https://build.nvidia.com/) API key, an OpenAI-compatible endpoint, or local [Ollama](https://ollama.com/) with `qwen2.5-coder:7b` + `bge-m3`).
-- **Optional for local Judge / OCR / Visualizer:**
-  - `gcc` / `g++` (for C/C++ submissions) and `bubblewrap` + `util-linux` on Linux; on Windows local dev, set `API_JUDGE_BACKEND=process` (or run the backend via Docker).
-  - `Docker Desktop` (for the C++ **Visualize** GDB tracer).
-  - `tesseract-ocr` (`tesseract-ocr-eng`) for scanned PDFs.
+* **Python 3.12+** (backend virtual environment lives in `api/.venv`)
+* **Node.js 20+** and **npm**
+* **Git**
+* **A free [Supabase](https://supabase.com) project** (PostgreSQL + `pgvector`)
+* **An AI Provider:**
+  * **Cloud:** [NVIDIA NIM](https://build.nvidia.com/) or any OpenAI-compatible API endpoint (OpenRouter, DeepSeek, Groq, etc.)
+  * **Local (6 GB VRAM friendly):** [Ollama](https://ollama.com/) with `qwen2.5-coder:7b` (GPU) and `bge-m3` (CPU embeddings)
+* **Optional Local Tooling:**
+  * `g++` (C++17 compiler) + `bubblewrap` on Linux (on Windows local dev, set `API_JUDGE_BACKEND=process`)
+  * **Docker Desktop** (required for the step-by-step C++ **GDB Memory Visualizer** and full-stack container runs)
+  * `tesseract-ocr` (`tesseract-ocr-eng`) for scanned image-only PDFs
 
-### 1. Clone the repository
+### Installation
 
-```bash
-git clone https://github.com/YinceIuCode/ai_cs_tutor.git
-cd ai_cs_tutor
-```
+1. **Clone the repository**
+   ```bash
+   git clone https://github.com/YinceIuCode/AI_CS_Tutor.git
+   cd AI_CS_Tutor
+   ```
 
-### 2. Set up the Supabase database (One SQL file)
+2. **Initialize the Supabase database**
+   * Open your Supabase project's **SQL Editor**, paste the contents of [`supabase/schema.sql`](supabase/schema.sql), and click **Run** (enables `pgcrypto` & `vector`, creates all 9 tables, triggers, `match_group_chunks` / `match_reusable_syllabus_group` RPCs, and RLS policies).
+   * Apply any incremental migrations in [`supabase/migrations/`](supabase/migrations/) (such as `003_add_user_hint_tokens.sql` and `004_add_user_onboarding_columns.sql`).
+   * Copy your **Project URL**, **anon/publishable key**, and **service_role secret key** from **Project Settings → API**.
 
-1. Sign in to [Supabase](https://supabase.com) and create a new project.
-2. Open **SQL Editor** in the left sidebar, paste the entire contents of [`supabase/schema.sql`](supabase/schema.sql), and click **Run**.
-   - This single script enables `pgcrypto` and `vector`, creates all 9 tables in dependency order, adds triggers, creates the `match_group_chunks` / `match_reusable_syllabus_group` RPCs, and configures baseline RLS.
-3. Open **Project Settings → API** (or **API Keys**) and note down:
-   - **Project URL** → used for `SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_URL`
-   - **anon / publishable key** → used for `SUPABASE_KEY` and `NEXT_PUBLIC_SUPABASE_KEY`
-   - **service_role / secret key** → used for `SUPABASE_SERVICE_ROLE_KEY` (backend only, never put this in `web/`)
+3. **Set up the FastAPI Backend (`api/`)**
 
-### 3. Configure & install the Backend (`api/`)
+   *Linux / macOS:*
+   ```bash
+   cd api
+   python3 -m venv .venv
+   source .venv/bin/activate
+   python -m pip install --upgrade pip
+   pip install -r requirements.txt
+   pip install -e ".[dev]"
+   cp .env.example .env
+   ```
 
-**Linux / macOS:**
+   *Windows PowerShell:*
+   ```powershell
+   cd api
+   python -m venv .venv
+   .\.venv\Scripts\Activate.ps1
+   python -m pip install --upgrade pip
+   pip install -r requirements.txt
+   pip install -e ".[dev]"
+   Copy-Item .env.example .env
+   ```
 
-```bash
-cd api
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-pip install -e ".[dev]"
-cp .env.example .env
-```
+   Generate a random `>= 32`-character HMAC secret for `API_JWT_KEY` and fill in `api/.env`:
+   ```bash
+   python -c "import secrets; print(secrets.token_hex(32))"
+   ```
+   * Set `SUPABASE_URL`, `SUPABASE_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, and `API_JWT_KEY`.
+   * Configure your LLM & Embedding credentials (`LLM_*` and `EMBEDDING_*`; optionally `USE_EXTERNAL_LLM=true` + `EXTERNAL_LLM_*` for hybrid routing).
+   * On Windows local dev, set `API_JUDGE_BACKEND=process` (and `ENABLE_EMAIL_OTP=false` if testing locally without Gmail OAuth credentials).
 
-**Windows PowerShell:**
+4. **Set up the Next.js Frontend (`web/`)**
 
-```powershell
-cd api
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-pip install -e ".[dev]"
-Copy-Item .env.example .env
-```
+   *Linux / macOS:*
+   ```bash
+   cd ../web
+   npm install
+   cp .env.example .env.local
+   ```
 
-Now open `api/.env` and set at minimum:
+   *Windows PowerShell:*
+   ```powershell
+   cd ..\web
+   npm install
+   Copy-Item .env.example .env.local
+   ```
 
-1. **Supabase keys** (from Step 2):
-   - `SUPABASE_URL`, `SUPABASE_KEY`, and `SUPABASE_SERVICE_ROLE_KEY`.
-2. **`API_JWT_KEY` (self-generated secret):**
-   - This is **not** obtained from any external website — it is a random secret string (`>= 32` characters) that your backend uses to sign login tokens. Generate one in your terminal and paste it after `API_JWT_KEY=`:
-     ```bash
-     python -c "import secrets; print(secrets.token_hex(32))"
-     ```
-3. **AI / Embedding keys:**
-   - **Cloud (NVIDIA NIM):** paste your NIM key into `LLM_API_KEY` and `EMBEDDING_API_KEY`.
-   - **Local (Ollama):** set `LLM_BASE_URL=http://localhost:11434/v1`, `LLM_API_KEY=ollama`, `LLM_MODEL=qwen2.5-coder:7b`, `EMBEDDING_BASE_URL=http://localhost:11434/v1`, `EMBEDDING_API_KEY=ollama`, `EMBEDDING_MODEL=bge-m3`.
-4. **Windows local dev only:** change `API_JUDGE_BACKEND=bubblewrap` to `API_JUDGE_BACKEND=process` (since `bubblewrap` is Linux-only; use `bubblewrap` in Docker/production).
+   Update `web/.env.local` with `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_KEY` (keep `NEXT_PUBLIC_API_URL=http://127.0.0.1:8000` and `NEXT_PUBLIC_USE_MOCK_DATA=false`).
 
-### 4. Configure & install the Frontend (`web/`)
+5. **(Optional) Build the C++17 GDB Visualizer image for local non-Compose runs**
+   ```bash
+   docker build -t offbyone-cpp-tracer:latest api/sandbox/cpp_tracer
+   ```
 
-**Linux / macOS:**
+### Docker Deployment
 
-```bash
-cd web
-npm install
-cp .env.example .env.local
-```
-
-**Windows PowerShell:**
-
-```powershell
-cd web
-npm install
-Copy-Item .env.example .env.local
-```
-
-Open `web/.env.local` and set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_KEY` (using your Project URL and anon/publishable key from Step 2; keep `NEXT_PUBLIC_API_URL=http://127.0.0.1:8000` and `NEXT_PUBLIC_USE_MOCK_DATA=false`).
-
-### 5. (Optional) Build the C++ GDB Visualizer image
-
-Required only if you want to use the **Visualize** button inside Coding tasks:
+From the repository root, spin up the entire stack with a single command (`cpp-tracer-builder` automatically builds `offbyone-cpp-tracer:latest` and exits cleanly before `api` and `web` start):
 
 ```bash
-docker build -t offbyone-cpp-tracer api/sandbox/cpp_tracer
+docker compose up -d --build
 ```
 
-## Configuration Reference
+> **Security Note:** `api` runs with `seccomp:unconfined` in [`docker-compose.yml`](docker-compose.yml) only where host Docker profiles block `CLONE_NEWUSER` for `bubblewrap`. Never run the container with `--privileged`.
 
-All backend settings are typed in [`api/modules/common/config.py`](api/modules/common/config.py) and loaded from `api/.env` or process environment variables. See [`api/.env.example`](api/.env.example) and [`web/.env.example`](web/.env.example) for every key.
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+---
+
+<!-- USAGE EXAMPLES -->
+## Usage
+
+### Running Locally
+
+Open two terminals at the repository root `AI_CS_Tutor/`:
+
+* **Terminal 1 — Backend API (`:8000`):**
+  ```bash
+  npm run api
+  # Or directly inside api/ with .venv active:
+  # uvicorn modules.api.__main__:app --reload --host 127.0.0.1 --port 8000
+  ```
+  * Health check: <http://127.0.0.1:8000/health>
+  * Interactive Swagger UI: <http://127.0.0.1:8000/docs>
+
+* **Terminal 2 — Web Client (`:3000`):**
+  ```bash
+  npm run web
+  # Or directly inside web/:
+  # npm run dev
+  ```
+  * App UI: <http://localhost:3000>
+
+### Configuration Reference
+
+All backend environment settings are validated in [`api/modules/common/config.py`](api/modules/common/config.py). See [`api/.env.example`](api/.env.example) and [`web/.env.example`](web/.env.example) for full templates.
 
 | Variable | Required | Purpose |
-| --- | --- | --- |
-| `SUPABASE_URL`, `SUPABASE_KEY` | For DB features | Supabase Project URL and anon/publishable key |
-| `SUPABASE_SERVICE_ROLE_KEY` | Recommended / Prod | Secret key used by FastAPI when RLS is enabled |
-| `API_JWT_KEY` | Yes for auth | Self-generated HMAC secret (`>= 32` chars via `secrets.token_hex(32)`) |
-| `API_JWT_ALGORITHM` | No | `HS256` (default), `HS384` or `HS512` |
-| `ALLOWED_ORIGINS` | No | Comma-separated CORS origins; defaults to `localhost:3000` |
-| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | For AI features | Fast LLM (NVIDIA NIM or local Ollama `qwen2.5-coder:7b`) |
-| `EMBEDDING_BASE_URL`, `EMBEDDING_API_KEY`, `EMBEDDING_MODEL` | For RAG / PDF | `1024`-dim embeddings (NVIDIA NIM or local Ollama `bge-m3`) |
-| `USE_EXTERNAL_LLM`, `EXTERNAL_LLM_*` | No | Optional stronger OpenAI-compatible model for DAG, Coding, and OffByOne AI |
-| `GEMINI_KEY` | No | Optional legacy Gemini fallback for `/lecture/tasks/{task_id}/guidance` |
-| `API_JUDGE_BACKEND` | No | `auto` (default), `bubblewrap` (Linux/Docker prod), or `process` (Windows/local dev only) |
-| `API_JUDGE_TIME_LIMIT`, `API_JUDGE_MEMORY`, `API_JUDGE_CPUS` | No | Per-test time, memory (MB), and CPU quota |
-| `API_OCR_*` | No | Upload size (`25` MB), page limit (`500`), OCR char threshold (`40`), language (`eng`) |
-| `API_LOG_LEVEL` | No | Python logging level, default `INFO` |
+| :--- | :--- | :--- |
+| `SUPABASE_URL`, `SUPABASE_KEY` | Yes | Supabase Project URL and anon/publishable key |
+| `SUPABASE_SERVICE_ROLE_KEY` | Yes (Prod) | Backend-only secret key used to bypass RLS safely on server writes |
+| `API_JWT_KEY` | Yes | Self-generated HMAC secret (`>= 32` chars) signing `offbyone_access_token` cookies |
+| `ALLOWED_ORIGINS` | No | Comma-separated CORS allowlist (defaults to `http://localhost:3000`) |
+| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | Yes | Fast/primary LLM endpoint (NVIDIA NIM or local Ollama `qwen2.5-coder:7b`) |
+| `EMBEDDING_BASE_URL`, `EMBEDDING_API_KEY`, `EMBEDDING_MODEL` | Yes | `1024`-dim embedding model (NVIDIA NIM or local CPU Ollama `bge-m3`) |
+| `USE_EXTERNAL_LLM`, `EXTERNAL_LLM_*` | No | Optional `strong` OpenAI-compatible route for DAG, Quiz, Coding, and OffByOne AI |
+| `API_JUDGE_BACKEND` | No | `auto`, `bubblewrap` (Linux/Docker prod), or `process` (Windows local dev) |
+| `API_JUDGE_TIME_LIMIT`, `API_JUDGE_MEMORY` | No | Per-test CPU timeout (`2.0`s) and RAM limit (`256` MB) |
+| `ENABLE_EMAIL_OTP`, `GMAIL_*` | No | Toggle 6-digit OTP & Welcome emails via Gmail API OAuth 2.0 (`false` skips OTP in dev) |
+| `ALLOW_GUEST_LOGIN` | No | Allow guest sessions (`false` by default in production) |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | No | Bootstrap/sync the Admin RBAC account automatically on FastAPI startup |
 
-Without Supabase credentials the backend still starts and serves `/` and `/health`, while database-backed routes return `503`.
+<details>
+  <summary><strong>Common Troubleshooting Tips</strong></summary>
+  <br />
+  <ul>
+    <li><strong><code>API_JWT_KEY is not configured</code>:</strong> Run <code>python -c "import secrets; print(secrets.token_hex(32))"</code> and paste the output into <code>api/.env</code>.</li>
+    <li><strong><code>503 Database service is currently unavailable</code>:</strong> Confirm <code>SUPABASE_URL</code> and <code>SUPABASE_SERVICE_ROLE_KEY</code> in <code>api/.env</code> and verify <code>supabase/schema.sql</code> was executed.</li>
+    <li><strong>Judge returns <code>503</code> on Windows:</strong> Set <code>API_JUDGE_BACKEND=process</code> in <code>api/.env</code> (<code>bubblewrap</code> is Linux-only).</li>
+    <li><strong>PDF upload returns <code>422</code>:</strong> Either the file was blocked by the 3-Layer Academic Gatekeeper (non-study document / 0 readable chunks) or <code>tesseract-ocr</code> is missing for scanned slides.</li>
+    <li><strong>Stale Next.js chunks:</strong> Remove <code>web/.next</code> and restart <code>npm run web</code>.</li>
+  </ul>
+</details>
 
-## Execution
+### Testing & Linting
 
-Open **two terminals** at the repository root `AI_CS_Tutor/`:
+* **Backend (`api/` with `.venv` active):**
+  ```bash
+  pytest                     # Full test suite (Linux/Docker with bwrap & g++)
+  ruff check .               # Python linter
+  ruff format --check .      # Formatting verification
+  ```
+  *Windows local subset (skipping Linux `bubblewrap`/Docker GDB suites):*
+  ```powershell
+  .\.venv\Scripts\python.exe -m pytest -q --ignore=tests/manual --ignore=tests/module/evaluate_test.py --ignore=tests/api/evaluate_api_test.py --ignore=tests/visualizer_test.py
+  ```
 
-**Terminal 1 — Backend (port `8000`):**
+* **Frontend (`web/`):**
+  ```bash
+  npm run typecheck          # tsc --noEmit
+  npm run lint               # ESLint
+  npm run build              # Production Next.js build verification
+  ```
 
-```bash
-npm run api
-```
-
-Or run manually from `api/` with `.venv` active:
-
-```bash
-cd api
-uvicorn modules.api.__main__:app --reload --host 127.0.0.1 --port 8000
-```
-
-Verify:
-- API root: <http://127.0.0.1:8000/>
-- Health check: <http://127.0.0.1:8000/health>
-- OpenAPI Swagger UI: <http://127.0.0.1:8000/docs>
-
-**Terminal 2 — Frontend (port `3000`):**
-
-```bash
-npm run web
-```
-
-Or run manually from `web/`:
-
-```bash
-cd web
-npm run dev
-```
-
-Open <http://localhost:3000> in your browser.
-
-## Testing and Linting
-
-Run backend checks from `api/` with `.venv` active:
-
-```bash
-pytest                     # full suite (Linux/Docker with bwrap & g++)
-ruff check .               # lint
-ruff format --check .      # formatting check
-```
-
-On Windows local dev (skipping suites that require Linux `bubblewrap`/`g++` or Docker GDB):
-
-```powershell
-cd api
-.\.venv\Scripts\python.exe -m pytest -q --ignore=tests/manual --ignore=tests/module/evaluate_test.py --ignore=tests/api/evaluate_api_test.py --ignore=tests/visualizer_test.py
-```
-
-Frontend TypeScript check from `web/`:
-
-```bash
-cd web
-npx tsc --noEmit
-```
-
-## Docker
-
-Full stack via Docker Compose (from repository root):
-
-```bash
-docker compose --profile sandbox-build build cpp_tracer_image
-docker compose up --build
-```
-
-Backend container standalone:
-
-```bash
-cd api
-docker build -t offbyone-api .
-docker run --rm -p 8000:8000 --env-file .env \
-  --security-opt seccomp=unconfined \
-  offbyone-api
-```
-
-`--security-opt seccomp=unconfined` is needed on hosts whose default Docker seccomp profile blocks `CLONE_NEWUSER` required by `bubblewrap`. Do **not** run with `--privileged`.
-
-## Project Structure
+### Project Structure
 
 ```text
 AI_CS_Tutor/
-├── api/                         # FastAPI backend
-│   ├── modules/
-│   │   ├── api/                 # app factory, health, middleware wiring
-│   │   ├── authenticate/        # login, signup, refresh, guest, logout, JWT, deps
-│   │   ├── common/              # config, errors, responses, requests, telemetry
-│   │   ├── exercise/            # judge engine, sandbox, /exercise endpoints
-│   │   ├── gamification/        # GET /api/achievements
-│   │   ├── judge/               # legacy /api/code/* routes
-│   │   ├── lecture/             # groups, roadmap/tasks/quiz/progress, OCR
-│   │   ├── visualizer/          # POST /api/visualizer/trace
-│   │   ├── admin.py             # admin RBAC console (/api/admin/*)
-│   │   └── tutor.py             # OffByOne AI Socratic Tutor (SSE streaming)
-│   ├── services/
-│   │   ├── ai/                  # LLM client routing, language policy, fallback
-│   │   ├── database/            # DatabaseService facade & table mixins
-│   │   ├── document/            # PDF validation, extraction, selective OCR
-│   │   ├── exercise/            # C++ constraint validator
-│   │   ├── gamification/        # XP, levels, ranks & achievement evaluation
-│   │   ├── rag/                 # PDF chunking, 1024d embed, DAG/Sync/Capstone pipeline
-│   │   └── visualizer/          # Docker GDB runner & trace adapter
-│   ├── sandbox/cpp_tracer/      # Dockerfile + gdb_tracer.py
-│   ├── runtime/                 # generated judge/OCR files (git-ignored)
-│   ├── tests/                   # automated unit & API tests
-│   ├── Dockerfile
-│   ├── pyproject.toml
-│   └── requirements.txt
-├── docs/                        # Single Source of Truth documentation
-│   ├── README.md
-│   ├── setup-local.md
-│   ├── architecture.md
-│   ├── api-contract.md
-│   ├── database-schema.md
-│   └── REPORT_NOTES.md
-├── supabase/
-│   └── schema.sql               # Single consolidated PostgreSQL/Supabase DDL + RPCs + RLS
-├── scripts/                     # cross-platform dev runners (run.py, run.sh, run.ps1)
-├── web/                         # Next.js 16 frontend
-├── docker-compose.yml
-├── package.json
+├── api/                         # FastAPI backend (Python 3.12)
+│   ├── modules/                 # HTTP routers (authenticate, lecture, exercise, visualizer, tutor, gamification, admin)
+│   ├── services/                # Core domain logic (ai, rag, document, database, exercise, gamification, visualizer)
+│   ├── sandbox/cpp_tracer/      # Ephemeral GDB + LD_PRELOAD memory tracer Docker image
+│   ├── tests/                   # Unit, API, and manual benchmark suites
+│   └── Dockerfile
+├── docs/                        # Diátaxis documentation (tutorials, how-to, reference, explanation)
+│   └── diagrams/                # Editorial HTML/SVG sources + 4K PNG exports
+├── supabase/                    # Consolidated PostgreSQL/pgvector schema.sql + SQL migrations
+├── scripts/                     # Cross-platform dev runners
+├── web/                         # Next.js 16 App Router client (TypeScript, Tailwind CSS 4, Monaco, XYFlow)
+├── docker-compose.yml           # Production orchestration (cpp-tracer-builder + api + web)
 └── README.md
 ```
 
-## Troubleshooting
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
-- **`API_JWT_KEY is not configured` on login/signup:** Generate a key with `python -c "import secrets; print(secrets.token_hex(32))"` and set `API_JWT_KEY=...` in `api/.env`.
-- **`503 Database service is currently unavailable`:** Verify `SUPABASE_URL`, `SUPABASE_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` in `api/.env`, and ensure you ran [`supabase/schema.sql`](supabase/schema.sql) in Supabase SQL Editor.
-- **Judge returns `503` on Windows:** Set `API_JUDGE_BACKEND=process` in `api/.env` for local Windows development (`bubblewrap` requires Linux/Docker).
-- **PDF upload returns `422`:** The PDF contains scanned images without selectable text and `tesseract-ocr` / `tesseract-ocr-eng` is missing.
-- **Frontend `ChunkLoadError` or stale `.next` types:** Delete `web/.next` (`Remove-Item -Recurse -Force web\.next` on PowerShell), run `npm install`, and restart `npm run web`.
-- **Monaco Editor assets missing offline:** Copy `web/node_modules/monaco-editor/min/vs` to `web/public/monaco/vs`.
+---
 
+<!-- ROADMAP -->
+## Roadmap
+
+- [x] Multi-Group Course Management & `pgvector(1024)` RAG Isolation
+- [x] 3-Layer Fail-Closed Academic Document Gatekeeper & Selective OCR
+- [x] Two-Tier Lazy DAG Generation (`Node 01` Fast-Track + Background SSE Workers)
+- [x] 3-Stage Workspace (`01 Theory`, `02 Quiz`, `03 C++17 Coding`) & Practice Mode Regeneration
+- [x] Sandboxed Code Judge, Static Big-O Complexity Estimator & Docker GDB Step-by-Step Visualizer
+- [x] OffByOne Socratic AI Tutor, Tiered XP, 12 Achievements & Hint Tokens Economy
+- [x] Gmail OAuth 2.0 Email OTP Verification, Admin Console & Interactive RPG Onboarding Tour
+- [ ] Multi-Language Execution Sandbox Expansion (Python / Java memory visualizer support)
+- [ ] Instructor Analytics Dashboard & Shared Classroom Course Groups
+
+See the [open issues](https://github.com/YinceIuCode/AI_CS_Tutor/issues) for a full list of proposed features (and known issues).
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+---
+
+<!-- CONTRIBUTING -->
 ## Contributing
 
-This project is developed as a group assignment for the Computational Thinking course.
+Contributions are what make the open-source community such an amazing place to learn, inspire, and create. Any contributions you make are **greatly appreciated**.
 
-### Team Members
+1. Fork the Project
+2. Create your Feature Branch (`git checkout -b feat/amazing-feature`)
+3. Commit your Changes (`git commit -m 'feat: add amazing feature'`)
+4. Push to the Branch (`git push origin feat/amazing-feature`)
+5. Open a Pull Request
 
-| Name | Role |
-|---|---|
-| Hoàng Đức Vinh | Team Leader |
-| Võ Lê Hoàng | Member |
-| Trần Ngọc Nghĩa | Member |
-| Trần Quốc Dũng | Member |
-| Phạm Bạch Đăng Khoa | Member |
-| Phạm Trần Minh Tuấn | Member |
-| Trương Hoàng Long | Member |
+### Project Team
 
+| Member | Role |
+| :--- | :--- |
+| **Hoàng Đức Vinh** | Team Leader |
+| **Võ Lê Hoàng** | Member |
+| **Trần Ngọc Nghĩa** | Member |
+| **Trần Quốc Dũng** | Member |
+| **Phạm Bạch Đăng Khoa** | Member |
+| **Phạm Trần Minh Tuấn** | Member |
+| **Trương Hoàng Long** | Member |
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+---
+
+<!-- LICENSE -->
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for more information.
+Distributed under the MIT License. See [`LICENSE`](LICENSE) for more information.
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+---
+
+<!-- CONTACT -->
+## Contact
+
+* **Live Platform:** [https://offbyone-tutor.duckdns.org](https://offbyone-tutor.duckdns.org)
+* **Project Repository:** [https://github.com/YinceIuCode/AI_CS_Tutor](https://github.com/YinceIuCode/AI_CS_Tutor)
+* **Issue Tracker:** [https://github.com/YinceIuCode/AI_CS_Tutor/issues](https://github.com/YinceIuCode/AI_CS_Tutor/issues)
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+---
+
+<!-- ACKNOWLEDGMENTS -->
+## Acknowledgments
+
+* Computational Thinking Course — Faculty of Information Technology, VNUHCM - University of Science
+* [Supabase](https://supabase.com) & [`pgvector`](https://github.com/pgvector/pgvector)
+* [Monaco Editor](https://microsoft.github.io/monaco-editor/) & [React Flow (`@xyflow/react`)](https://reactflow.dev/)
+* [NVIDIA NIM](https://build.nvidia.com/) & [Ollama](https://ollama.com/)
+* [Diagram Design](https://github.com/cathrynlavery/diagram-design)
+* [Best-README-Template](https://github.com/othneildrew/Best-README-Template)
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+<!-- MARKDOWN LINKS & IMAGES -->
+<!-- https://www.markdownguide.org/basic-syntax/#reference-style-links -->
+[contributors-shield]: https://img.shields.io/github/contributors/YinceIuCode/AI_CS_Tutor.svg?style=for-the-badge
+[contributors-url]: https://github.com/YinceIuCode/AI_CS_Tutor/graphs/contributors
+[forks-shield]: https://img.shields.io/github/forks/YinceIuCode/AI_CS_Tutor.svg?style=for-the-badge
+[forks-url]: https://github.com/YinceIuCode/AI_CS_Tutor/network/members
+[stars-shield]: https://img.shields.io/github/stars/YinceIuCode/AI_CS_Tutor.svg?style=for-the-badge
+[stars-url]: https://github.com/YinceIuCode/AI_CS_Tutor/stargazers
+[issues-shield]: https://img.shields.io/github/issues/YinceIuCode/AI_CS_Tutor.svg?style=for-the-badge
+[issues-url]: https://github.com/YinceIuCode/AI_CS_Tutor/issues
+[license-shield]: https://img.shields.io/github/license/YinceIuCode/AI_CS_Tutor.svg?style=for-the-badge
+[license-url]: https://github.com/YinceIuCode/AI_CS_Tutor/blob/main/LICENSE
+[product-screenshot]: docs/diagrams/01-system-architecture.png
+
+[Next.js]: https://img.shields.io/badge/Next.js_16-000000?style=for-the-badge&logo=nextdotjs&logoColor=white
+[Next-url]: https://nextjs.org/
+[React.js]: https://img.shields.io/badge/React_19-20232A?style=for-the-badge&logo=react&logoColor=61DAFB
+[React-url]: https://react.dev/
+[TypeScript-badge]: https://img.shields.io/badge/TypeScript_5-3178C6?style=for-the-badge&logo=typescript&logoColor=white
+[TypeScript-url]: https://www.typescriptlang.org/
+[Tailwind-badge]: https://img.shields.io/badge/Tailwind_CSS_4-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white
+[Tailwind-url]: https://tailwindcss.com/
+[FastAPI-badge]: https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white
+[FastAPI-url]: https://fastapi.tiangolo.com/
+[Python-badge]: https://img.shields.io/badge/Python_3.12-3776AB?style=for-the-badge&logo=python&logoColor=white
+[Python-url]: https://www.python.org/
+[Supabase-badge]: https://img.shields.io/badge/Supabase_pgvector-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white
+[Supabase-url]: https://supabase.com/
+[Docker-badge]: https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white
+[Docker-url]: https://www.docker.com/
+[Cpp-badge]: https://img.shields.io/badge/C++17_%2F_GDB-00599C?style=for-the-badge&logo=cplusplus&logoColor=white
+[Cpp-url]: https://isocpp.org/

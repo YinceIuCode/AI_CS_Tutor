@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OffByOne AI · RAG Gatekeeper &amp; Lazy Roadmap Pipeline</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --color-paper:       #eef1f6;
+      --color-paper-2:     #e4e9f2;
+      --color-ink:         #111827;
+      --color-muted:       #4b5563;
+      --color-soft:        #525e70;
+      --color-rule:        rgba(17,24,39,0.12);
+      --color-rule-solid:  #cbd5e1;
+      --color-accent:      #4338ca;
+      --color-accent-tint: rgba(67,56,202,0.08);
+      --color-link:        #0369a1;
+      --font-sans:   'Geist', system-ui, sans-serif;
+      --font-serif:  'Instrument Serif', 'Noto Serif', 'Times New Roman', serif;
+      --font-mono:   'Geist Mono', ui-monospace, Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      min-height: 100vh;
+      padding: 3rem 2rem;
+      color: var(--color-ink);
+    }
+
+    .container { max-width: 1280px; margin: 0 auto; }
+
+    .header { margin-bottom: 2rem; }
+
+    .header-eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.75rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.85rem, 3vw + 1rem, 2.6rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.1;
+      color: var(--color-ink);
+      margin-bottom: 0.6rem;
+    }
+
+    .subtitle {
+      font-family: var(--font-sans);
+      font-size: 1rem;
+      line-height: 1.55;
+      color: var(--color-muted);
+      max-width: 68ch;
+    }
+
+    .diagram-container {
+      background: var(--color-paper-2);
+      border-radius: 8px;
+      border: 1px solid var(--color-rule);
+      padding: 1.5rem;
+      overflow-x: auto;
+    }
+
+    svg { width: 100%; min-width: 1280px; display: block; }
+
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+
+    .cards {
+      display: grid;
+      grid-template-columns: 1.15fr 1fr 0.85fr;
+      gap: 1rem;
+      margin-top: 1.5rem;
+    }
+
+    @media (max-width: 860px) {
+      .cards { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: #ffffff;
+      border-radius: 6px;
+      border: 1px solid var(--color-rule);
+      padding: 1.25rem;
+    }
+
+    .card .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.56rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      margin-bottom: 0.875rem;
+      padding-bottom: 0.875rem;
+      border-bottom: 1px solid rgba(17,24,39,0.08);
+    }
+
+    .card-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .card-dot.coral { background: var(--color-accent); }
+    .card-dot.ink   { background: var(--color-ink); }
+    .card-dot.link  { background: var(--color-link); }
+
+    .card h3 {
+      font-family: var(--font-sans);
+      font-size: 0.875rem;
+      font-weight: 600;
+      color: var(--color-ink);
+      letter-spacing: -0.005em;
+    }
+
+    .card ul {
+      list-style: none;
+      color: var(--color-muted);
+      font-size: 0.8125rem;
+      line-height: 1.55;
+    }
+
+    .card li {
+      margin-bottom: 0.35rem;
+      padding-left: 0.875rem;
+      position: relative;
+    }
+
+    .card li::before {
+      content: '—';
+      position: absolute;
+      left: 0;
+      color: rgba(17,24,39,0.28);
+      font-size: 0.75rem;
+    }
+
+    .footer {
+      margin-top: 2rem;
+      padding-top: 1.5rem;
+      border-top: 1px solid rgba(17,24,39,0.10);
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      letter-spacing: 0.06em;
+      color: var(--color-soft);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+
+    <div class="header">
+      <p class="header-eyebrow">02 · AI &amp; RAG Pipeline · OffByOne AI</p>
+      <h1>Fail-closed academic gatekeeper &amp; two-tier lazy DAG pipeline</h1>
+      <p class="subtitle">Uploaded PDFs must clear three validation gates before CPU delta-embedding; Tier-1 generates the course DAG skeleton, then unlocks Node 01 synchronously while remaining nodes stream in the background.</p>
+    </div>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="offbyone-rag-title offbyone-rag-desc">
+        <title id="offbyone-rag-title">RAG Gatekeeper and Multi-Tier Lazy Roadmap Pipeline</title>
+        <desc id="offbyone-rag-desc">Three-stage pipeline showing PDF extraction and 3-layer fail-closed gatekeeper, CPU bge-m3 vector indexing into Supabase pgvector with Tier-1 DAG skeleton generation, and Tier-2 priority Node 01 synthesis alongside background worker streaming.</desc>
+        <defs>
+          <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+            <circle cx="1" cy="1" r="0.9" fill="rgba(17,24,39,0.10)"/>
+          </pattern>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#4b5563"/>
+          </marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#4338ca"/>
+          </marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#0369a1"/>
+          </marker>
+        </defs>
+
+        <!-- Background -->
+        <rect width="1280" height="720" fill="#eef1f6"/>
+        <rect width="1280" height="720" fill="url(#dots)" opacity="0.55"/>
+
+        <!-- =================================================================
+             ZONES (3 pipeline stages, left → right)
+             ================================================================= -->
+
+        <!-- Stage 1: Fail-Closed Ingestion -->
+        <rect x="48" y="72" width="320" height="528" rx="8" fill="rgba(17,24,39,0.02)" stroke="rgba(17,24,39,0.14)" stroke-width="0.8"/>
+        <rect x="84" y="76" width="248" height="12" rx="2" fill="#eef1f6"/>
+        <text x="208" y="85" fill="#525e70" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">STAGE 1 · FAIL-CLOSED INGEST</text>
+
+        <!-- Stage 2: Vector Index & Tier-1 DAG -->
+        <rect x="468" y="72" width="356" height="528" rx="8" fill="rgba(17,24,39,0.02)" stroke="rgba(17,24,39,0.14)" stroke-width="0.8"/>
+        <rect x="524" y="76" width="244" height="12" rx="2" fill="#eef1f6"/>
+        <text x="646" y="85" fill="#525e70" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">STAGE 2 · PGVECTOR &amp; TIER-1 DAG</text>
+
+        <!-- Stage 3: Tier-2 Lazy Tasks & SSE -->
+        <rect x="888" y="72" width="348" height="528" rx="8" fill="rgba(17,24,39,0.02)" stroke="rgba(17,24,39,0.14)" stroke-width="0.8"/>
+        <rect x="936" y="76" width="252" height="12" rx="2" fill="#eef1f6"/>
+        <text x="1062" y="85" fill="#525e70" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">STAGE 3 · TIER-2 LAZY TASKS &amp; SSE</text>
+
+        <!-- =================================================================
+             CONNECTORS (11 orthogonal paths, behind nodes)
+             ================================================================= -->
+
+        <!-- 1. PDF Extract (208,192) → 3-Layer Gatekeeper (208,256) -->
+        <line x1="208" y1="192" x2="208" y2="256" stroke="#4b5563" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- 2. 3-Layer Gatekeeper (208,340) → HTTP 422 Rejected (208,412) -->
+        <line x1="208" y1="340" x2="208" y2="412" stroke="#4338ca" stroke-width="1.1" stroke-dasharray="4,3" marker-end="url(#arrow-accent)"/>
+
+        <!-- 3. 3-Layer Gatekeeper (316,296) → Delta CPU Embedder (496,152) [Focal pass] -->
+        <path d="M 316,296 H 372 Q 380,296 380,288 V 160 Q 380,152 388,152 H 496"
+              fill="none" stroke="#4338ca" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+
+        <!-- 4. Delta CPU Embedder (604,192) → Supabase pgvector Store (604,256) -->
+        <line x1="604" y1="192" x2="604" y2="256" stroke="#4b5563" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- 5. Supabase pgvector Store (604,340) → Tier-1 DAG Skeleton (604,412) -->
+        <line x1="604" y1="340" x2="604" y2="412" stroke="#4b5563" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- 6. Supabase pgvector Store (712,276) → Node 01 Priority Gen (912,208) -->
+        <path d="M 712,276 H 828 Q 836,276 836,268 V 216 Q 836,208 844,208 H 912"
+              fill="none" stroke="#4b5563" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- 7. Tier-1 DAG Skeleton (712,436) → Node 01 Priority Gen (912,244) [Focal fast-track] -->
+        <path d="M 712,436 H 848 Q 856,436 856,428 V 252 Q 856,244 864,244 H 912"
+              fill="none" stroke="#4338ca" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+
+        <!-- 8. Supabase pgvector Store (712,316) → Background Node Pool (912,360) [hops over x=856] -->
+        <path d="M 712,316 H 828 Q 836,316 836,324 V 352 Q 836,360 844,360 H 848 a 8,8 0 0,1 16,0 H 912"
+              fill="none" stroke="#4b5563" stroke-width="1.1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+
+        <!-- 9. Tier-1 DAG Skeleton (712,464) → Background Node Pool (912,392) -->
+        <path d="M 712,464 H 868 Q 876,464 876,456 V 400 Q 876,392 884,392 H 912"
+              fill="none" stroke="#4b5563" stroke-width="1.1" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+
+        <!-- 10. Background Node Pool (1016,416) → Live Skill Tree UI (1016,488) -->
+        <line x1="1016" y1="416" x2="1016" y2="488" stroke="#0369a1" stroke-width="1.1" stroke-dasharray="5,4" marker-end="url(#arrow-link)"/>
+
+        <!-- 11. Node 01 Priority Gen (1120,228) → Live Skill Tree UI (1120,524) [Focal immediate unlock] -->
+        <path d="M 1120,228 H 1132 Q 1140,228 1140,236 V 516 Q 1140,524 1132,524 H 1120"
+              fill="none" stroke="#4338ca" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+
+        <!-- =================================================================
+             CONNECTOR LABELS (opaque paper masks, 8px clear of strokes & zone borders)
+             ================================================================= -->
+
+        <!-- L1: PAGES + OCR -->
+        <rect x="216" y="218" width="84" height="12" rx="2" fill="#eef1f6"/>
+        <text x="258" y="227" fill="#525e70" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">PAGES + OCR</text>
+
+        <!-- L2: FAIL · 422 -->
+        <rect x="216" y="370" width="84" height="12" rx="2" fill="#eef1f6"/>
+        <text x="258" y="379" fill="#4338ca" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">FAIL · 422</text>
+
+        <!-- L3: PASS · OK (sits cleanly in open corridor x=388..460 between Stage 1 & Stage 2) -->
+        <rect x="388" y="216" width="72" height="12" rx="2" fill="#eef1f6"/>
+        <text x="424" y="225" fill="#4338ca" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">PASS · OK</text>
+
+        <!-- L4: UPSERT 1024D -->
+        <rect x="612" y="218" width="92" height="12" rx="2" fill="#eef1f6"/>
+        <text x="658" y="227" fill="#525e70" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">UPSERT 1024D</text>
+
+        <!-- L5: OUTLINE + RAG -->
+        <rect x="612" y="370" width="96" height="12" rx="2" fill="#eef1f6"/>
+        <text x="660" y="379" fill="#525e70" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">OUTLINE + RAG</text>
+
+        <!-- L6: CHUNKS >=0.35 (cleanly inside Stage 2 right lane x=720..816, 8px above y=276) -->
+        <rect x="720" y="256" width="92" height="12" rx="2" fill="#eef1f6"/>
+        <text x="766" y="265" fill="#525e70" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">CHUNKS ≥0.35</text>
+
+        <!-- L7: SYNC NODE 01 (cleanly inside Stage 2 right lane x=720..812, 8px above y=436) -->
+        <rect x="720" y="416" width="92" height="12" rx="2" fill="#eef1f6"/>
+        <text x="766" y="425" fill="#4338ca" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">SYNC NODE 01</text>
+
+        <!-- L8: BATCH RAG (cleanly inside Stage 2 right lane x=724..804, 8px above y=316) -->
+        <rect x="724" y="296" width="80" height="12" rx="2" fill="#eef1f6"/>
+        <text x="764" y="305" fill="#525e70" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">BATCH RAG</text>
+
+        <!-- L9: ASYNC NODES 2+ (cleanly inside Stage 2 right lane x=720..816, 8px below y=464) -->
+        <rect x="720" y="472" width="96" height="12" rx="2" fill="#eef1f6"/>
+        <text x="768" y="481" fill="#525e70" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">ASYNC NODES 2+</text>
+
+        <!-- L10: SSE LIVE PUSH -->
+        <rect x="1024" y="446" width="92" height="12" rx="2" fill="#eef1f6"/>
+        <text x="1070" y="455" fill="#0369a1" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">SSE LIVE PUSH</text>
+
+        <!-- L11: READY · ~2M -->
+        <rect x="1148" y="372" width="80" height="12" rx="2" fill="#eef1f6"/>
+        <text x="1188" y="381" fill="#4338ca" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">READY · ~2M</text>
+
+        <!-- =================================================================
+             PIPELINE NODES (9 nodes total)
+             ================================================================= -->
+
+        <!-- N1: PDF Extract & OCR (input) -->
+        <rect x="100" y="116" width="216" height="76" rx="6" fill="#eef1f6"/>
+        <rect x="100" y="116" width="216" height="76" rx="6" fill="rgba(75,85,99,0.09)" stroke="#525e70" stroke-width="1"/>
+        <rect x="108" y="124" width="32" height="12" rx="2" fill="transparent" stroke="rgba(82,94,112,0.45)" stroke-width="0.8"/>
+        <text x="124" y="133" fill="#525e70" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">PDF</text>
+        <text x="208" y="156" fill="#111827" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">PDF Extract &amp; OCR</text>
+        <text x="208" y="172" fill="#4b5563" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">PyMuPDF · Tesseract Scan</text>
+
+        <!-- N2: 3-Layer Gatekeeper (FOCAL #1) -->
+        <rect x="100" y="256" width="216" height="84" rx="6" fill="#eef1f6"/>
+        <rect x="100" y="256" width="216" height="84" rx="6" fill="rgba(67,56,202,0.08)" stroke="#4338ca" stroke-width="1.2"/>
+        <rect x="108" y="264" width="36" height="12" rx="2" fill="transparent" stroke="rgba(67,56,202,0.55)" stroke-width="0.8"/>
+        <text x="126" y="273" fill="#4338ca" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">GATE</text>
+        <text x="208" y="296" fill="#111827" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">3-Layer Gatekeeper</text>
+        <text x="208" y="312" fill="#4b5563" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">L1 Volume · L2 Admin Regex</text>
+        <text x="208" y="326" fill="#525e70" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">L3 Fast LLM Classifier</text>
+
+        <!-- N3: HTTP 422 Rejected (security/blocked) -->
+        <rect x="100" y="412" width="216" height="76" rx="6" fill="#eef1f6"/>
+        <rect x="100" y="412" width="216" height="76" rx="6" fill="rgba(67,56,202,0.05)" stroke="rgba(67,56,202,0.50)" stroke-width="1" stroke-dasharray="4,4"/>
+        <rect x="108" y="420" width="36" height="12" rx="2" fill="transparent" stroke="rgba(67,56,202,0.45)" stroke-width="0.8"/>
+        <text x="126" y="429" fill="#4338ca" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DENY</text>
+        <text x="208" y="452" fill="#111827" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">HTTP 422 Rejected</text>
+        <text x="208" y="468" fill="#4b5563" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">0 Chunks · Group Rollback</text>
+
+        <!-- N4: Delta CPU Embedder (backend) -->
+        <rect x="496" y="116" width="216" height="76" rx="6" fill="#eef1f6"/>
+        <rect x="496" y="116" width="216" height="76" rx="6" fill="#ffffff" stroke="#111827" stroke-width="1"/>
+        <rect x="504" y="124" width="36" height="12" rx="2" fill="transparent" stroke="rgba(17,24,39,0.40)" stroke-width="0.8"/>
+        <text x="522" y="133" fill="#111827" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">EMB</text>
+        <text x="604" y="156" fill="#111827" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Delta CPU Embedder</text>
+        <text x="604" y="172" fill="#4b5563" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">bge-m3 (CPU) · SHA-256</text>
+
+        <!-- N5: Supabase pgvector Store (store) -->
+        <rect x="496" y="256" width="216" height="84" rx="6" fill="#eef1f6"/>
+        <rect x="496" y="256" width="216" height="84" rx="6" fill="rgba(17,24,39,0.05)" stroke="#4b5563" stroke-width="1"/>
+        <rect x="504" y="264" width="28" height="12" rx="2" fill="transparent" stroke="rgba(75,85,99,0.50)" stroke-width="0.8"/>
+        <text x="518" y="273" fill="#4b5563" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">VEC</text>
+        <text x="604" y="296" fill="#111827" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Supabase pgvector Store</text>
+        <text x="604" y="312" fill="#4b5563" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">document_chunks · 1024-dim</text>
+        <text x="604" y="326" fill="#525e70" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">match_group_chunks RPC</text>
+
+        <!-- N6: Tier-1 DAG Skeleton (backend) -->
+        <rect x="496" y="412" width="216" height="76" rx="6" fill="#eef1f6"/>
+        <rect x="496" y="412" width="216" height="76" rx="6" fill="#ffffff" stroke="#111827" stroke-width="1"/>
+        <rect x="504" y="420" width="32" height="12" rx="2" fill="transparent" stroke="rgba(17,24,39,0.40)" stroke-width="0.8"/>
+        <text x="520" y="429" fill="#111827" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DAG</text>
+        <text x="604" y="452" fill="#111827" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Tier-1 DAG Skeleton</text>
+        <text x="604" y="468" fill="#4b5563" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">Strong LLM · +Capstone Node</text>
+
+        <!-- N7: Node 01 Priority Gen (FOCAL #2) -->
+        <rect x="912" y="184" width="208" height="84" rx="6" fill="#eef1f6"/>
+        <rect x="912" y="184" width="208" height="84" rx="6" fill="rgba(67,56,202,0.08)" stroke="#4338ca" stroke-width="1.2"/>
+        <rect x="920" y="192" width="36" height="12" rx="2" fill="transparent" stroke="rgba(67,56,202,0.55)" stroke-width="0.8"/>
+        <text x="938" y="201" fill="#4338ca" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">SYNC</text>
+        <text x="1016" y="224" fill="#111827" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Node 01 Priority Gen</text>
+        <text x="1016" y="240" fill="#4b5563" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">Theory → 6-Q Quiz || C++17</text>
+        <text x="1016" y="254" fill="#525e70" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">INITIAL_READY_COUNT = 1</text>
+
+        <!-- N8: Background Node Pool (optional/async) -->
+        <rect x="912" y="336" width="208" height="80" rx="6" fill="#eef1f6"/>
+        <rect x="912" y="336" width="208" height="80" rx="6" fill="rgba(17,24,39,0.02)" stroke="rgba(17,24,39,0.28)" stroke-width="1" stroke-dasharray="4,3"/>
+        <rect x="920" y="344" width="36" height="12" rx="2" fill="transparent" stroke="rgba(17,24,39,0.25)" stroke-width="0.8"/>
+        <text x="938" y="353" fill="#525e70" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">POOL</text>
+        <text x="1016" y="376" fill="#111827" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Background Node Pool</text>
+        <text x="1016" y="392" fill="#4b5563" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">Nodes 02..N · Semaphore(2)</text>
+        <text x="1016" y="404" fill="#525e70" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">Capstone: 8+7 Quiz Batches</text>
+
+        <!-- N9: Live Skill Tree & UI (input/client) -->
+        <rect x="912" y="488" width="208" height="76" rx="6" fill="#eef1f6"/>
+        <rect x="912" y="488" width="208" height="76" rx="6" fill="rgba(75,85,99,0.09)" stroke="#525e70" stroke-width="1"/>
+        <rect x="920" y="496" width="28" height="12" rx="2" fill="transparent" stroke="rgba(82,94,112,0.45)" stroke-width="0.8"/>
+        <text x="934" y="505" fill="#525e70" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">UI</text>
+        <text x="1016" y="528" fill="#111827" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Live Skill Tree &amp; UI</text>
+        <text x="1016" y="544" fill="#4b5563" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">Instant Start · Grounded Tag</text>
+
+        <!-- =================================================================
+             LEGEND STRIP
+             ================================================================= -->
+        <line x1="48" y1="644" x2="1232" y2="644" stroke="rgba(17,24,39,0.12)" stroke-width="0.8"/>
+        <text x="48" y="660" fill="#4b5563" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">LEGEND</text>
+
+        <rect x="48" y="676" width="14" height="10" rx="2" fill="rgba(67,56,202,0.08)" stroke="#4338ca" stroke-width="1.2"/>
+        <text x="68" y="685" fill="#4b5563" font-size="8.5" font-family="'Geist', sans-serif">Focal Gate / Priority Gen</text>
+
+        <rect x="224" y="676" width="14" height="10" rx="2" fill="#ffffff" stroke="#111827" stroke-width="1"/>
+        <text x="244" y="685" fill="#4b5563" font-size="8.5" font-family="'Geist', sans-serif">Pipeline Compute</text>
+
+        <rect x="368" y="676" width="14" height="10" rx="2" fill="rgba(17,24,39,0.05)" stroke="#4b5563" stroke-width="1"/>
+        <text x="388" y="685" fill="#4b5563" font-size="8.5" font-family="'Geist', sans-serif">pgvector Store</text>
+
+        <rect x="496" y="676" width="14" height="10" rx="2" fill="rgba(17,24,39,0.02)" stroke="rgba(17,24,39,0.28)" stroke-width="1" stroke-dasharray="4,3"/>
+        <text x="516" y="685" fill="#4b5563" font-size="8.5" font-family="'Geist', sans-serif">Async Worker</text>
+
+        <rect x="628" y="676" width="14" height="10" rx="2" fill="rgba(67,56,202,0.05)" stroke="rgba(67,56,202,0.50)" stroke-width="1" stroke-dasharray="3,3"/>
+        <text x="648" y="685" fill="#4b5563" font-size="8.5" font-family="'Geist', sans-serif">Fail-Closed 422</text>
+
+        <line x1="772" y1="681" x2="796" y2="681" stroke="#4338ca" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+        <text x="804" y="685" fill="#4b5563" font-size="8.5" font-family="'Geist', sans-serif">Critical Path (Node 01)</text>
+
+        <line x1="964" y1="681" x2="988" y2="681" stroke="#0369a1" stroke-width="1.1" stroke-dasharray="5,4" marker-end="url(#arrow-link)"/>
+        <text x="996" y="685" fill="#4b5563" font-size="8.5" font-family="'Geist', sans-serif">SSE Stream</text>
+
+        <line x1="1096" y1="681" x2="1120" y2="681" stroke="#4b5563" stroke-width="1.1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+        <text x="1128" y="685" fill="#4b5563" font-size="8.5" font-family="'Geist', sans-serif">Background Batch</text>
+      </svg>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <p class="eyebrow">GATE 01 · FAIL-CLOSED GUARDRAIL</p>
+        <div class="card-header">
+          <span class="card-dot coral"></span>
+          <h3>3-Layer Academic Document Gatekeeper</h3>
+        </div>
+        <ul>
+          <li><strong>Layer 1 (Volume):</strong> Rejects empty scans, 0-chunk files, or extracted text shorter than 300 clean characters.</li>
+          <li><strong>Layer 2 (Admin Regex):</strong> Blocks transcripts, certificates, resumes/CVs, and invoices with zero LLM latency.</li>
+          <li><strong>Layer 3 (Fast LLM):</strong> Validates academic structure; rejected uploads abort before vector write and roll back auto-created empty groups.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <p class="eyebrow">STRICT GROUNDING &amp; DEDUP</p>
+        <div class="card-header">
+          <span class="card-dot ink"></span>
+          <h3>CPU Delta Embeddings &amp; Thresholding</h3>
+        </div>
+        <ul>
+          <li><code>bge-m3</code> runs forced on CPU (<code>num_gpu: 0</code>) so background PDF indexing never evicts GPU LLMs on 6 GB VRAM hosts.</li>
+          <li><code>document_chunks</code> deduplicates globally via <code>UNIQUE (file_hash, chunk_index)</code> and SHA-256 <code>content_hash</code>.</li>
+          <li>Nodes whose retrieved chunks fall below cosine similarity <code>0.35</code> are marked <code>ungrounded</code> rather than hallucinated.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <p class="eyebrow">PERCEIVED PERFORMANCE</p>
+        <div class="card-header">
+          <span class="card-dot link"></span>
+          <h3>Node 01 Fast-Track &amp; Parallel Branches</h3>
+        </div>
+        <ul>
+          <li>Inside each node, <code>01 Theory → 02 Quiz</code> runs concurrently alongside <code>03 Coding</code>; Capstone quizzes split into <code>8 + 7</code> parallel batches.</li>
+          <li><code>_INITIAL_READY_NODE_COUNT = 1</code> returns <code>ready: true</code> as soon as Node 01 completes (~2–3 min).</li>
+          <li>Remaining nodes build via per-node locks and <code>Semaphore</code> workers, pushing live status over SSE.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="footer">
+      <span>OffByOne AI (AI_CS_Tutor) · 02 RAG Gatekeeper &amp; Lazy Roadmap Pipeline</span>
+      <span>Skin: OffByOne Slate/Indigo · Preset: doc-wide (1280×720)</span>
+    </div>
+
+  </div>
+</body>
+</html>
