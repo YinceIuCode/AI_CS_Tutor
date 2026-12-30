@@ -155,10 +155,19 @@ def test_generate_coding_task_enforces_prompt_rules_sanitizes_starter_and_hides_
                 "    return 0;\n"
                 "}\n"
             ),
-            "referenceSolution": "long long fastPow(long long a, int n) { return n ? a * fastPow(a, n - 1) : 1; }",
+            "reference_solution": (
+                "#include <iostream>\n"
+                "long long fastPow(long long a, int n) { return n ? a * fastPow(a, n - 1) : 1; }\n"
+                "int main() {\n"
+                "    long long a; int n;\n"
+                "    std::cin >> a >> n;\n"
+                "    std::cout << fastPow(a, n) << '\\n';\n"
+                "    return 0;\n"
+                "}\n"
+            ),
             "testCases": [
-                {"label": "Sample 1", "input": "2 3", "expectedOutput": "8", "isPublic": True},
-                {"label": "Hidden 1", "input": "3 4", "expectedOutput": "81", "isPublic": False},
+                {"label": "Sample 1", "input": "2 3", "expectedOutput": "WRONG", "isPublic": True},
+                {"label": "Hidden 1", "input": "3 4", "expectedOutput": "WRONG", "isPublic": False},
             ],
         }
 
@@ -176,8 +185,11 @@ def test_generate_coding_task_enforces_prompt_rules_sanitizes_starter_and_hides_
     assert "if (n == 0)" not in content["starterCode"]
     assert "a * fastPow(a, n - 1)" not in content["starterCode"]
     assert "// TODO: Your code here" in content["starterCode"]
-    assert "referenceSolution" in content
+    assert "referenceSolution" not in content
+    assert "reference_solution" not in content
+    assert [tc["expectedOutput"] for tc in content["testCases"]] == ["8", "81"]
 
     _sanitize_coding_content(content)
     assert "referenceSolution" not in content
+    assert "reference_solution" not in content
     assert len(content["testCases"]) == 1

@@ -3021,11 +3021,12 @@ def _generate_node_tasks_locked(
                 "and 1 default return statement if non-void (e.g. 'return 0;', 'return false;', 'return \"\";', 'return {};').\n"
                 "- Put only stdin/stdout I/O and the function/class usage inside main().\n"
                 "- ABSOLUTELY NO solution logic inside starterCode (NO business-logic if/else, NO solution loops, NO recursive solution calls, NO std::transform).\n"
-                "- Put the full working solution ONLY in the separate 'referenceSolution' key, NEVER in 'starterCode'.\n"
+                "- Put the full working solution ONLY in the separate 'reference_solution' key (matching starterCode's exact stdin/stdout format and compiling cleanly with g++ -std=c++17 -O2 -Werror=vla), NEVER in 'starterCode'.\n"
+                "- DETERMINISM & BOUNDS: The problem MUST have a single, unique deterministic output for every valid input (avoid multiple valid answers or tie-breaking ambiguity), and EVERY test case input MUST fit well within the array/buffer size limits declared in 'starterCode'.\n"
                 "- FORMATTING FOR 'problemStatement': Output pure Markdown ONLY (use '\\n\\n' for paragraphs, '**bold**' for emphasis, and wrap C++ header names in backticks such as `<iostream>`, `<iomanip>`, `<vector>`). NEVER output raw HTML tags like <br>, <b>, <strong>, <i>, or <p>.\n"
                 "Return ONLY valid JSON with keys: 'title', 'language' ('C++'), 'problemStatement', "
                 "'constraints' (object with keys 'allowed_headers': [str], 'forbidden_headers': [str], 'forbidden_keywords': [str], 'rule_summary': str), "
-                "'starterCode' (str), 'referenceSolution' (str), "
+                "'starterCode' (str), 'reference_solution' (str), "
                 "'testCases' (3 to 5 objects with 'label', 'input', 'expectedOutput', 'isPublic': bool).\n"
                 f"{content_lang_policy}\n"
                 "When writing LaTeX math inside JSON strings, ALWAYS escape backslashes as '\\\\'."
@@ -3094,6 +3095,66 @@ def _generate_node_tasks_locked(
             else:
                 normalized_constraints = []
 
+            raw_test_cases = (
+                coding_raw.get("testCases")
+                if isinstance(coding_raw.get("testCases"), list)
+                else []
+            )
+            reference_solution = str(
+                coding_raw.get("reference_solution")
+                or coding_raw.get("referenceSolution")
+                or ""
+            ).strip()
+            problem_statement_md = normalize_problem_markdown(
+                str(coding_raw.get("problemStatement") or f"Implement {label}.")
+            )
+
+            verified_test_cases = raw_test_cases
+            if reference_solution and raw_test_cases:
+                from services.exercise.oracle import verify_coding_test_cases_with_oracle
+
+                async def _repair_oracle_solution(err_summary: str) -> str | None:
+                    repair_sys = (
+                        "You are an expert C++17 engineer. Fix the provided reference_solution so it "
+                        "compiles cleanly with `g++ -std=c++17 -O2 -Werror=vla` (NO VLAs), matches the "
+                        "exact stdin/stdout format of starterCode, and passes all test inputs without errors.\n"
+                        "Return ONLY valid JSON with a single key: 'reference_solution' (string)."
+                    )
+                    repair_user = (
+                        f"Problem Statement:\n{problem_statement_md[:2000]}\n\n"
+                        f"Starter Code:\n```cpp\n{starter_code[:1500]}\n```\n\n"
+                        f"Failed reference_solution:\n```cpp\n{reference_solution[:2500]}\n```\n\n"
+                        f"Sandbox Error:\n{err_summary[:500]}\n\n"
+                        "Return ONLY JSON: {\"reference_solution\": \"...\"}"
+                    )
+                    repaired = await acall_llm_json(
+                        repair_sys,
+                        repair_user,
+                        temperature=0.15,
+                        route="strong",
+                        disable_thinking=True,
+                        max_tokens=2000,
+                    )
+                    if isinstance(repaired, dict):
+                        fixed = str(
+                            repaired.get("reference_solution")
+                            or repaired.get("referenceSolution")
+                            or ""
+                        ).strip()
+                        return fixed or None
+                    return None
+
+                oracle_result = await verify_coding_test_cases_with_oracle(
+                    reference_solution,
+                    raw_test_cases,
+                    retry_fix_fn=_repair_oracle_solution,
+                    node_id=node_id,
+                )
+                verified_test_cases = oracle_result.test_cases
+
+            if _is_stale():
+                return
+
             problem_history = merge_problem_history(
                 existing_by_type.get("coding"),
                 max_items=MAX_PROBLEM_HISTORY,
@@ -3101,21 +3162,10 @@ def _generate_node_tasks_locked(
             coding_content = {
                 "problemId": generate_problem_id(),
                 "language": str(coding_raw.get("language") or "C++"),
-                "problemStatement": normalize_problem_markdown(
-                    str(coding_raw.get("problemStatement") or f"Implement {label}.")
-                ),
+                "problemStatement": problem_statement_md,
                 "constraints": normalized_constraints,
                 "starterCode": starter_code,
-                **(
-                    {"referenceSolution": str(coding_raw["referenceSolution"])}
-                    if coding_raw.get("referenceSolution")
-                    else {}
-                ),
-                "testCases": (
-                    coding_raw.get("testCases")
-                    if isinstance(coding_raw.get("testCases"), list)
-                    else []
-                ),
+                "testCases": verified_test_cases,
                 "groundingStatus": grounding_status,
                 **({"problemHistory": problem_history} if problem_history else {}),
             }
