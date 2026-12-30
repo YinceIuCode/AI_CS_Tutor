@@ -569,11 +569,27 @@ def submit_code(
 
     user_id = str(current_user["id"])
     prev_progress: dict[str, Any] | None = None
-    if result.verdict is Verdict.AC:
-        try:
-            prev_progress = DatabaseService.get_user_progress(user_id)
-        except DatabaseError:
-            prev_progress = None
+    try:
+        prev_progress = DatabaseService.get_user_progress(user_id)
+    except DatabaseError:
+        prev_progress = None
+
+    prev_completed_raw = (prev_progress or {}).get("completed_tasks")
+    prev_completed = (
+        {str(k): True for k, v in prev_completed_raw.items() if v}
+        if isinstance(prev_completed_raw, dict)
+        else {}
+    )
+    already_completed = bool(prev_completed.get(payload.taskId))
+
+    prev_drafts_raw = (prev_progress or {}).get("code_drafts")
+    merged_drafts = dict(prev_drafts_raw) if isinstance(prev_drafts_raw, dict) else {}
+    existing_draft = merged_drafts.get(payload.taskId)
+    prev_attempts = (
+        int(existing_draft.get("passedAttempts") or existing_draft.get("attempts") or 0)
+        if isinstance(existing_draft, dict)
+        else 0
+    )
 
     submission_id, recorded = _persist_submission(
         user_id=user_id,
@@ -592,20 +608,62 @@ def submit_code(
         "completedNode": None,
         "nextNodes": [],
     }
-    if result.verdict is Verdict.AC:
-        prev_completed = (prev_progress or {}).get("completed_tasks") or {}
-        if not bool(prev_completed.get(payload.taskId)):
-            _mark_task_completed(user_id=user_id, task_id=payload.taskId)
-        new_completed = {**prev_completed, payload.taskId: True}
-        rewards = evaluate_task_completion_rewards(
-            user_id,
-            task_id=payload.taskId,
-            event_type="coding_accepted",
-            prev_completed_tasks=prev_completed,
-            new_completed_tasks=new_completed,
-            progress_row=prev_progress,
-            node_metrics=payload.nodeMetrics,
-        )
+    if already_completed:
+        attempt_count = max(1, prev_attempts)
+        attempts_frozen = True
+        if result.verdict is Verdict.AC:
+            new_completed = {**prev_completed, payload.taskId: True}
+            rewards = evaluate_task_completion_rewards(
+                user_id,
+                task_id=payload.taskId,
+                event_type="coding_accepted",
+                prev_completed_tasks=prev_completed,
+                new_completed_tasks=new_completed,
+                progress_row=prev_progress,
+                node_metrics=payload.nodeMetrics,
+            )
+    else:
+        attempt_count = prev_attempts + 1
+        draft_entry = dict(existing_draft) if isinstance(existing_draft, dict) else {}
+        draft_entry["attempts"] = attempt_count
+        if result.verdict is Verdict.AC:
+            attempts_frozen = True
+            draft_entry["passedAttempts"] = attempt_count
+            if submission_id:
+                draft_entry["passedSubmissionId"] = submission_id
+            merged_drafts[payload.taskId] = draft_entry
+            new_completed = {**prev_completed, payload.taskId: True}
+            try:
+                DatabaseService.upsert_user_progress(
+                    {
+                        "user_id": user_id,
+                        "completed_tasks": new_completed,
+                        "code_drafts": merged_drafts,
+                    }
+                )
+            except DatabaseError:
+                _mark_task_completed(user_id=user_id, task_id=payload.taskId)
+            rewards = evaluate_task_completion_rewards(
+                user_id,
+                task_id=payload.taskId,
+                event_type="coding_accepted",
+                prev_completed_tasks=prev_completed,
+                new_completed_tasks=new_completed,
+                progress_row=prev_progress,
+                node_metrics=payload.nodeMetrics,
+            )
+        else:
+            attempts_frozen = False
+            merged_drafts[payload.taskId] = draft_entry
+            try:
+                DatabaseService.upsert_user_progress(
+                    {
+                        "user_id": user_id,
+                        "code_drafts": merged_drafts,
+                    }
+                )
+            except DatabaseError:
+                pass
 
     response = _execution_payload(
         result=result,
@@ -618,6 +676,9 @@ def submit_code(
     response["recorded"] = recorded
     response["problemId"] = problem_id
     response["isArchivedProblem"] = is_archived
+    response["attempts"] = attempt_count
+    response["attemptsFrozen"] = attempts_frozen
+    response["taskCompleted"] = already_completed or (result.verdict is Verdict.AC)
     response.update(rewards)
     return success_response(data=response, message="Submission graded.")
 

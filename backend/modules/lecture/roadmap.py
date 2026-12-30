@@ -651,7 +651,7 @@ def _persist_verified_quiz_completion(
     task_id: str,
     quiz_answer_record: dict[str, Any] | None = None,
     node_metrics: dict[str, Any] | None = None,
-) -> tuple[dict[str, bool], dict[str, Any]]:
+) -> tuple[dict[str, bool], dict[str, Any], int]:
     prev_progress: dict[str, Any] | None = None
     try:
         prev_progress = DatabaseService.get_user_progress(user_id)
@@ -664,12 +664,39 @@ def _persist_verified_quiz_completion(
         if isinstance(prev_completed_raw, dict)
         else {}
     )
+    already_completed = bool(prev_completed.get(str(task_id)))
     new_completed = {**prev_completed, str(task_id): True}
 
     prev_quiz_raw = (prev_progress or {}).get("quiz_answers")
     merged_quiz = dict(prev_quiz_raw) if isinstance(prev_quiz_raw, dict) else {}
+    existing_entry = merged_quiz.get(str(task_id))
+    prev_attempts = (
+        int(existing_entry.get("attempts") or 0)
+        if isinstance(existing_entry, dict)
+        else 0
+    )
+
+    if already_completed:
+        frozen_attempts = max(1, prev_attempts)
+        rewards = evaluate_task_completion_rewards(
+            user_id,
+            task_id=task_id,
+            event_type="quiz_passed",
+            prev_completed_tasks=prev_completed,
+            new_completed_tasks=new_completed,
+            quiz_answers=merged_quiz,
+            progress_row=prev_progress,
+            node_metrics=node_metrics,
+        )
+        return new_completed, rewards, frozen_attempts
+
+    next_attempts = prev_attempts + 1
     if quiz_answer_record is not None:
-        merged_quiz[str(task_id)] = quiz_answer_record
+        merged_quiz[str(task_id)] = {
+            **quiz_answer_record,
+            "attempts": next_attempts,
+            "passedAttempts": next_attempts,
+        }
 
     update_payload: dict[str, Any] = {
         "user_id": user_id,
@@ -692,7 +719,54 @@ def _persist_verified_quiz_completion(
         progress_row=prev_progress,
         node_metrics=node_metrics,
     )
-    return new_completed, rewards
+    return new_completed, rewards, next_attempts
+
+
+def _record_failed_quiz_attempt(
+    *,
+    user_id: str,
+    task_id: str,
+) -> tuple[dict[str, bool], int, bool]:
+    prev_progress: dict[str, Any] | None = None
+    try:
+        prev_progress = DatabaseService.get_user_progress(user_id)
+    except DatabaseError:
+        prev_progress = None
+
+    prev_completed_raw = (prev_progress or {}).get("completed_tasks")
+    completed_tasks = (
+        {str(k): True for k, v in prev_completed_raw.items() if v}
+        if isinstance(prev_completed_raw, dict)
+        else {}
+    )
+    already_completed = bool(completed_tasks.get(str(task_id)))
+
+    prev_quiz_raw = (prev_progress or {}).get("quiz_answers")
+    merged_quiz = dict(prev_quiz_raw) if isinstance(prev_quiz_raw, dict) else {}
+    existing_entry = merged_quiz.get(str(task_id))
+    prev_attempts = (
+        int(existing_entry.get("attempts") or 0)
+        if isinstance(existing_entry, dict)
+        else 0
+    )
+
+    if already_completed:
+        return completed_tasks, max(1, prev_attempts), True
+
+    next_attempts = prev_attempts + 1
+    next_entry = dict(existing_entry) if isinstance(existing_entry, dict) else {}
+    next_entry["attempts"] = next_attempts
+    merged_quiz[str(task_id)] = next_entry
+    try:
+        DatabaseService.upsert_user_progress(
+            {
+                "user_id": user_id,
+                "quiz_answers": merged_quiz,
+            }
+        )
+    except DatabaseError:
+        pass
+    return completed_tasks, next_attempts, False
 
 
 @router.post("/quiz/evaluate")
@@ -775,7 +849,7 @@ def evaluate_quiz(
             "capstoneProgress": None,
         }
         if passed:
-            completed_tasks, rewards = _persist_verified_quiz_completion(
+            completed_tasks, rewards, attempt_count = _persist_verified_quiz_completion(
                 user_id=user_id,
                 task_id=request.taskId,
                 quiz_answer_record={
@@ -785,14 +859,12 @@ def evaluate_quiz(
                 },
                 node_metrics=request.nodeMetrics,
             )
+            attempts_frozen = True
         else:
-            try:
-                existing = DatabaseService.get_user_progress(user_id) or {}
-                raw_done = existing.get("completed_tasks") or {}
-                if isinstance(raw_done, dict):
-                    completed_tasks = {str(k): True for k, v in raw_done.items() if v}
-            except DatabaseError:
-                completed_tasks = {}
+            completed_tasks, attempt_count, attempts_frozen = _record_failed_quiz_attempt(
+                user_id=user_id,
+                task_id=request.taskId,
+            )
 
         return success_response(
             {
@@ -802,6 +874,8 @@ def evaluate_quiz(
                 "requiredPass": required_pass,
                 "results": results_map,
                 "completedTasks": completed_tasks,
+                "attempts": attempt_count,
+                "attemptsFrozen": attempts_frozen,
                 "rewards": rewards,
                 **rewards,
             }
@@ -830,7 +904,7 @@ def evaluate_quiz(
         "explanation": explanation if is_correct else "",
     }
     if is_correct and len(questions) <= 1:
-        completed_tasks, rewards = _persist_verified_quiz_completion(
+        completed_tasks, rewards, attempt_count = _persist_verified_quiz_completion(
             user_id=user_id,
             task_id=request.taskId,
             quiz_answer_record={
@@ -844,6 +918,8 @@ def evaluate_quiz(
             {
                 "passed": True,
                 "completedTasks": completed_tasks,
+                "attempts": attempt_count,
+                "attemptsFrozen": True,
                 "rewards": rewards,
                 **rewards,
             }
@@ -938,6 +1014,47 @@ def get_user_progress_legacy(user_id: str, current_user: dict = Depends(get_curr
     )
 
 
+def _merge_quiz_answers_preserving_passed(
+    prev_quiz: dict[str, Any],
+    incoming_quiz: dict[str, Any],
+    completed_map: dict[str, bool],
+) -> dict[str, Any]:
+    merged = dict(prev_quiz)
+    for k, v in incoming_quiz.items():
+        key = str(k)
+        prev_entry = merged.get(key)
+        if completed_map.get(key) and isinstance(prev_entry, dict) and prev_entry.get("passedAttempts"):
+            continue
+        merged[key] = v
+    return merged
+
+
+def _merge_code_drafts_preserving_passed(
+    prev_drafts: dict[str, Any],
+    incoming_drafts: dict[str, Any],
+    completed_map: dict[str, bool],
+) -> dict[str, Any]:
+    merged = dict(prev_drafts)
+    for k, v in incoming_drafts.items():
+        key = str(k)
+        prev_entry = merged.get(key)
+        if (
+            completed_map.get(key)
+            and isinstance(prev_entry, dict)
+            and prev_entry.get("passedAttempts")
+            and isinstance(v, dict)
+        ):
+            preserved = dict(v)
+            preserved["attempts"] = prev_entry.get("attempts", prev_entry["passedAttempts"])
+            preserved["passedAttempts"] = prev_entry["passedAttempts"]
+            if prev_entry.get("passedSubmissionId"):
+                preserved["passedSubmissionId"] = prev_entry["passedSubmissionId"]
+            merged[key] = preserved
+        else:
+            merged[key] = v
+    return merged
+
+
 @router.put("/progress/{user_id}")
 def update_user_progress_legacy(user_id: str, payload: dict[str, Any], current_user: dict = Depends(get_current_user)):
     if current_user["id"] != user_id and current_user.get("role") not in ("admin", "tutor"):
@@ -969,14 +1086,20 @@ def update_user_progress_legacy(user_id: str, payload: dict[str, Any], current_u
     )
 
     prev_quiz = (prev_progress or {}).get("quiz_answers")
-    merged_quiz = dict(prev_quiz) if isinstance(prev_quiz, dict) else {}
-    if isinstance(payload.get("quizAnswers"), dict):
-        merged_quiz.update(payload["quizAnswers"])
+    prev_quiz_map = dict(prev_quiz) if isinstance(prev_quiz, dict) else {}
+    merged_quiz = (
+        _merge_quiz_answers_preserving_passed(prev_quiz_map, payload["quizAnswers"], prev_completed_map)
+        if isinstance(payload.get("quizAnswers"), dict)
+        else prev_quiz_map
+    )
 
     prev_drafts = (prev_progress or {}).get("code_drafts")
-    merged_drafts = dict(prev_drafts) if isinstance(prev_drafts, dict) else {}
-    if isinstance(payload.get("codeDrafts"), dict):
-        merged_drafts.update(payload["codeDrafts"])
+    prev_drafts_map = dict(prev_drafts) if isinstance(prev_drafts, dict) else {}
+    merged_drafts = (
+        _merge_code_drafts_preserving_passed(prev_drafts_map, payload["codeDrafts"], prev_completed_map)
+        if isinstance(payload.get("codeDrafts"), dict)
+        else prev_drafts_map
+    )
 
     prev_hints = (prev_progress or {}).get("hints_remaining")
     merged_hints = dict(prev_hints) if isinstance(prev_hints, dict) else {}
@@ -1060,14 +1183,14 @@ def update_user_progress(
     except DatabaseError:
         prev_progress = None
 
+    prev_completed_raw = (prev_progress or {}).get("completed_tasks")
+    prev_completed_map = (
+        {str(k): True for k, v in prev_completed_raw.items() if v}
+        if isinstance(prev_completed_raw, dict)
+        else {}
+    )
     update_data: dict[str, Any] = {"user_id": user_id}
     if payload.completedTasks is not None:
-        prev_completed = (prev_progress or {}).get("completed_tasks")
-        prev_completed_map = (
-            {str(k): True for k, v in prev_completed.items() if v}
-            if isinstance(prev_completed, dict)
-            else {}
-        )
         update_data["completed_tasks"] = (
             _filter_client_completed_tasks(
                 prev_completed_map, payload.completedTasks, current_user
@@ -1077,16 +1200,24 @@ def update_user_progress(
         )
     if payload.quizAnswers is not None:
         prev_quiz = (prev_progress or {}).get("quiz_answers")
-        merged_quiz = dict(prev_quiz) if isinstance(prev_quiz, dict) else {}
-        if isinstance(payload.quizAnswers, dict):
-            merged_quiz.update(payload.quizAnswers)
-        update_data["quiz_answers"] = merged_quiz
+        prev_quiz_map = dict(prev_quiz) if isinstance(prev_quiz, dict) else {}
+        update_data["quiz_answers"] = (
+            _merge_quiz_answers_preserving_passed(
+                prev_quiz_map, payload.quizAnswers, prev_completed_map
+            )
+            if isinstance(payload.quizAnswers, dict)
+            else prev_quiz_map
+        )
     if payload.codeDrafts is not None:
         prev_drafts = (prev_progress or {}).get("code_drafts")
-        merged_drafts = dict(prev_drafts) if isinstance(prev_drafts, dict) else {}
-        if isinstance(payload.codeDrafts, dict):
-            merged_drafts.update(payload.codeDrafts)
-        update_data["code_drafts"] = merged_drafts
+        prev_drafts_map = dict(prev_drafts) if isinstance(prev_drafts, dict) else {}
+        update_data["code_drafts"] = (
+            _merge_code_drafts_preserving_passed(
+                prev_drafts_map, payload.codeDrafts, prev_completed_map
+            )
+            if isinstance(payload.codeDrafts, dict)
+            else prev_drafts_map
+        )
     if payload.hintsRemaining is not None:
         prev_hints = (prev_progress or {}).get("hints_remaining")
         merged_hints = dict(prev_hints) if isinstance(prev_hints, dict) else {}

@@ -541,17 +541,41 @@ function WorkspaceViewInner({
     }
   }, [isProgressLoaded, isLoadingNode, hasLoadedRealNode, nodeLoadError, node?.status, router])
 
+  const [isLoadingTaskDetail, setIsLoadingTaskDetail] = React.useState(false)
+  const [taskDetailError, setTaskDetailError] = React.useState<string | null>(null)
+  const [isTransitioningToQuiz, setIsTransitioningToQuiz] = React.useState(false)
+  const [quizTransitionError, setQuizTransitionError] = React.useState<string | null>(null)
+  const pendingTheoryCompletionIdRef = React.useRef<string | null>(null)
+
   React.useEffect(() => {
     let isCancelled = false
     setDynamicTaskDetail(null)
-    if (!hasLoadedRealNode || !activeTask?.id) return
+    setTaskDetailError(null)
+    if (!hasLoadedRealNode || !activeTask?.id) {
+      setIsLoadingTaskDetail(false)
+      return
+    }
+    setIsLoadingTaskDetail(true)
     fetchTaskDetail(activeTask.id)
       .then((detail) => {
         if (!isCancelled && detail) {
           setDynamicTaskDetail(detail)
         }
       })
-      .catch(() => {})
+      .catch((err) => {
+        if (!isCancelled) {
+          setTaskDetailError(
+            err instanceof Error
+              ? err.message
+              : "Failed to load lesson data. Please try again."
+          )
+        }
+      })
+      .finally(() => {
+        if (!isCancelled) {
+          setIsLoadingTaskDetail(false)
+        }
+      })
     return () => {
       isCancelled = true
     }
@@ -1919,7 +1943,7 @@ function WorkspaceViewInner({
     } as any)
 
     const wrongCount = quizQuestions.length - correctCount
-    if (wrongCount > 0 || !passedQuiz) {
+    if (!wasQuizAlreadyDone && (wrongCount > 0 || !passedQuiz)) {
       vitality.loseHeart(1)
       incrementQuizFailedAttempts()
     }
@@ -2328,14 +2352,13 @@ function WorkspaceViewInner({
 
   const handleCompleteAndAdvance = React.useCallback(
     (targetTaskId?: string) => {
-      completeTask(activeTask.id)
       if (targetTaskId) {
         const targetTask =
           node.tasks.find((t) => t.id === targetTaskId) || targetTaskId
         router.push(buildWorkspaceUrl(node.id, targetTask))
       }
     },
-    [completeTask, activeTask.id, router, node.id, node.tasks]
+    [router, node.id, node.tasks]
   )
 
   const handleRunCode = React.useCallback(async () => {
@@ -2497,8 +2520,10 @@ function WorkspaceViewInner({
         setCodeRunOutcome("passed")
         setHasNewHintAlert(false)
       } else {
-        vitality.loseHeart(1)
-        incrementCodingFailedAttempts()
+        if (!isCodingTaskCompleted) {
+          vitality.loseHeart(1)
+          incrementCodingFailedAttempts()
+        }
         setCodeRunOutcome("warning")
         setHasNewHintAlert(activeTool !== "tutor")
       }
@@ -2574,33 +2599,54 @@ function WorkspaceViewInner({
   const isTask1Completed = isTaskCompleted(node.tasks[0]?.id || "", node.tasks[0]?.status)
 
   const handleCompleteTask1AndProceed = React.useCallback(async () => {
-    if (isCompletingTheory) return
-    setIsCompletingTheory(true)
+    if (isCompletingTheory || isTransitioningToQuiz) return
+    const theoryTaskId = activeTask.id
     const isFinalTaskOfNode = node.tasks.every(
       (t) =>
-        t.id === activeTask.id ||
+        t.id === theoryTaskId ||
         isTaskCompleted(t.id, t.status, (t as any).completed)
     )
-    let didNavigate = false
+
+    if (nextTask) {
+      setQuizTransitionError(null)
+      setTaskDetailError(null)
+      setIsTransitioningToQuiz(true)
+      pendingTheoryCompletionIdRef.current = theoryTaskId
+      handleCompleteAndAdvance(nextTask.id)
+      try {
+        await completeTask(theoryTaskId)
+        markCachedWorkspaceTaskCompleted(currentUser?.id, node.id, theoryTaskId)
+        pendingTheoryCompletionIdRef.current = null
+        if (!isFinalTaskOfNode) {
+          triggerTaskCelebration()
+        }
+      } catch (err) {
+        setQuizTransitionError(
+          err instanceof Error
+            ? err.message
+            : "Could not save Theory progress. Please check your connection and try again."
+        )
+      } finally {
+        setIsTransitioningToQuiz(false)
+      }
+      return
+    }
+
+    setIsCompletingTheory(true)
     try {
-      await completeTask(activeTask.id)
-      markCachedWorkspaceTaskCompleted(currentUser?.id, node.id, activeTask.id)
+      await completeTask(theoryTaskId)
+      markCachedWorkspaceTaskCompleted(currentUser?.id, node.id, theoryTaskId)
       if (!isFinalTaskOfNode) {
         triggerTaskCelebration()
-      }
-      if (nextTask) {
-        didNavigate = true
-        handleCompleteAndAdvance(nextTask.id)
       }
     } catch {
       return
     } finally {
-      if (!didNavigate) {
-        setIsCompletingTheory(false)
-      }
+      setIsCompletingTheory(false)
     }
   }, [
     isCompletingTheory,
+    isTransitioningToQuiz,
     activeTask.id,
     currentUser?.id,
     node.id,
@@ -2610,6 +2656,29 @@ function WorkspaceViewInner({
     nextTask,
     handleCompleteAndAdvance,
   ])
+
+  const handleRetryQuizTransition = React.useCallback(async () => {
+    setQuizTransitionError(null)
+    setTaskDetailError(null)
+    setIsTransitioningToQuiz(true)
+    const pendingId = pendingTheoryCompletionIdRef.current || node.tasks[0]?.id || null
+    try {
+      if (pendingId && !isTaskCompleted(pendingId, node.tasks[0]?.status)) {
+        await completeTask(pendingId)
+        markCachedWorkspaceTaskCompleted(currentUser?.id, node.id, pendingId)
+        pendingTheoryCompletionIdRef.current = null
+      }
+      setNodeRetryNonce((n) => n + 1)
+    } catch (err) {
+      setQuizTransitionError(
+        err instanceof Error
+          ? err.message
+          : "Could not save Theory progress or load Quiz. Please try again."
+      )
+    } finally {
+      setIsTransitioningToQuiz(false)
+    }
+  }, [completeTask, currentUser?.id, isTaskCompleted, node.id, node.tasks])
 
   const handleCompleteQuizAndOpenCode = React.useCallback(async () => {
     if (!isQuizFullyCompleted || isAdvancingFromQuiz) return
@@ -3031,7 +3100,63 @@ function WorkspaceViewInner({
                 )}
 
                 {/* ==================== TRáº NG THÃI 2: INTERACTIVE QUIZ (2 Cá»˜T 8/4) ==================== */}
-                {activeMode === "quiz" && (!currentQ || !Array.isArray(currentQ.options) || currentQ.options.length === 0) && (
+                {activeMode === "quiz" && (isTransitioningToQuiz || (isLoadingTaskDetail && (!currentQ || !Array.isArray(currentQ.options) || currentQ.options.length === 0))) && (
+                  <div className="mx-auto max-w-lg rounded-2xl border border-[#D1D8E3] dark:border-slate-800 bg-[#FFFFFF] dark:bg-[#121520] p-8 text-center shadow-sm space-y-3">
+                    <div className="mx-auto flex size-11 items-center justify-center rounded-xl border border-indigo-400/30 bg-indigo-500/10 text-indigo-400">
+                      <Loader2 className="size-5 animate-spin" />
+                    </div>
+                    <div className="space-y-1">
+                      <h3 className="text-sm font-bold text-[#111827] dark:text-slate-100">
+                        Preparing Quiz...
+                      </h3>
+                      <p className="text-xs text-[#4B5563] dark:text-slate-400">
+                        Saving your Theory progress and loading quiz questions.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {activeMode === "quiz" && !isTransitioningToQuiz && !isLoadingTaskDetail && (quizTransitionError || (taskDetailError && (!currentQ || !Array.isArray(currentQ.options) || currentQ.options.length === 0))) && (
+                  <div className="mx-auto max-w-lg rounded-2xl border border-rose-300/60 dark:border-rose-500/30 bg-[#FFFFFF] dark:bg-[#121520] p-6 text-center shadow-sm space-y-4">
+                    <div className="mx-auto flex size-11 items-center justify-center rounded-xl border border-rose-400/40 bg-rose-500/10 text-rose-500">
+                      <AlertTriangle className="size-5" />
+                    </div>
+                    <div className="space-y-1">
+                      <h3 className="text-sm font-bold text-[#111827] dark:text-slate-100">
+                        Unable to load Quiz
+                      </h3>
+                      <p className="text-xs text-[#4B5563] dark:text-slate-400">
+                        {quizTransitionError || taskDetailError}
+                      </p>
+                    </div>
+                    <div className="flex items-center justify-center gap-2.5">
+                      {node.tasks[0] && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQuizTransitionError(null)
+                            setTaskDetailError(null)
+                            handleSelectTask(node.tasks[0].id)
+                          }}
+                          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-[#D1D8E3] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800/70 px-3.5 text-xs font-semibold text-[#111827] dark:text-slate-200 hover:bg-[#E2E8F0] dark:hover:bg-slate-800 transition-colors"
+                        >
+                          <ArrowLeft className="size-3.5" />
+                          <span>Back to Theory</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleRetryQuizTransition()}
+                        className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-[#4F46E5] px-4 text-xs font-bold text-white hover:bg-[#4338CA] transition-colors"
+                      >
+                        <RotateCcw className="size-3.5" />
+                        <span>Retry</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {activeMode === "quiz" && !isTransitioningToQuiz && !isLoadingTaskDetail && !quizTransitionError && !taskDetailError && (!currentQ || !Array.isArray(currentQ.options) || currentQ.options.length === 0) && (
                   <div className="mx-auto max-w-lg rounded-2xl border border-[#D1D8E3] dark:border-slate-800 bg-[#FFFFFF] dark:bg-[#121520] p-6 text-center shadow-sm space-y-4">
                     <div className="mx-auto flex size-11 items-center justify-center rounded-xl border border-amber-400/40 bg-amber-500/10 text-amber-500">
                       <AlertTriangle className="size-5" />
@@ -3067,7 +3192,7 @@ function WorkspaceViewInner({
                   </div>
                 )}
 
-                {activeMode === "quiz" && currentQ && Array.isArray(currentQ.options) && currentQ.options.length > 0 && (
+                {activeMode === "quiz" && !isTransitioningToQuiz && !quizTransitionError && currentQ && Array.isArray(currentQ.options) && currentQ.options.length > 0 && (
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
                     {/* Cá»™t TrÃ¡i (lg:col-span-8) â€” Active Question Stage */}
                     <div className="lg:col-span-8 space-y-5">
@@ -3576,12 +3701,14 @@ function WorkspaceViewInner({
                             <Sparkles className="size-3.5 text-[#4F46E5] dark:text-indigo-400" />
                             <span>Quick Helper</span>
                           </div>
-                          <span
-                            title={`Failed quiz attempts: ${quizFailedAttempts}`}
-                            className="font-mono text-[10px] font-semibold text-[#6B7280] dark:text-slate-400"
-                          >
-                            Attempts: {quizFailedAttempts}/{vitality.maxHearts}
-                          </span>
+                          {!isQuizTaskCompleted && (
+                            <span
+                              title={`Failed quiz attempts: ${quizFailedAttempts}`}
+                              className="font-mono text-[10px] font-semibold text-[#6B7280] dark:text-slate-400"
+                            >
+                              Attempts: {quizFailedAttempts}/{vitality.maxHearts}
+                            </span>
+                          )}
                         </div>
 
                         <div className="space-y-2">
@@ -3801,17 +3928,19 @@ function WorkspaceViewInner({
                         </div>
 
                         <div className="flex shrink-0 items-center gap-1.5">
-                          <span
-                            title={`Failed coding attempts: ${codingFailedAttempts}`}
-                            className={cn(
-                              "hidden sm:inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-[10.5px] font-semibold",
-                              codingFailedAttempts >= 3
-                                ? "border-amber-500/40 bg-amber-500/10 text-amber-400"
-                                : "border-[#D1D8E3] dark:border-slate-800 bg-[#FFFFFF] dark:bg-[#121520] text-[#6B7280] dark:text-slate-400"
-                            )}
-                          >
-                            Attempts: {codingFailedAttempts}/{vitality.maxHearts}
-                          </span>
+                          {!isCodingTaskCompleted && (
+                            <span
+                              title={`Failed coding attempts: ${codingFailedAttempts}`}
+                              className={cn(
+                                "hidden sm:inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-[10.5px] font-semibold",
+                                codingFailedAttempts >= 3
+                                  ? "border-amber-500/40 bg-amber-500/10 text-amber-400"
+                                  : "border-[#D1D8E3] dark:border-slate-800 bg-[#FFFFFF] dark:bg-[#121520] text-[#6B7280] dark:text-slate-400"
+                              )}
+                            >
+                              Attempts: {codingFailedAttempts}/{vitality.maxHearts}
+                            </span>
+                          )}
                           <ActionButton
                             isLoading={isRegeneratingCoding}
                             disabled={!isCodingTaskCompleted || executionStatus === "running" || isTracing}
