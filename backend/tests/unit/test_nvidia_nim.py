@@ -8,6 +8,7 @@ from modules.common.config import detect_provider_label, is_local_ollama
 from services.ai import llm_client
 from services.database import DatabaseService
 from services.rag import ingestion
+from services.rag.document_gatekeeper import GatekeeperResult
 
 
 def test_is_local_ollama_and_provider_detection():
@@ -49,6 +50,11 @@ def test_ingestion_batches_with_passage_dimensions_truncate_and_skips_unload(mon
         ingestion,
         "extract_pdf_pages",
         lambda _: ([(1, "Chunk one."), (2, "Chunk two."), (3, "Chunk three.")], 3),
+    )
+    monkeypatch.setattr(
+        ingestion,
+        "validate_academic_document",
+        lambda *_a, **_kw: GatekeeperResult(True, None, "lecture_slide", 0.95, "ok"),
     )
     monkeypatch.setattr(DatabaseService, "has_chunks_for_hash", staticmethod(lambda fh: 0))
     monkeypatch.setattr(DatabaseService, "get_embeddings_by_content_hashes", staticmethod(lambda hashes: {}))

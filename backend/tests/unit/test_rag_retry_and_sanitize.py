@@ -15,6 +15,7 @@ if str(API_DIR) not in sys.path:
 from modules.lecture.groups import retry_group_document
 from services.database import DatabaseService
 from services.database.chunks import sanitize_postgres_text, validate_embedding_vector
+from services.rag.document_gatekeeper import GatekeeperResult
 from services.rag.ingestion import cache_document_bytes, chunk_pages
 
 
@@ -131,6 +132,14 @@ def test_retry_document_updates_in_place_without_creating_new_document():
     bg_tasks = BackgroundTasks()
     with (
         patch("modules.lecture.groups.DatabaseService", fake_db),
+        patch(
+            "modules.lecture.groups.extract_pdf_pages",
+            return_value=([(1, "Data structures lecture notes " * 20)], 1),
+        ),
+        patch(
+            "modules.lecture.groups.validate_academic_document",
+            return_value=GatekeeperResult(True, None, "lecture_slide", 0.95, "ok"),
+        ),
         patch(
             "modules.lecture.groups.process_uploaded_pdf_background",
             side_effect=lambda *args: scheduled_jobs.append(args),

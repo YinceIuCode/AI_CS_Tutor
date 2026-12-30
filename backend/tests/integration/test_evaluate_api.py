@@ -69,6 +69,7 @@ def test_code_run_uses_public_cases_only(client, monkeypatch):
 
     response = client.post(
         "/exercise/runs",
+        headers=_auth(),
         json={
             "taskId": "task-1",
             "code": "a, b = map(int, input().split())\nprint(a + b)\n",
@@ -92,6 +93,7 @@ def test_code_run_reports_wrong_answer(client, monkeypatch):
     )
     response = client.post(
         "/exercise/runs",
+        headers=_auth(),
         json={
             "taskId": "task-1",
             "code": "print(0)\n",
@@ -110,6 +112,7 @@ def test_code_run_returns_404_and_400(client, monkeypatch):
     )
     response = client.post(
         "/exercise/runs",
+        headers=_auth(),
         json={"taskId": "missing", "code": "print(1)", "language": "python"},
     )
     assert response.status_code == 404
@@ -127,6 +130,7 @@ def test_code_run_returns_404_and_400(client, monkeypatch):
     )
     response = client.post(
         "/exercise/runs",
+        headers=_auth(),
         json={"taskId": "t", "code": "print(1)", "language": "python"},
     )
     assert response.status_code == 400
@@ -140,12 +144,14 @@ def test_code_run_rejects_unsupported_language_and_empty_source(client, monkeypa
     )
     response = client.post(
         "/exercise/runs",
+        headers=_auth(),
         json={"taskId": "task-1", "code": "print(1)", "language": "rust"},
     )
     assert response.status_code == 400
 
     response = client.post(
         "/exercise/runs",
+        headers=_auth(),
         json={"taskId": "task-1", "code": "   ", "language": "python"},
     )
     assert response.status_code == 422
@@ -159,6 +165,7 @@ def test_code_run_requires_test_cases(client, monkeypatch):
     )
     response = client.post(
         "/exercise/runs",
+        headers=_auth(),
         json={"taskId": "task-1", "code": "print(1)", "language": "python"},
     )
     assert response.status_code == 422

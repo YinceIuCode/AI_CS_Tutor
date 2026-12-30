@@ -408,11 +408,11 @@ def _resolve_windows_executable(exe: str) -> str:
         return exe
     if Path(exe).is_file():
         return exe
+    if exe in ("python3", "python"):
+        return sys.executable
     resolved = shutil.which(exe)
-    if resolved:
+    if resolved and "windowsapps" not in resolved.lower():
         return resolved
-    if exe == "python3":
-        return shutil.which("python") or sys.executable
     return exe
 
 

@@ -658,7 +658,9 @@ def test_upsert_user_progress_normalizes_int_hints_without_mutating_input():
 
 
 def test_upsert_user_progress_preserves_dict_hints_and_returns_false_when_empty():
-    mock_client, query = _make_mock_client(side_effect_datas=[[{"user_id": "u1"}], []])
+    mock_client, query = _make_mock_client(
+        side_effect_datas=[[], [{"user_id": "u1"}], [], []]
+    )
     db = DatabaseService(client=mock_client)
 
     assert (
@@ -720,7 +722,7 @@ def test_update_code_draft_updates_only_code_drafts_preserving_sibling_fields():
 
 def test_mark_task_completed_bootstraps_progress_when_missing():
     mock_client, query = _make_mock_client(
-        side_effect_datas=[[], [{"user_id": "u-new"}]]
+        side_effect_datas=[[], [], [{"user_id": "u-new"}]]
     )
     db = DatabaseService(client=mock_client)
 
@@ -802,7 +804,7 @@ def test_decrement_hint_handles_legacy_int_missing_progress_and_errors():
 
     # Missing progress bootstraps via upsert
     mock_client_new, query_new = _make_mock_client(
-        side_effect_datas=[[], [{"user_id": "u-new"}]]
+        side_effect_datas=[[], [], [{"user_id": "u-new"}]]
     )
     db_new = DatabaseService(client=mock_client_new)
     res_new = db_new.decrement_hint("u-new", "stack")
@@ -899,9 +901,11 @@ def test_create_user_with_progress_success():
         "account_type": "guest",
     }
     mock_client, query = _make_mock_client(
-        side_effect_datas=[[created_user], [{"user_id": "u-100"}]]
+        side_effect_datas=[[created_user], [], [{"user_id": "u-100"}]]
     )
     db = DatabaseService(client=mock_client)
+    db._has_hint_tokens_column = lambda: False
+    db._has_is_verified_column = lambda: False
 
     res = db.create_user_with_progress(
         {
@@ -951,6 +955,8 @@ def test_create_user_with_progress_compensates_on_progress_failure():
 
     mock_client.table.side_effect = _table_router
     db = DatabaseService(client=mock_client)
+    db._has_hint_tokens_column = lambda: False
+    db._has_is_verified_column = lambda: False
 
     with pytest.raises(DatabaseQueryError):
         db.create_user_with_progress(
@@ -965,18 +971,22 @@ def test_create_user_with_progress_handles_empty_create_and_false_upsert():
     # Case 1: create_user returns None
     mock_client, _ = _make_mock_client(data=[])
     db = DatabaseService(client=mock_client)
+    db._has_hint_tokens_column = lambda: False
+    db._has_is_verified_column = lambda: False
     assert db.create_user_with_progress({"email": "none@example.com"}) is None
 
     # Case 2: upsert_user_progress returns False -> compensating delete + DatabaseQueryError
     created_user = {"id": "u-orphan-2", "email": "fail2@example.com"}
     mock_client2, query2 = _make_mock_client(
-        side_effect_datas=[[created_user], [], [created_user]]
+        side_effect_datas=[[created_user], [], [], [created_user]]
     )
     db2 = DatabaseService(client=mock_client2)
+    db2._has_hint_tokens_column = lambda: False
+    db2._has_is_verified_column = lambda: False
     with pytest.raises(DatabaseQueryError):
         db2.create_user_with_progress({"email": "fail2@example.com"})
     query2.delete.assert_called_once_with()
-    query2.eq.assert_called_once_with("id", "u-orphan-2")
+    query2.eq.assert_any_call("id", "u-orphan-2")
 
 
 # ====================================================================

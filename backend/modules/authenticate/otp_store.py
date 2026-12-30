@@ -11,6 +11,7 @@ import time
 from typing import Any
 
 from modules.common.config import API_DIR, settings
+from modules.common.error import ConfigurationError
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +26,10 @@ def _store_key(purpose: str, email: str) -> str:
 
 
 def _hash_otp(purpose: str, email: str, code: str, salt: str) -> str:
-    secret = (settings.api_jwt_key or settings.gmail_client_secret or "offbyone-otp-local").encode("utf-8")
+    raw_secret = (settings.api_jwt_key or settings.gmail_client_secret or "").strip()
+    if not raw_secret:
+        raise ConfigurationError("API_JWT_KEY must be configured for OTP hashing.")
+    secret = raw_secret.encode("utf-8")
     msg = f"{purpose.strip().lower()}:{email.strip().lower()}:{salt}:{code.strip()}".encode("utf-8")
     return hmac.new(secret, msg, hashlib.sha256).hexdigest()
 

@@ -7,6 +7,7 @@ if str(API_DIR) not in sys.path:
     sys.path.insert(0, str(API_DIR))
 
 from services.database import DatabaseService
+from services.rag.document_gatekeeper import GatekeeperResult
 from services.rag.ingestion import (
     compute_content_hash,
     normalize_chunk_text,
@@ -57,6 +58,10 @@ def test_delta_embedding_reuses_hits_embeds_only_miss_and_unloads_vram(monkeypat
     with (
         patch("services.rag.ingestion.DatabaseService", fake_db),
         patch("services.rag.ingestion.extract_pdf_pages", return_value=(pages, 3)),
+        patch(
+            "services.rag.ingestion.validate_academic_document",
+            return_value=GatekeeperResult(True, None, "lecture_slide", 0.95, "ok"),
+        ),
         patch("services.rag.ingestion.embed_batch", side_effect=fake_embed_batch),
         patch("services.rag.ingestion.unload_embedding_model") as mock_unload,
     ):
@@ -97,6 +102,10 @@ def test_delta_embedding_100_percent_cache_hit_skips_ollama_and_unload():
     with (
         patch("services.rag.ingestion.DatabaseService", fake_db),
         patch("services.rag.ingestion.extract_pdf_pages", return_value=(pages, 3)),
+        patch(
+            "services.rag.ingestion.validate_academic_document",
+            return_value=GatekeeperResult(True, None, "lecture_slide", 0.95, "ok"),
+        ),
         patch("services.rag.ingestion.embed_batch") as mock_embed,
         patch("services.rag.ingestion.unload_embedding_model") as mock_unload,
     ):

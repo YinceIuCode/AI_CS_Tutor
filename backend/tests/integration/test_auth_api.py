@@ -18,6 +18,8 @@ def _reset_auth_state(monkeypatch):
     login_limiter._records.clear()
     monkeypatch.setattr(settings, "api_jwt_key", "test-secret-key-for-auth-tests-32b")
     monkeypatch.setattr(settings, "api_jwt_algorithm", "HS256")
+    monkeypatch.setattr(settings, "enable_email_otp", False)
+    monkeypatch.setattr(settings, "allow_guest_login", True)
     yield
     DatabaseService.reset_default_instance()
     login_limiter._records.clear()
@@ -26,7 +28,7 @@ def _reset_auth_state(monkeypatch):
 def test_signup_creates_user_and_progress_atomically(client, monkeypatch):
     captured: dict = {}
 
-    def _fake_create_user_with_progress(user_data, initial_progress=None):
+    def _fake_create_user_with_progress(user_data, initial_progress=None, **_kwargs):
         captured["user_data"] = dict(user_data)
         captured["initial_progress"] = initial_progress
         return dict(user_data)

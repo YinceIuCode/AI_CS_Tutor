@@ -9,6 +9,7 @@ if str(API_DIR) not in sys.path:
     sys.path.insert(0, str(API_DIR))
 
 from modules.authenticate.signup import CURRENT_POLICY_VERSION, signup
+from modules.common.config import settings
 from modules.common.request import SignupRequest
 
 
@@ -30,7 +31,8 @@ def test_signup_rejects_when_policy_not_accepted():
     fake_db.create_user_with_progress.assert_not_called()
 
 
-def test_signup_saves_policy_accepted_at_and_version_when_accepted():
+def test_signup_saves_policy_accepted_at_and_version_when_accepted(monkeypatch):
+    monkeypatch.setattr(settings, "enable_email_otp", False)
     req = SignupRequest(
         fullName="Bob Tran",
         email="bob@example.com",
@@ -41,7 +43,7 @@ def test_signup_saves_policy_accepted_at_and_version_when_accepted():
     )
     captured_user_data: dict = {}
 
-    def fake_create(user_data: dict):
+    def fake_create(user_data: dict, **_kwargs):
         captured_user_data.update(user_data)
         return dict(user_data)
 

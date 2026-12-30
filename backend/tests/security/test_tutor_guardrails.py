@@ -12,9 +12,26 @@ from services.database import DatabaseService
 @pytest.fixture(autouse=True)
 def _reset_state(monkeypatch):
     DatabaseService.reset_default_instance()
+    tutor_module._CHALLENGE_HINT_USAGE.clear()
     monkeypatch.setattr(security, "JWT_SECRET_KEY", "test-secret-key-for-tutor-chat-32b")
     monkeypatch.setattr(security, "JWT_ALGORITHM", "HS256")
+    hints_used: dict[tuple[str, str, str], int] = {}
+    monkeypatch.setattr(
+        DatabaseService,
+        "get_task_hints_used",
+        staticmethod(lambda uid, nid, tt: hints_used.get((uid, nid, tt), 0)),
+    )
+
+    def _inc_used(uid, nid, tt):
+        key = (uid, nid, tt)
+        hints_used[key] = hints_used.get(key, 0) + 1
+        return hints_used[key]
+
+    monkeypatch.setattr(DatabaseService, "increment_task_hints_used", staticmethod(_inc_used))
+    monkeypatch.setattr(DatabaseService, "get_user_hint_tokens", staticmethod(lambda uid, **_kw: 5))
+    monkeypatch.setattr(DatabaseService, "spend_user_hint_token", staticmethod(lambda uid, **_kw: (True, 4)))
     yield
+    tutor_module._CHALLENGE_HINT_USAGE.clear()
     DatabaseService.reset_default_instance()
 
 
@@ -86,6 +103,11 @@ def test_tutor_chat_streams_natural_progressive_hint_with_live_coding_context(
         {"role": "user" if i % 2 == 0 else "assistant", "content": f"Turn {i}"}
         for i in range(12)
     ]
+    monkeypatch.setattr(
+        DatabaseService,
+        "get_tutor_history",
+        staticmethod(lambda uid, nid, tt: {"messages": history, "unlocked_tier": 1}),
+    )
 
     payload = {
         "node_id": "avl-tree",
@@ -160,7 +182,7 @@ def test_tutor_chat_differentiates_theory_and_quiz_policies(client, monkeypatch)
     assert "TASK POLICY (THEORY)" in captured_prompts["theory"]
     assert "NEVER bounce X back" in captured_prompts["theory"]
     assert "TASK POLICY (QUIZ — STRICT ZERO-SPOILER)" in captured_prompts["quiz"]
-    assert "Never reveal or confirm the correct option" in captured_prompts["quiz"]
+    assert "Never reveal, confirm, or hint directly at the correct option" in captured_prompts["quiz"]
 
 
 def test_tutor_history_persists_caps_at_24_and_resets_single_key(client, monkeypatch):
@@ -386,6 +408,11 @@ def test_tutor_chat_injects_sibling_nodes_and_scope_guardrail(client, monkeypatc
         "embed_text_cpu",
         lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("skip embed")),
     )
+    monkeypatch.setattr(
+        DatabaseService,
+        "get_group_by_id",
+        staticmethod(lambda gid: {"id": gid, "user_id": "student-zero-1"} if gid == "grp-cs" else None),
+    )
     monkeypatch.setattr(DatabaseService, "get_documents_by_group", staticmethod(lambda gid: []))
 
     captured_system: list[str] = []
@@ -461,6 +488,11 @@ def test_tutor_chat_handles_node_without_group_id_gracefully(client, monkeypatch
 def test_tutor_chat_switches_to_post_answer_explanation_when_quiz_correct_or_completed(client, monkeypatch):
     headers = _student_headers(monkeypatch)
     monkeypatch.setattr(DatabaseService, "get_roadmap_nodes", staticmethod(lambda: []))
+    monkeypatch.setattr(
+        DatabaseService,
+        "get_user_progress",
+        staticmethod(lambda uid: {"completed_tasks": {"stack-node-task-2": True}}),
+    )
 
     captured_prompts: list[str] = []
 
@@ -507,7 +539,7 @@ def test_tutor_chat_switches_to_post_answer_explanation_when_quiz_correct_or_com
     for prompt in captured_prompts:
         assert "POST-ANSWER EXPLANATION" in prompt
         assert "Zero-Spoiler mode is OFF" in prompt
-        assert "STRICT ZERO-SPOILER" not in prompt
+        assert "TASK POLICY (QUIZ — STRICT ZERO-SPOILER)" not in prompt
         assert "DO NOT reveal the correct option" not in prompt
 
 
@@ -628,6 +660,11 @@ def test_tutor_chat_quiz_strips_answer_spoilers_and_enforces_anti_guessing_probe
 def test_tutor_chat_coding_post_ac_review_and_zero_spoiler_modes(client, monkeypatch):
     headers = _student_headers(monkeypatch)
     monkeypatch.setattr(DatabaseService, "get_roadmap_nodes", staticmethod(lambda: []))
+    monkeypatch.setattr(
+        DatabaseService,
+        "get_user_progress",
+        staticmethod(lambda uid: {"completed_tasks": {"arrays-node-task-3": True}}),
+    )
 
     captured_prompts: list[str] = []
 
@@ -690,7 +727,7 @@ def test_tutor_chat_coding_post_ac_review_and_zero_spoiler_modes(client, monkeyp
     assert "POST-AC CODE REVIEW" in ac_prompt
     assert "Zero-Spoiler mode is OFF" in ac_prompt
     assert "Big-O" in ac_prompt
-    assert "STRICT ZERO-SPOILER" not in ac_prompt
+    assert "TASK POLICY (CODING — STRICT ZERO-SPOILER)" not in ac_prompt
 
     wa_prompt = captured_prompts[1]
     assert "CODING — STRICT ZERO-SPOILER" in wa_prompt

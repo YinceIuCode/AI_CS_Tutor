@@ -113,6 +113,7 @@ def test_generate_coding_task_enforces_prompt_rules_sanitizes_starter_and_hides_
     saved_tasks: list[dict] = []
     captured_coding_prompts: list[tuple[str, str]] = []
 
+    monkeypatch.setattr(DatabaseService, "get_group_by_id", staticmethod(lambda gid: {"id": gid, "name": "CS101"}))
     monkeypatch.setattr(DatabaseService, "get_roadmap_node_by_id", staticmethod(lambda nid: node))
     monkeypatch.setattr(
         DatabaseService,

@@ -439,6 +439,7 @@ def test_generate_roadmap_auto_pins_docs_and_leaves_zero_unsynced(monkeypatch):
             "name": "01_Intro.pdf",
             "role": "syllabus",
             "status": "indexed",
+            "chunks_count": 5,
             "file_hash": "hash-1",
             "pinned_node_ids": [],
         },
@@ -448,6 +449,7 @@ def test_generate_roadmap_auto_pins_docs_and_leaves_zero_unsynced(monkeypatch):
             "name": "02_Arrays.pdf",
             "role": "lecture",
             "status": "indexed",
+            "chunks_count": 5,
             "file_hash": "hash-2",
             "pinned_node_ids": [],
         },
@@ -457,6 +459,7 @@ def test_generate_roadmap_auto_pins_docs_and_leaves_zero_unsynced(monkeypatch):
             "name": "03_Trees.pdf",
             "role": "lecture",
             "status": "indexed",
+            "chunks_count": 5,
             "file_hash": "hash-3",
             "pinned_node_ids": [],
         },
@@ -520,8 +523,36 @@ def test_generate_roadmap_auto_pins_docs_and_leaves_zero_unsynced(monkeypatch):
     monkeypatch.setattr(DatabaseService, "update_group_syllabus_metadata", staticmethod(lambda *a, **k: True))
     monkeypatch.setattr(roadmap_pipeline, "evaluate_group_grounding", lambda *a, **k: {})
     monkeypatch.setattr(DatabaseService, "get_roadmap_nodes_by_group", staticmethod(lambda gid: list(saved_nodes)))
-    monkeypatch.setattr(roadmap_pipeline, "generate_node_tasks", lambda *a, **k: {"tasks": []})
+    monkeypatch.setattr(DatabaseService, "clear_user_progress_for_group", staticmethod(lambda *a, **k: True))
+    monkeypatch.setattr(
+        roadmap_pipeline,
+        "call_llm_json",
+        lambda *a, **k: {"is_academic": True, "reason": "ok"},
+    )
+    monkeypatch.setattr(
+        roadmap_pipeline,
+        "generate_node_tasks",
+        lambda *a, **k: {
+            "tasks": [
+                {"id": "t1", "task_type": "theory"},
+                {"id": "t2", "task_type": "quiz"},
+            ]
+        },
+    )
     monkeypatch.setattr(roadmap_pipeline, "schedule_node_prefetch", lambda *a, **k: None)
+
+    real_thread = roadmap_pipeline.threading.Thread
+
+    def _safe_thread(*a, **k):
+        target = k.get("target") or (a[1] if len(a) > 1 else None)
+        if getattr(target, "__name__", "") == "_run_remaining_nodes_bg":
+            class _NoOp:
+                def start(self):
+                    pass
+            return _NoOp()
+        return real_thread(*a, **k)
+
+    monkeypatch.setattr(roadmap_pipeline.threading, "Thread", _safe_thread)
 
     def _update_pins(doc_id, gid, pinned_ids):
         for d in docs:
@@ -532,7 +563,7 @@ def test_generate_roadmap_auto_pins_docs_and_leaves_zero_unsynced(monkeypatch):
     monkeypatch.setattr(DatabaseService, "update_document_pins", staticmethod(_update_pins))
 
     gen_res = roadmap_pipeline.generate_group_skeleton(group_id, "u-1")
-    assert len(gen_res["nodes"]) == 3
+    assert len(gen_res["nodes"]) == 4  # 3 course nodes + 1 automatic Capstone node
     for d in docs:
         assert len(d["pinned_node_ids"]) >= 1
 
@@ -631,6 +662,7 @@ def test_regenerate_node_tasks_resets_stale_progress_and_respects_preserve_compl
         "code_drafts": {},
     }
 
+    monkeypatch.setattr(DatabaseService, "get_group_by_id", staticmethod(lambda gid: {"id": gid, "name": "DSA"}))
     monkeypatch.setattr(DatabaseService, "get_roadmap_node_by_id", staticmethod(lambda nid: node))
     monkeypatch.setattr(DatabaseService, "get_tasks_by_node_id", staticmethod(lambda nid: list(existing_tasks)))
     monkeypatch.setattr(DatabaseService, "get_documents_by_group", staticmethod(lambda gid: []))

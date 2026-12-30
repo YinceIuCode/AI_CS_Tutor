@@ -124,7 +124,14 @@ def test_normalize_maps_source_doc_indices_and_grounds_indexed_docs():
         patch("services.rag.roadmap_pipeline.DatabaseService.get_roadmap_nodes_by_group", return_value=normalized),
         patch("services.rag.roadmap_pipeline.DatabaseService.get_documents_by_group", return_value=docs),
         patch("services.rag.roadmap_pipeline.embed_batch", return_value=[[0.1] * 4 for _ in normalized]),
-        patch("services.rag.roadmap_pipeline.DatabaseService.match_group_chunks", return_value=[]),
+        patch(
+            "services.rag.roadmap_pipeline.DatabaseService.match_group_chunks",
+            side_effect=lambda **kw: (
+                [{"content": "Matched slide chunk", "similarity": 0.82}]
+                if kw.get("node_id") in {normalized[0]["id"], normalized[1]["id"]}
+                else []
+            ),
+        ),
         patch(
             "services.rag.roadmap_pipeline.DatabaseService.bulk_update_nodes_grounding",
             side_effect=lambda _gid, updates: captured_updates.update(updates),
@@ -295,7 +302,10 @@ def test_get_task_detail_merges_conflicting_content_keys_safely():
     }
 
     with patch("modules.lecture.roadmap.DatabaseService.get_task_by_id", return_value=fake_task):
-        response = get_task_detail("063c43d7_node-task-2")
+        response = get_task_detail(
+            "063c43d7_node-task-2",
+            current_user={"id": "user-1", "role": "student"},
+        )
 
     assert response.status_code == 200
     body = json.loads(response.body.decode("utf-8"))

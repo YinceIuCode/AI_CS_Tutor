@@ -284,6 +284,7 @@ def test_redo_archived_problem_runs_and_submits_against_archived_tests(client, m
 
     run_res = client.post(
         "/exercise/runs",
+        headers=_auth("user-1"),
         json={
             "taskId": "node-1-task-3",
             "problemId": "prob_archived_1",

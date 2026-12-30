@@ -189,7 +189,7 @@ def test_parse_llm_json_preserves_valid_json_escapes_and_code_blocks():
 def test_parse_llm_json_logs_diagnostic_head_and_tail_on_failure(caplog):
     import logging
 
-    broken = '{"title": "Truncated response ' + ("x" * 600)
+    broken = "NOT_VALID_JSON_RESPONSE " + ("x" * 600)
     with caplog.at_level(logging.WARNING, logger="services.ai.llm_client"):
         with pytest.raises(ValueError, match="LLM did not return valid JSON object."):
             parse_llm_json(broken)

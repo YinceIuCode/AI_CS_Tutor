@@ -149,7 +149,7 @@ def test_task_detail_strips_quiz_answer_key(client, monkeypatch):
         DatabaseService, "get_task_by_id", staticmethod(lambda _id: task)
     )
 
-    response = client.get("/lecture/tasks/quiz-1")
+    response = client.get("/lecture/tasks/quiz-1", headers=_auth())
     assert response.status_code == 200
     body = response.json()
     assert body["id"] == "quiz-1"
@@ -183,7 +183,7 @@ def test_task_detail_hides_private_test_cases_and_keeps_visualization(
         DatabaseService, "get_task_by_id", staticmethod(lambda _id: task)
     )
 
-    response = client.get("/lecture/tasks/coding-1")
+    response = client.get("/lecture/tasks/coding-1", headers=_auth())
     assert response.status_code == 200
     body = response.json()
     assert len(body["testCases"]) == 1
@@ -196,7 +196,7 @@ def test_task_detail_returns_404_for_unknown_task(client, monkeypatch):
     monkeypatch.setattr(
         DatabaseService, "get_task_by_id", staticmethod(lambda _id: None)
     )
-    response = client.get("/lecture/tasks/missing")
+    response = client.get("/lecture/tasks/missing", headers=_auth())
     assert response.status_code == 404
 
 
@@ -218,7 +218,9 @@ def test_quiz_evaluate_correct_and_incorrect(client, monkeypatch):
     )
 
     correct = client.post(
-        "/lecture/tasks/quiz-1/quiz-attempts", json={"selectedOption": "A"}
+        "/lecture/tasks/quiz-1/quiz-attempts",
+        headers=_auth(),
+        json={"selectedOption": "A"},
     )
     assert correct.status_code == 200
     body = correct.json()
@@ -227,10 +229,13 @@ def test_quiz_evaluate_correct_and_incorrect(client, monkeypatch):
     assert body["explanation"] == "Spot on"
 
     wrong = client.post(
-        "/lecture/tasks/quiz-1/quiz-attempts", json={"selectedOption": "B"}
+        "/lecture/tasks/quiz-1/quiz-attempts",
+        headers=_auth(),
+        json={"selectedOption": "B"},
     )
     assert wrong.status_code == 200
     assert wrong.json()["isCorrect"] is False
+    assert wrong.json()["correctOption"] is None
 
 
 def test_quiz_evaluate_rejects_non_quiz(client, monkeypatch):
@@ -239,7 +244,9 @@ def test_quiz_evaluate_rejects_non_quiz(client, monkeypatch):
         DatabaseService, "get_task_by_id", staticmethod(lambda _id: task)
     )
     response = client.post(
-        "/lecture/tasks/t/quiz-attempts", json={"selectedOption": "A"}
+        "/lecture/tasks/t/quiz-attempts",
+        headers=_auth(),
+        json={"selectedOption": "A"},
     )
     assert response.status_code == 400
 
@@ -330,7 +337,7 @@ def test_coding_task_detail_strips_solution_fields_and_hidden_tests(client, monk
         DatabaseService, "get_task_by_id", staticmethod(lambda _id: task)
     )
 
-    response = client.get("/lecture/tasks/coding-secret-1")
+    response = client.get("/lecture/tasks/coding-secret-1", headers=_auth())
     assert response.status_code == 200
     body = response.json()
     for secret_key in ("solution_code", "solutionCode", "reference_solution", "referenceSolution"):
@@ -363,7 +370,13 @@ def test_cpp_judge_compile_command_includes_std_cpp17(tmp_path):
     err = judge._compile(workdir=tmp_path, bin_dir=tmp_path, language="cpp")
     assert err is None
     assert len(captured_commands) == 1
-    assert captured_commands[0][:4] == ["g++", "-std=c++17", "-O2", "-fmax-errors=10"]
+    assert captured_commands[0][:5] == [
+        "g++",
+        "-std=c++17",
+        "-O2",
+        "-Werror=vla",
+        "-fmax-errors=10",
+    ]
 
 
 def test_progress_patch_rejects_other_user(client, monkeypatch):

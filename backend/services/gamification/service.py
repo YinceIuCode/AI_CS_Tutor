@@ -514,6 +514,7 @@ def evaluate_task_completion_rewards(
     completed_node_tasks: list[dict[str, Any]] = []
     next_nodes: list[dict[str, Any]] = []
     evaluated_after: list[dict[str, Any]] = []
+    target_node: dict[str, Any] | None = None
     course_completed = False
     capstone_just_unlocked = False
     next_target_kind: str | None = None

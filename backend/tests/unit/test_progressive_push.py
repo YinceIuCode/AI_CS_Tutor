@@ -93,7 +93,7 @@ def test_progressive_push_saves_theory_via_fast_before_strong_coding_finishes():
     ):
         result = generate_node_tasks("grp1", "grp1_avl-tree", force=False)
 
-    assert routes_seen == {"theory": "fast", "quiz": "fast", "coding": "strong"}
+    assert routes_seen == {"theory": "fast", "quiz": "strong", "coding": "strong"}
     assert events.index("upsert_theory") < events.index("llm_coding_done")
     assert events.index("upsert_theory") < events.index("upsert_coding")
     assert {t["task_type"] for t in result["tasks"]} == {"theory", "quiz", "coding"}
@@ -235,7 +235,7 @@ def test_theory_only_node_skips_coding_branch_and_completes_with_two_tasks():
     ):
         result = generate_node_tasks("grp1", "grp1_mach-so", force=False)
 
-    assert routes_called == ["fast", "fast"]
+    assert routes_called == ["fast", "strong"]
     assert result["hasCoding"] is False
     assert result["expectedTaskTypes"] == ["theory", "quiz"]
     assert [t["task_type"] for t in result["tasks"]] == ["theory", "quiz"]

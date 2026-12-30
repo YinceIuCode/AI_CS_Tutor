@@ -216,7 +216,7 @@ def test_cpu_affinity_prefix_limits_to_configured_cores(monkeypatch):
         sandbox_module.shutil, "which", lambda _name: "/usr/bin/taskset"
     )
     monkeypatch.setattr(
-        sandbox_module.os, "sched_getaffinity", lambda _pid: {0, 1, 2, 3}
+        sandbox_module.os, "sched_getaffinity", lambda _pid: {0, 1, 2, 3}, raising=False
     )
     monkeypatch.setattr(settings, "api_judge_cpus", 1.0)
 
@@ -235,5 +235,7 @@ def test_cpu_affinity_prefix_is_optional(monkeypatch):
     monkeypatch.setattr(
         sandbox_module.shutil, "which", lambda _name: "/usr/bin/taskset"
     )
-    monkeypatch.setattr(sandbox_module.os, "sched_getaffinity", lambda _pid: set())
+    monkeypatch.setattr(
+        sandbox_module.os, "sched_getaffinity", lambda _pid: set(), raising=False
+    )
     assert sandbox_module._cpu_affinity_prefix() == []

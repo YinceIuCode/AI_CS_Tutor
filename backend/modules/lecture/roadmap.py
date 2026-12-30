@@ -459,7 +459,7 @@ def get_roadmap_node_detail(
     group_id = node.get("group_id")
     if group_id and current_user.get("role") not in ("admin", "tutor"):
         group = DatabaseService.get_group_by_id(str(group_id))
-        if group and str(group.get("user_id")) != str(current_user["id"]):
+        if not group or str(group.get("user_id")) != str(current_user["id"]):
             return error_response(
                 "Access denied. You do not own this course group.",
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -543,8 +543,64 @@ def get_roadmap_node_detail(
     )
 
 
+def _check_task_access(
+    task: dict[str, Any],
+    current_user: dict[str, Any],
+):
+    if current_user.get("role") in ("admin", "tutor"):
+        return None
+    node_id = task.get("node_id")
+    if not node_id:
+        return None
+    try:
+        node = DatabaseService.get_roadmap_node_by_id(str(node_id))
+    except DatabaseError:
+        return None
+    if not node or not node.get("group_id"):
+        return None
+    group = DatabaseService.get_group_by_id(str(node["group_id"]))
+    if not group or str(group.get("user_id")) != str(current_user["id"]):
+        return error_response(
+            "Access denied. You do not own this course group.",
+            status_code=status.HTTP_403_FORBIDDEN,
+        )
+    return None
+
+
+def _is_privileged_completion_task(task_id: str) -> bool:
+    lowered = str(task_id or "").strip().lower()
+    if lowered.endswith(("-task-2", "-task-3", "_quiz", "_coding", "-quiz", "-coding")):
+        return True
+    try:
+        task = DatabaseService.get_task_by_id(task_id)
+        if task and str(task.get("task_type") or "").lower() in ("quiz", "coding"):
+            return True
+    except DatabaseError:
+        pass
+    return False
+
+
+def _filter_client_completed_tasks(
+    prev_completed: dict[str, bool],
+    incoming_completed: dict[str, Any],
+    current_user: dict[str, Any],
+) -> dict[str, bool]:
+    merged = dict(prev_completed)
+    is_privileged = current_user.get("role") in ("admin", "tutor")
+    for raw_k, v in incoming_completed.items():
+        if not v:
+            continue
+        key = str(raw_k)
+        if is_privileged or prev_completed.get(key) or not _is_privileged_completion_task(key):
+            merged[key] = True
+    return merged
+
+
 @router.get("/tasks/{task_id}")
-def get_task_detail(task_id: str):
+def get_task_detail(
+    task_id: str,
+    current_user: Annotated[dict[str, Any], Depends(get_current_user)],
+):
     try:
         task = _load_task(task_id)
     except DatabaseError as exc:
@@ -552,6 +608,10 @@ def get_task_detail(task_id: str):
 
     if not task:
         return error_response(message="Task not found.", status_code=404)
+
+    denied = _check_task_access(task, current_user)
+    if denied is not None:
+        return denied
 
     task_type = str(task.get("task_type") or "theory")
     content = _sanitize_task_content(
@@ -571,10 +631,17 @@ def get_task_detail(task_id: str):
 
 
 @router.post("/quiz/evaluate")
-def evaluate_quiz(request: QuizEvaluateRequest):
+def evaluate_quiz(
+    request: QuizEvaluateRequest,
+    current_user: Annotated[dict[str, Any], Depends(get_current_user)],
+):
     task = DatabaseService.get_task_by_id(request.taskId)
     if not task:
         return error_response("Task not found.", status_code=status.HTTP_404_NOT_FOUND)
+
+    denied = _check_task_access(task, current_user)
+    if denied is not None:
+        return denied
 
     content = task.get("content") if isinstance(task.get("content"), dict) else {}
     questions = content.get("questions") if isinstance(content.get("questions"), list) else []
@@ -586,7 +653,7 @@ def evaluate_quiz(request: QuizEvaluateRequest):
 
     options = target_q.get("options") if isinstance(target_q.get("options"), list) else []
     correct_opt = target_q.get("correctOption")
-    explanation = target_q.get("explanation") or content.get("explanation") or "Đáp án chính xác!"
+    explanation = target_q.get("explanation") or content.get("explanation") or "Correct answer!"
 
     if not correct_opt:
         for opt in options:
@@ -599,14 +666,18 @@ def evaluate_quiz(request: QuizEvaluateRequest):
     result = {
         "isCorrect": is_correct,
         "selectedOption": request.selectedOption,
-        "correctOption": correct_opt,
-        "explanation": explanation,
+        "correctOption": correct_opt if is_correct else None,
+        "explanation": explanation if is_correct else "",
     }
     return success_response(result)
 
 
 @router.post("/tasks/{task_id}/quiz-attempts")
-def create_quiz_attempt(task_id: str, request: QuizAttemptRequest):
+def create_quiz_attempt(
+    task_id: str,
+    request: QuizAttemptRequest,
+    current_user: Annotated[dict[str, Any], Depends(get_current_user)],
+):
     try:
         task = _load_task(task_id)
     except DatabaseError as exc:
@@ -614,6 +685,9 @@ def create_quiz_attempt(task_id: str, request: QuizAttemptRequest):
 
     if not task:
         return error_response(message="Task not found.", status_code=404)
+    denied = _check_task_access(task, current_user)
+    if denied is not None:
+        return denied
     if task.get("task_type") != "quiz":
         return error_response(message="This task is not a quiz.", status_code=400)
 
@@ -649,8 +723,8 @@ def create_quiz_attempt(task_id: str, request: QuizAttemptRequest):
         data={
             "isCorrect": is_correct,
             "selectedOption": selected,
-            "correctOption": correct_id,
-            "explanation": explanation,
+            "correctOption": correct_id if is_correct else None,
+            "explanation": explanation if is_correct else "",
             "socraticHint": socratic_hint,
         },
         message="Quiz evaluated.",
@@ -709,11 +783,11 @@ def update_user_progress_legacy(user_id: str, payload: dict[str, Any], current_u
         else {}
     )
     incoming_completed = payload.get("completedTasks")
-    merged_completed = dict(prev_completed_map)
-    if isinstance(incoming_completed, dict):
-        for k, v in incoming_completed.items():
-            if v:
-                merged_completed[str(k)] = True
+    merged_completed = (
+        _filter_client_completed_tasks(prev_completed_map, incoming_completed, current_user)
+        if isinstance(incoming_completed, dict)
+        else dict(prev_completed_map)
+    )
 
     prev_quiz = (prev_progress or {}).get("quiz_answers")
     merged_quiz = dict(prev_quiz) if isinstance(prev_quiz, dict) else {}
@@ -810,16 +884,18 @@ def update_user_progress(
     update_data: dict[str, Any] = {"user_id": user_id}
     if payload.completedTasks is not None:
         prev_completed = (prev_progress or {}).get("completed_tasks")
-        merged_completed = (
+        prev_completed_map = (
             {str(k): True for k, v in prev_completed.items() if v}
             if isinstance(prev_completed, dict)
             else {}
         )
-        if isinstance(payload.completedTasks, dict):
-            for k, v in payload.completedTasks.items():
-                if v:
-                    merged_completed[str(k)] = True
-        update_data["completed_tasks"] = merged_completed
+        update_data["completed_tasks"] = (
+            _filter_client_completed_tasks(
+                prev_completed_map, payload.completedTasks, current_user
+            )
+            if isinstance(payload.completedTasks, dict)
+            else dict(prev_completed_map)
+        )
     if payload.quizAnswers is not None:
         prev_quiz = (prev_progress or {}).get("quiz_answers")
         merged_quiz = dict(prev_quiz) if isinstance(prev_quiz, dict) else {}

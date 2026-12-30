@@ -349,7 +349,16 @@ class Judge:
         command = (
             ["gcc", "-O2", "-fmax-errors=10", "/w/main.c", "-o", "/b/a", "-lm"]
             if language == "c"
-            else ["g++", "-std=c++17", "-O2", "-fmax-errors=10", "/w/main.cpp", "-o", "/b/a"]
+            else [
+                "g++",
+                "-std=c++17",
+                "-O2",
+                "-Werror=vla",
+                "-fmax-errors=10",
+                "/w/main.cpp",
+                "-o",
+                "/b/a",
+            ]
         )
         result = self._sandbox.run(
             command,
@@ -479,11 +488,35 @@ def _check_precompile_constraints(
     )
 
 
+def _ensure_task_access(task: dict[str, Any], current_user: dict[str, Any]) -> None:
+    if current_user.get("role") in ("admin", "tutor"):
+        return
+    node_id = task.get("node_id")
+    if not node_id:
+        return
+    try:
+        node = DatabaseService.get_roadmap_node_by_id(str(node_id))
+    except DatabaseError:
+        return
+    if not node or not node.get("group_id"):
+        return
+    group = DatabaseService.get_group_by_id(str(node["group_id"]))
+    if not group or str(group.get("user_id")) != str(current_user["id"]):
+        raise _JudgeApiError(
+            "Access denied. You do not own this course group.",
+            status_code=403,
+        )
+
+
 @router.post("/runs")
-def run_code(payload: ExerciseRunRequest):
+def run_code(
+    payload: ExerciseRunRequest,
+    current_user: Annotated[dict[str, Any], Depends(get_current_user)],
+):
     """Run the public/sample test cases only (fast feedback)."""
     try:
         task = _load_coding_task(payload.taskId)
+        _ensure_task_access(task, current_user)
         problem_content, problem_id, _problem_title, _is_archived = _resolve_task_problem(
             task, payload.problemId
         )
@@ -519,6 +552,7 @@ def submit_code(
     """Grade all test cases, persist the submission and update progress."""
     try:
         task = _load_coding_task(payload.taskId)
+        _ensure_task_access(task, current_user)
         problem_content, problem_id, problem_title, is_archived = _resolve_task_problem(
             task, payload.problemId
         )
@@ -923,10 +957,13 @@ def _test_case_payload(outcome: TestOutcome, *, public_only: bool) -> dict[str, 
             }
         )
     if not outcome.passed:
-        err_detail = outcome.stderr.strip()[:400] if outcome.stderr else ""
-        item["error"] = (
-            f"{outcome.verdict.value}: {err_detail}" if err_detail else outcome.verdict.value
-        )
+        if is_visible:
+            err_detail = outcome.stderr.strip()[:400] if outcome.stderr else ""
+            item["error"] = (
+                f"{outcome.verdict.value}: {err_detail}" if err_detail else outcome.verdict.value
+            )
+        else:
+            item["error"] = outcome.verdict.value
     return item
 
 
