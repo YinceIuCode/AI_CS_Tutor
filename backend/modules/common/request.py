@@ -81,8 +81,10 @@ class QuizAttemptRequest(_RequestModel):
 
 class QuizEvaluateRequest(_RequestModel):
     taskId: str = Field(..., min_length=1, max_length=200)
-    selectedOption: str = Field(..., min_length=1, max_length=16)
+    selectedOption: str | None = Field(default=None, max_length=16)
     questionIndex: int | None = None
+    answers: dict[str, str | None] | list[str | None] | None = None
+    nodeMetrics: dict[str, Any] | None = None
 
 
 class TutorGuidanceRequest(_RequestModel):

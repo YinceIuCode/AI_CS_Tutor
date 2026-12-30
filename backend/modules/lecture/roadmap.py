@@ -630,6 +630,71 @@ def get_task_detail(
     return success_response(data=payload, message="Task retrieved.")
 
 
+def _resolve_correct_option_id(
+    target_q: dict[str, Any],
+) -> str | None:
+    correct_opt = target_q.get("correctOption")
+    if correct_opt:
+        return str(correct_opt).strip()
+    options = target_q.get("options") if isinstance(target_q.get("options"), list) else []
+    for opt in options:
+        if isinstance(opt, dict) and opt.get("isCorrect") is True:
+            opt_id = opt.get("id")
+            if opt_id is not None:
+                return str(opt_id).strip()
+    return None
+
+
+def _persist_verified_quiz_completion(
+    *,
+    user_id: str,
+    task_id: str,
+    quiz_answer_record: dict[str, Any] | None = None,
+    node_metrics: dict[str, Any] | None = None,
+) -> tuple[dict[str, bool], dict[str, Any]]:
+    prev_progress: dict[str, Any] | None = None
+    try:
+        prev_progress = DatabaseService.get_user_progress(user_id)
+    except DatabaseError:
+        prev_progress = None
+
+    prev_completed_raw = (prev_progress or {}).get("completed_tasks")
+    prev_completed = (
+        {str(k): True for k, v in prev_completed_raw.items() if v}
+        if isinstance(prev_completed_raw, dict)
+        else {}
+    )
+    new_completed = {**prev_completed, str(task_id): True}
+
+    prev_quiz_raw = (prev_progress or {}).get("quiz_answers")
+    merged_quiz = dict(prev_quiz_raw) if isinstance(prev_quiz_raw, dict) else {}
+    if quiz_answer_record is not None:
+        merged_quiz[str(task_id)] = quiz_answer_record
+
+    update_payload: dict[str, Any] = {
+        "user_id": user_id,
+        "completed_tasks": new_completed,
+        "quiz_answers": merged_quiz,
+    }
+    try:
+        DatabaseService.upsert_user_progress(update_payload)
+    except DatabaseError:
+        pass
+
+    prefetch_unlocked_nodes_for_user(user_id, new_completed)
+    rewards = evaluate_task_completion_rewards(
+        user_id,
+        task_id=task_id,
+        event_type="quiz_passed",
+        prev_completed_tasks=prev_completed,
+        new_completed_tasks=new_completed,
+        quiz_answers=merged_quiz,
+        progress_row=prev_progress,
+        node_metrics=node_metrics,
+    )
+    return new_completed, rewards
+
+
 @router.post("/quiz/evaluate")
 def evaluate_quiz(
     request: QuizEvaluateRequest,
@@ -643,32 +708,146 @@ def evaluate_quiz(
     if denied is not None:
         return denied
 
+    user_id = str(current_user["id"])
     content = task.get("content") if isinstance(task.get("content"), dict) else {}
     questions = content.get("questions") if isinstance(content.get("questions"), list) else []
+
+    if request.answers is not None:
+        effective_questions: list[dict[str, Any]] = (
+            [q for q in questions if isinstance(q, dict)]
+            if questions
+            else ([content] if isinstance(content, dict) else [])
+        )
+        total_count = len(effective_questions)
+        results_map: dict[str, dict[str, Any]] = {}
+        correct_count = 0
+
+        for idx, q_obj in enumerate(effective_questions):
+            q_key = f"Q{idx + 1}"
+            if isinstance(request.answers, dict):
+                raw_selected = (
+                    request.answers.get(q_key)
+                    if q_key in request.answers
+                    else request.answers.get(str(idx))
+                )
+            elif isinstance(request.answers, list) and idx < len(request.answers):
+                raw_selected = request.answers[idx]
+            else:
+                raw_selected = None
+
+            selected = str(raw_selected).strip() if raw_selected is not None and str(raw_selected).strip() else None
+            correct_opt = _resolve_correct_option_id(q_obj)
+            explanation = q_obj.get("explanation") or content.get("explanation") or "Correct answer!"
+            is_correct = bool(
+                selected
+                and correct_opt
+                and selected.upper() == correct_opt.upper()
+            )
+            if is_correct:
+                correct_count += 1
+            results_map[q_key] = {
+                "selected": selected,
+                "checked": True,
+                "isCorrect": is_correct,
+                "correctOption": correct_opt if is_correct else None,
+                "explanation": explanation if is_correct else "",
+            }
+
+        required_pass = max(1, (total_count * 3 + 3) // 4) if total_count > 0 else 0
+        passed = total_count > 0 and correct_count >= required_pass
+
+        completed_tasks: dict[str, bool] = {}
+        rewards: dict[str, Any] = {
+            "newlyUnlocked": [],
+            "xpEarned": 0,
+            "tokensEarned": 0,
+            "tokens_earned": 0,
+            "levelUp": False,
+            "nodeCompleted": False,
+            "newlyCompleted": False,
+            "newly_completed": False,
+            "completedNode": None,
+            "nextNodes": [],
+            "nodeEvaluation": None,
+            "courseCompleted": False,
+            "capstoneJustUnlocked": False,
+            "nextTargetKind": None,
+            "capstoneProgress": None,
+        }
+        if passed:
+            completed_tasks, rewards = _persist_verified_quiz_completion(
+                user_id=user_id,
+                task_id=request.taskId,
+                quiz_answer_record={
+                    "questionsMap": results_map,
+                    "isSubmitted": True,
+                    "quizSubmitted": True,
+                },
+                node_metrics=request.nodeMetrics,
+            )
+        else:
+            try:
+                existing = DatabaseService.get_user_progress(user_id) or {}
+                raw_done = existing.get("completed_tasks") or {}
+                if isinstance(raw_done, dict):
+                    completed_tasks = {str(k): True for k, v in raw_done.items() if v}
+            except DatabaseError:
+                completed_tasks = {}
+
+        return success_response(
+            {
+                "passed": passed,
+                "correctCount": correct_count,
+                "totalCount": total_count,
+                "requiredPass": required_pass,
+                "results": results_map,
+                "completedTasks": completed_tasks,
+                "rewards": rewards,
+                **rewards,
+            }
+        )
+
+    if not request.selectedOption:
+        return error_response(
+            "Either selectedOption or answers is required.",
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        )
+
     target_q: dict[str, Any] = content
     if questions:
         q_idx = request.questionIndex if request.questionIndex is not None else 0
         if 0 <= q_idx < len(questions) and isinstance(questions[q_idx], dict):
             target_q = questions[q_idx]
 
-    options = target_q.get("options") if isinstance(target_q.get("options"), list) else []
-    correct_opt = target_q.get("correctOption")
+    correct_opt = _resolve_correct_option_id(target_q)
     explanation = target_q.get("explanation") or content.get("explanation") or "Correct answer!"
-
-    if not correct_opt:
-        for opt in options:
-            if isinstance(opt, dict) and opt.get("isCorrect") is True:
-                correct_opt = opt.get("id")
-                break
-
     is_correct = str(request.selectedOption).strip().upper() == str(correct_opt or "").strip().upper()
 
-    result = {
+    result: dict[str, Any] = {
         "isCorrect": is_correct,
         "selectedOption": request.selectedOption,
         "correctOption": correct_opt if is_correct else None,
         "explanation": explanation if is_correct else "",
     }
+    if is_correct and len(questions) <= 1:
+        completed_tasks, rewards = _persist_verified_quiz_completion(
+            user_id=user_id,
+            task_id=request.taskId,
+            quiz_answer_record={
+                "selectedOption": request.selectedOption,
+                "isSubmitted": True,
+                "quizSubmitted": True,
+            },
+            node_metrics=request.nodeMetrics,
+        )
+        result.update(
+            {
+                "passed": True,
+                "completedTasks": completed_tasks,
+                "rewards": rewards,
+                **rewards,
+            }
+        )
     return success_response(result)
 
 

@@ -293,6 +293,24 @@ export async function evaluateQuizAnswer(
   }
 }
 
+export async function submitQuizAttempt(
+  taskId: string,
+  answers: Record<string, string | null>,
+  nodeMetrics?: Record<string, any> | null
+) {
+  try {
+    const payload: Record<string, any> = { taskId, answers }
+    if (nodeMetrics) {
+      payload.nodeMetrics = nodeMetrics
+    }
+    const res = await apiClient.post<any>("/api/quiz/evaluate", payload)
+    return res?.data ?? res
+  } catch (err: any) {
+    console.warn("[RoadmapService] Quiz submit API unreachable:", err?.message)
+    return null
+  }
+}
+
 export interface RegenerateNodeTaskResponse {
   nodeId: string
   taskType: "quiz" | "coding"

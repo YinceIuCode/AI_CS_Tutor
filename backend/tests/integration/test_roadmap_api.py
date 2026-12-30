@@ -615,3 +615,171 @@ def test_authenticated_lecture_roadmap_hydrates_completion_percent(client, monke
     assert body["nodes"][0]["tasks"][0]["status"] == "completed"
     assert body["nodes"][1]["status"] == "current"
     assert body["nodes"][1]["tasks"][0]["status"] == "current"
+
+
+def test_two_task_node_quiz_pass_completes_node_and_prevents_duplicate_modal(
+    client, monkeypatch
+):
+    group_id = "22222222-0000-4000-8000-000000000002"
+    node_1 = {
+        "id": "22222222_theory-only-node",
+        "group_id": group_id,
+        "short_code": "01",
+        "label": "Computer Architecture Basics",
+        "description": "CPU & Bus overview",
+        "difficulty": "Beginner",
+        "prerequisites": [],
+        "socratic_profile": {},
+        "tasks": [
+            {
+                "id": "22222222_theory-only-node-task-1",
+                "node_id": "22222222_theory-only-node",
+                "task_type": "theory",
+                "title": "Theory",
+            },
+            {
+                "id": "22222222_theory-only-node-task-2",
+                "node_id": "22222222_theory-only-node",
+                "task_type": "quiz",
+                "title": "Quiz",
+            },
+        ],
+    }
+    node_2 = {
+        "id": "22222222_memory-hierarchy",
+        "group_id": group_id,
+        "short_code": "02",
+        "label": "Memory Hierarchy",
+        "description": "Cache and RAM",
+        "difficulty": "Beginner",
+        "prerequisites": ["22222222_theory-only-node"],
+        "socratic_profile": {},
+        "tasks": [
+            {
+                "id": "22222222_memory-hierarchy-task-1",
+                "node_id": "22222222_memory-hierarchy",
+                "task_type": "theory",
+                "title": "Theory",
+            },
+        ],
+    }
+    quiz_task = {
+        "id": "22222222_theory-only-node-task-2",
+        "node_id": "22222222_theory-only-node",
+        "task_type": "quiz",
+        "title": "Quiz",
+        "content": {
+            "questions": [
+                {
+                    "question": "What does ALU stand for?",
+                    "options": [
+                        {"id": "A", "text": "Arithmetic Logic Unit", "isCorrect": True},
+                        {"id": "B", "text": "Array Lookup Unit", "isCorrect": False},
+                    ],
+                    "explanation": "ALU executes arithmetic and logic instructions.",
+                },
+                {
+                    "question": "Which memory is fastest?",
+                    "options": [
+                        {"id": "A", "text": "HDD", "isCorrect": False},
+                        {"id": "B", "text": "CPU Register", "isCorrect": True},
+                    ],
+                    "explanation": "Registers sit directly inside the CPU core.",
+                },
+            ]
+        },
+    }
+
+    progress_store: dict[str, Any] = {
+        "user_id": "user-1",
+        "completed_tasks": {"22222222_theory-only-node-task-1": True},
+        "quiz_answers": {},
+        "code_drafts": {},
+        "hints_remaining": {},
+    }
+
+    def _upsert_progress(data: dict[str, Any]) -> bool:
+        progress_store.update(data)
+        return True
+
+    monkeypatch.setattr(
+        DatabaseService,
+        "get_task_by_id",
+        staticmethod(lambda tid: quiz_task if tid == quiz_task["id"] else None),
+    )
+    monkeypatch.setattr(
+        DatabaseService,
+        "get_roadmap_node_by_id",
+        staticmethod(lambda nid: node_1 if nid == node_1["id"] else None),
+    )
+    monkeypatch.setattr(
+        DatabaseService,
+        "get_group_by_id",
+        staticmethod(lambda gid: {"id": group_id, "user_id": "user-1"} if gid == group_id else None),
+    )
+    monkeypatch.setattr(
+        DatabaseService,
+        "get_roadmap_nodes_by_group",
+        staticmethod(lambda gid: [node_1, node_2] if gid == group_id else []),
+    )
+    monkeypatch.setattr(
+        DatabaseService,
+        "get_user_progress",
+        staticmethod(lambda _uid: dict(progress_store)),
+    )
+    monkeypatch.setattr(
+        DatabaseService,
+        "upsert_user_progress",
+        staticmethod(_upsert_progress),
+    )
+    monkeypatch.setattr(
+        DatabaseService,
+        "get_user_achievements",
+        staticmethod(lambda _uid: []),
+    )
+    monkeypatch.setattr(
+        DatabaseService,
+        "get_user_hint_tokens",
+        staticmethod(lambda _uid, **_kw: 5),
+    )
+    monkeypatch.setattr(
+        DatabaseService,
+        "get_submissions_by_user",
+        staticmethod(lambda _uid: []),
+    )
+
+    first_pass = client.post(
+        "/api/quiz/evaluate",
+        headers=_auth("user-1"),
+        json={
+            "taskId": quiz_task["id"],
+            "answers": {"Q1": "A", "Q2": "B"},
+        },
+    )
+    assert first_pass.status_code == 200
+    body = first_pass.json()
+    assert body["passed"] is True
+    assert body["correctCount"] == 2
+    assert body["totalCount"] == 2
+    assert body["completedTasks"]["22222222_theory-only-node-task-1"] is True
+    assert body["completedTasks"]["22222222_theory-only-node-task-2"] is True
+    assert body["nodeCompleted"] is True
+    assert body["newlyCompleted"] is True
+    assert body["completedNode"]["id"] == node_1["id"]
+    assert body["xpEarned"] > 0
+    assert any(n["id"] == node_2["id"] for n in body["nextNodes"])
+
+    retry_pass = client.post(
+        "/api/quiz/evaluate",
+        headers=_auth("user-1"),
+        json={
+            "taskId": quiz_task["id"],
+            "answers": {"Q1": "A", "Q2": "B"},
+        },
+    )
+    assert retry_pass.status_code == 200
+    retry_body = retry_pass.json()
+    assert retry_body["passed"] is True
+    assert retry_body["nodeCompleted"] is False
+    assert retry_body["newlyCompleted"] is False
+    assert retry_body["xpEarned"] == 0

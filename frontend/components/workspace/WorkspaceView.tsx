@@ -78,6 +78,7 @@ import {
   regenerateNodeQuiz,
   regenerateNodeCoding,
   evaluateQuizAnswer,
+  submitQuizAttempt,
   syncTaskProgressToSupabase,
   updateUserProgress,
   type ExecutionResult,
@@ -1831,59 +1832,83 @@ function WorkspaceViewInner({
     setShowUnansweredConfirm(false)
     setIsEvaluatingQuiz(true)
 
-    const evaluatedEntries = await Promise.all(
-      quizQuestions.map(async (q: any, idx: number) => {
-        const qKey = `Q${idx + 1}`
-        const selected = quizQuestionsMap[qKey]?.selected || null
-        if (!selected) {
-          return [
-            qKey,
-            {
-              selected: null,
-              checked: true,
-              isCorrect: false,
-              correctOption: null,
-              explanation: null,
-            },
-          ] as const
-        }
-        const opts = Array.isArray(q?.options) ? q.options : []
-        const optObj = opts.find((o: any) => o.id === selected)
-        let isCorrect = Boolean(optObj?.isCorrect)
-        let explanation: string | null = null
-        try {
-          const evalRes = await evaluateQuizAnswer(activeTask.id, selected, idx)
-          if (evalRes && typeof evalRes.isCorrect === "boolean") {
-            isCorrect = evalRes.isCorrect
-          }
-          if (isCorrect && typeof evalRes?.explanation === "string" && evalRes.explanation.trim()) {
-            explanation = evalRes.explanation.trim()
-          }
-        } catch {}
+    const wasQuizAlreadyDone = isTaskCompleted(activeTask.id, activeTask.status)
+    const wasNodeCompletedBeforeSubmit =
+      node.tasks.length > 0 &&
+      node.tasks.every((t) =>
+        isTaskCompleted(t.id, t.status, (t as any).completed)
+      )
 
+    const answersPayload: Record<string, string | null> = {}
+    quizQuestions.forEach((_: any, idx: number) => {
+      const qKey = `Q${idx + 1}`
+      answersPayload[qKey] = quizQuestionsMap[qKey]?.selected || null
+    })
+
+    const evalRes = await submitQuizAttempt(
+      activeTask.id,
+      answersPayload,
+      vitality.nodeMetrics
+    )
+
+    const serverResults =
+      evalRes && typeof evalRes.results === "object" && evalRes.results
+        ? evalRes.results
+        : null
+
+    const evaluatedEntries = quizQuestions.map((q: any, idx: number) => {
+      const qKey = `Q${idx + 1}`
+      const selected = answersPayload[qKey]
+      const qRes = serverResults ? serverResults[qKey] : null
+      if (!selected) {
         return [
           qKey,
           {
-            selected,
+            selected: null,
             checked: true,
-            isCorrect,
+            isCorrect: false,
             correctOption: null,
-            explanation,
+            explanation: null,
           },
         ] as const
-      })
-    )
+      }
+      const isCorrect = Boolean(qRes?.isCorrect)
+      const explanation =
+        isCorrect && typeof qRes?.explanation === "string" && qRes.explanation.trim()
+          ? qRes.explanation.trim()
+          : null
+
+      return [
+        qKey,
+        {
+          selected,
+          checked: true,
+          isCorrect,
+          correctOption: isCorrect ? (qRes?.correctOption ?? null) : null,
+          explanation,
+        },
+      ] as const
+    })
 
     const nextMap = Object.fromEntries(evaluatedEntries)
     setIsEvaluatingQuiz(false)
     setQuizQuestionsMap(nextMap)
     setIsQuizSubmitted(true)
 
-    const correctCount = quizQuestions.filter(
-      (_: any, idx: number) => nextMap[`Q${idx + 1}`]?.isCorrect === true
-    ).length
-    const requiredPass = Math.ceil(quizQuestions.length * 0.75)
-    const passedQuiz = quizQuestions.length > 0 && correctCount >= requiredPass
+    const correctCount =
+      typeof evalRes?.correctCount === "number"
+        ? evalRes.correctCount
+        : quizQuestions.filter(
+            (_: any, idx: number) => nextMap[`Q${idx + 1}`]?.isCorrect === true
+          ).length
+    const requiredPass =
+      typeof evalRes?.requiredPass === "number"
+        ? evalRes.requiredPass
+        : Math.ceil(quizQuestions.length * 0.75)
+    const passedQuiz =
+      typeof evalRes?.passed === "boolean"
+        ? evalRes.passed
+        : quizQuestions.length > 0 && correctCount >= requiredPass
 
     saveQuizAnswer(activeTask.id, {
       questionsMap: nextMap,
@@ -1903,7 +1928,66 @@ function WorkspaceViewInner({
       if (wrongCount === 0) {
         vitality.resetConsecutiveFailures()
       }
-      const wasQuizAlreadyDone = isTaskCompleted(activeTask.id, activeTask.status)
+      markCachedWorkspaceTaskCompleted(currentUser?.id, node.id, activeTask.id)
+
+      const isFinalTaskOfNode = node.tasks.every(
+        (t) =>
+          t.id === activeTask.id ||
+          isTaskCompleted(t.id, t.status, (t as any).completed)
+      )
+      const serverNodeCompleted = Boolean(
+        evalRes?.newlyCompleted ?? evalRes?.newly_completed ?? evalRes?.nodeCompleted
+      )
+
+      if (!wasNodeCompletedBeforeSubmit && serverNodeCompleted) {
+        const activeGroupIdForModal =
+          (node as any).groupId ||
+          (node as any).group_id ||
+          evalRes?.completedNode?.groupId ||
+          null
+        dispatchGamificationRewards({
+          newlyUnlocked: evalRes?.newlyUnlocked || [],
+          xpEarned: evalRes?.xpEarned || 0,
+          tokensEarned: Number(evalRes?.tokensEarned ?? evalRes?.tokens_earned ?? 0),
+          hintTokens: evalRes?.hintTokens ?? evalRes?.hint_tokens,
+          levelUp: Boolean(evalRes?.levelUp),
+          newLevel: evalRes?.newLevel,
+          nodeCompleted: true,
+          newlyCompleted: true,
+          completedNode: evalRes?.completedNode
+            ? {
+                ...evalRes.completedNode,
+                groupId: evalRes.completedNode.groupId || activeGroupIdForModal,
+              }
+            : {
+                id: node.id,
+                shortCode: node.shortCode || "01",
+                label: node.label,
+                groupId: activeGroupIdForModal,
+              },
+          nextNodes: evalRes?.nextNodes || [],
+          nodeEvaluation: evalRes?.nodeEvaluation || null,
+          courseCompleted: Boolean(evalRes?.courseCompleted),
+          capstoneJustUnlocked: Boolean(evalRes?.capstoneJustUnlocked),
+          nextTargetKind: evalRes?.nextTargetKind ?? null,
+          capstoneProgress: evalRes?.capstoneProgress ?? null,
+        })
+      } else if (!wasQuizAlreadyDone) {
+        if (!isFinalTaskOfNode) {
+          triggerTaskCelebration()
+        }
+        dispatchGamificationRewards({
+          newlyUnlocked: evalRes?.newlyUnlocked || [],
+          xpEarned: evalRes?.xpEarned || 0,
+          tokensEarned: Number(evalRes?.tokensEarned ?? evalRes?.tokens_earned ?? 0),
+          hintTokens: evalRes?.hintTokens ?? evalRes?.hint_tokens,
+          levelUp: Boolean(evalRes?.levelUp),
+          newLevel: evalRes?.newLevel,
+          nodeCompleted: false,
+          newlyCompleted: false,
+        })
+      }
+
       if (!wasQuizAlreadyDone) {
         const nextMetrics = {
           ...vitality.nodeMetrics,
@@ -1913,14 +1997,6 @@ function WorkspaceViewInner({
             quizQuestions.length > 0
               ? Math.round((correctCount / quizQuestions.length) * 100)
               : 100,
-        }
-        const isFinalTaskOfNode = node.tasks.every(
-          (t) =>
-            t.id === activeTask.id ||
-            isTaskCompleted(t.id, t.status, (t as any).completed)
-        )
-        if (!isFinalTaskOfNode) {
-          triggerTaskCelebration()
         }
         completeTask(activeTask.id, { questionsMap: nextMap }, nextMetrics)
       }
@@ -1934,12 +2010,17 @@ function WorkspaceViewInner({
     quizQuestions,
     quizQuestionsMap,
     activeTask.id,
+    activeTask.status,
+    currentUser?.id,
+    node,
+    isTaskCompleted,
     currentQSelectedOption,
     taskContentVersion,
     saveQuizAnswer,
     completeTask,
     activeTool,
     vitality,
+    incrementQuizFailedAttempts,
   ])
 
   const handleRequestSubmitQuiz = React.useCallback(() => {
@@ -2535,7 +2616,6 @@ function WorkspaceViewInner({
     setIsAdvancingFromQuiz(true)
     let didNavigate = false
     try {
-      await completeTask(activeTask.id, { questionsMap: quizQuestionsMap })
       markCachedWorkspaceTaskCompleted(currentUser?.id, node.id, activeTask.id)
       if (nextTask) {
         didNavigate = true
@@ -2552,8 +2632,6 @@ function WorkspaceViewInner({
     activeTask.id,
     currentUser?.id,
     node.id,
-    completeTask,
-    quizQuestionsMap,
     nextTask,
     handleCompleteAndAdvance,
   ])
